@@ -1,4 +1,5 @@
 import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { buildSync } from "esbuild";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -29,6 +30,14 @@ copyFileSync(resolve("scripts/inspect-upstream-provider.mjs"), `${destination}/i
 copyFileSync(resolve("scripts/workshop-builtins.mjs"), `${destination}/workshop-builtins.mjs`);
 cpSync(resolve("scripts/builtin-skills"), `${destination}/builtin-skills`, {recursive:true});
 copyFileSync(resolve("scripts/workshop.mjs"), `${destination}/workshop.mjs`);
+copyFileSync(resolve("scripts/workshop-models.mjs"), `${destination}/workshop-models.mjs`);
+copyFileSync(resolve("scripts/workshop-pi-model-scope.mjs"), `${destination}/workshop-pi-model-scope.mjs`);
+// Pi loads this self-contained extension from the application bundle on all platforms.
+buildSync({
+  entryPoints: [resolve("scripts/workshop-pi-tools.mjs")],
+  outfile: `${destination}/workshop-pi-tools.mjs`,
+  bundle: true, platform: "node", format: "esm", target: "node22", legalComments: "eof",
+});
 copyFileSync(resolve("scripts/workshop-codex.mjs"), `${destination}/workshop-codex.mjs`);
 copyFileSync(resolve("scripts/workshop-sarvam.mjs"), `${destination}/workshop-sarvam.mjs`);
 copyFileSync(resolve("scripts/run-upstream-use.mjs"), `${destination}/run-upstream-use.mjs`);

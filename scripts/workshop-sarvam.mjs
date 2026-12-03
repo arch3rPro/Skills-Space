@@ -1,6 +1,6 @@
 // Sarvam Code's original app-server protocol, as used by its official VS Code extension.
 // One thread and turn belong to this process; no account, model or CLI configuration is written.
-export function sarvamTurn({ session, cwd, planning, instruction, write, end, onEvent, onError, kill }) {
+export function sarvamTurn({ session, cwd, planning, creationContext, instruction, write, end, onEvent, onError, kill }) {
   let threadId = session, turnId, interruptSent = false, finished = false, exitTimer;
   const send = (id, method, params) => write({ id, method, params });
   function finish() {
@@ -20,8 +20,8 @@ export function sarvamTurn({ session, cwd, planning, instruction, write, end, on
         } else if (message.id === 1) {
           threadId = message.result?.thread?.id;
           if (typeof threadId !== 'string' || !threadId) { fail('Sarvam Code did not return a thread identity.'); return; }
-          onEvent({ session: threadId });
-          send(2, 'turn/start', { threadId, input: [{ type: 'text', text: instruction }] });
+          onEvent({ session: threadId, model: message.result.model });
+          send(2, 'turn/start', { threadId, input: [...(creationContext?[{type:'text',text:'Workshop context:\n'+creationContext}]:[]),{ type: 'text', text: instruction }] });
         } else if (message.id === 2) { turnId = message.result?.turn?.id || turnId; }
         return;
       }
