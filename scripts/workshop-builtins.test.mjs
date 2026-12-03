@@ -47,6 +47,33 @@ test('built-in updates keep confirmed pins, complete resources and the old lock 
  globalThis.fetch=async()=>({ok:false,status:503});const failed=await builtinCheck(request);assert(failed.every(row=>row.error));assert.equal(await readFile(lockPath,'utf8'),lock);
 });
 
+test('built-in checks distinguish GitHub rate limiting from an ordinary forbidden response', async t => {
+  const request = await isolated(t);
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  globalThis.fetch = async url => url.includes('anthropics')
+    ? new Response(null, {status: 403, headers: {'x-ratelimit-remaining': '0'}})
+    : new Response(null, {status: 403});
+  const checks = await builtinCheck(request);
+  assert.deepEqual(checks.map(({error}) => error), [
+    'GitHub API rate limit reached while checking built-in skills.',
+    'Skill update source returned HTTP 403.',
+    'Skill update source returned HTTP 403.',
+  ]);
+  assert(checks.every(({candidate}) => candidate === null));
+
+  for (const response of [
+    () => new Response(null, {status: 429}),
+    () => new Response(null, {status: 403, headers: {'retry-after': '60'}}),
+    () => Response.json({message: 'You have exceeded a secondary rate limit.'}, {status: 403}),
+  ]) {
+    globalThis.fetch = async () => response();
+    const limited = await builtinCheck(request);
+    assert(limited.every(({error}) => error === checks[0].error));
+  }
+});
+
 test('stopping original skills use ends its owned preparation process tree before returning', {skip:process.platform==='win32'},async t=>{
  const request=await isolated(t),pidPath=join(request.root,'preparation-child'),cli=join(request.root,'waiting-use.mjs');
  await writeFile(cli,`import {spawn} from 'node:child_process';import {writeFileSync} from 'node:fs';

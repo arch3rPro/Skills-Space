@@ -16,6 +16,9 @@ export function errorSummary(message: string, zh: boolean): string | null {
 
   const partial = /^(已完成 \d+\/\d+ 项。|\d+\/\d+ completed\. )([\s\S]+)$/.exec(message);
   if (partial) { const cause = errorSummary(partial[2], zh); return cause ? partial[1] + cause : null; }
+  if (message.includes("GitHub API rate limit reached while checking built-in skills.")) {
+    return t("GitHub API 请求已达限额，请在配额恢复后重新检查内置技能更新。", "GitHub API rate limit reached. Check for built-in skill updates again after the limit resets.");
+  }
   if (/Pi project trust changed/.test(message)) return t("项目信任已变化，请重新读取后保存。", "Project trust changed. Reload before saving.");
   if (/Invalid Pi project trust store/.test(message)) return t("Pi 信任记录格式错误，请修正后重新读取。", "Pi trust records are invalid. Correct them and reload.");
   if (/Pi project trust was written/.test(message)) return t("项目信任已写入，请重新读取确认。", "Project trust was written. Reload to confirm it.");

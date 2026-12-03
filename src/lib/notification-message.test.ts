@@ -2,6 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { notificationError } from "./notification-message.ts";
 
+test("built-in update notifications explain GitHub rate limiting in both languages", () => {
+  const limited = "GitHub API rate limit reached while checking built-in skills.";
+  const forbidden = "Skill update source returned HTTP 403.";
+  assert.equal(
+    notificationError(`${forbidden}\n${limited}`, true, "部分内置技能检查失败，请重试。"),
+    "GitHub API 请求已达限额，请在配额恢复后重新检查内置技能更新。",
+  );
+  assert.equal(
+    notificationError(limited, false, "Some built-in skills could not be checked. Try again."),
+    "GitHub API rate limit reached. Check for built-in skill updates again after the limit resets.",
+  );
+  assert.equal(
+    notificationError(forbidden, true, "部分内置技能检查失败，请重试。"),
+    "部分内置技能检查失败，请重试。",
+  );
+});
+
 test("recognized guidance takes precedence over the action fallback", () => {
   assert.equal(notificationError("Pi settings changed", false, "Check again"), "Pi settings changed elsewhere. Reload before retrying.");
   assert.equal(notificationError("Hermes settings changed. Reload before saving.", true), "Hermes 配置已变化，请重新读取后再保存。");
