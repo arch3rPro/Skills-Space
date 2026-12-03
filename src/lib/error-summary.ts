@@ -1,6 +1,13 @@
 // Explain only recognizable diagnostics; keep unknown errors in the original details.
 export function errorSummary(message: string, zh: boolean): string | null {
   const t = (cn: string, en: string) => zh ? cn : en;
+  if (message.includes('Cannot edit agents/openai.yaml.')) return t('无法编辑 agents/openai.yaml，请检查文件格式和路径后重试。', 'Check the format and path of agents/openai.yaml before retrying.');
+  if (message.includes('The skill display name changed.')) return t('技能显示名称已变化，请刷新并重新打开编辑框。', 'The skill display name changed. Refresh and reopen the editor.');
+  if (message.includes('Cannot edit the YAML metadata in SKILL.md.')) return t('无法保存描述，请检查 SKILL.md 开头的技能信息格式和文件大小。', 'Could not save the description. Check the metadata and size of SKILL.md.');
+  if (message.includes('The skill description changed.')) return t('技能描述已变化，请刷新并重新打开编辑框。', 'The skill description changed. Refresh and reopen the editor.');
+  if (message.includes('A generated skill needs a description.')) return t('请填写技能描述。', 'Enter a skill description.');
+  const attachment = /Could not copy attachment: (.+)/.exec(message);
+  if (attachment) return t(`无法复制附件「${attachment[1]}」，请检查文件是否仍可读取，或移除后重试。`, `Could not copy “${attachment[1]}”. Check that it is readable or remove it and try again.`);
   if (/Node [\d.]+ or later is required/.test(message)) return t("Node 版本过低，请选择 22.20.0 或更新版本。", "Node is too old. Choose version 22.20.0 or later.");
   if (/Choose an existing Node executable|selected file is not a usable Node/i.test(message)) return t("请选择可用的 Node 可执行文件。", "Choose a working Node executable.");
   if (/Node download|Official Node checksum|extract the official Node|Downloaded Node verification/i.test(message)) return t("Node 下载未完成，请检查网络后重新检测，或手动选择 Node。", "Node download did not finish. Check your connection and detect again, or choose Node manually.");
@@ -81,7 +88,7 @@ export function errorSummary(message: string, zh: boolean): string | null {
   if (/Pi removal refuses a project or configuration folder/i.test(message)) return t("不能将项目或配置目录作为技能卸载。", "A project or configuration folder cannot be uninstalled as a skill.");
   if (/Pi removal refuses a folder containing other skills/i.test(message)) return t("此目录包含其他技能，请打开目录选择要卸载的技能。", "This folder contains other skills. Open it to choose the skill to remove.");
   if (/Pi removal only supports|Pi removal refuses/i.test(message)) return t("此技能不支持单独卸载，请打开原目录处理。", "This skill cannot be uninstalled independently. Open its source folder.");
-  if (/Cannot move Pi skill to Trash|Pi removal could not verify/i.test(message)) return t("无法移至废纸篓，请检查目录权限并刷新。", "Could not move to Trash. Check permissions and refresh.");
+  if (/Cannot move (?:Pi skill|item) to Trash|Pi removal could not verify/i.test(message)) return t("无法移至废纸篓，请检查目录权限并刷新。", "Could not move to Trash. Check permissions and refresh.");
   if (/Pi removal exceeds/i.test(message)) return t("无法自动卸载此目录，请打开目录删除所需文件。", "This folder cannot be uninstalled automatically. Open it to remove the files.");
   if (/Pi skill directory is unavailable:/i.test(message)) return t("无法打开此目录，请检查路径和访问权限。", "Could not open this folder. Check its path and permissions.");
   if (/Pi settings changed/i.test(message)) return t("Pi 配置已在其他位置修改，请重新读取后再操作。", "Pi settings changed elsewhere. Reload before retrying.");

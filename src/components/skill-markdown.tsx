@@ -19,13 +19,13 @@ function MarkdownCodeBlock({ node, children }: ComponentProps<"pre"> & ExtraProp
   if (!element) return <pre>{children}</pre>;
   return <SkillCodeBlock code={code} language={language} />;
 }
-export function SkillCodeBlock({ code, language = '', zh: languageZh, wrap = true }: { code: string; language?: string; zh?: boolean; wrap?: boolean }) {
+export function SkillCodeBlock({ code, language = '', title, zh: languageZh, wrap = true }: { code: string; language?: string; title?: string; zh?: boolean; wrap?: boolean }) {
   const { zh: contextZh } = useContext(DocumentContext);
   const zh = languageZh ?? contextZh;
   const lines = useHighlightedCode(code, language);
   return <CodeBlock>
     <CodeBlockHeader>
-      <CodeBlockTitle>{language || (zh ? "纯文本" : "Plain text")}</CodeBlockTitle>
+      <CodeBlockTitle>{title || language || (zh ? "纯文本" : "Plain text")}</CodeBlockTitle>
       <CodeBlockActions><CodeBlockCopyButton value={code} zh={zh} /></CodeBlockActions>
     </CodeBlockHeader>
     <CodeBlockContent language={language || undefined} wrap={wrap} aria-label={zh ? "代码" : "Code"}>
@@ -58,11 +58,11 @@ const components: Components = {
   table: ({ children }) => <div className="skill-markdown-table" tabIndex={0} role="region" aria-label="Table"><table>{children}</table></div>,
 };
 
-export function SkillMarkdown({ content, zh, onOpenExternal, allowRemoteImages = true }: { content: string; zh: boolean; onOpenExternal: (url: string) => void; allowRemoteImages?: boolean }) {
+export function SkillMarkdown({ content, zh, onOpenExternal, allowRemoteImages = true, conversation = false }: { conversation?: boolean; content: string; zh: boolean; onOpenExternal: (url: string) => void; allowRemoteImages?: boolean }) {
   const prefix = useId();
   const plugins = useMemo(() => [remarkGfm, [remarkSkillHeadings, { prefix }] satisfies [typeof remarkSkillHeadings, { prefix: string }]], [prefix]);
   return <DocumentContext.Provider value={{ zh, onOpenExternal, allowRemoteImages }}>
-    <article className="skill-markdown"><Markdown remarkPlugins={plugins} components={components} skipHtml>{skillMarkdownBody(content)}</Markdown></article>
+    <article className="skill-markdown"><Markdown remarkPlugins={plugins} components={components} skipHtml={!conversation}>{conversation ? content : skillMarkdownBody(content)}</Markdown></article>
   </DocumentContext.Provider>;
 }
 

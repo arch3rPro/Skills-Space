@@ -347,6 +347,94 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 
 /* Markdown uses the same theme and page scroll; only wide tables/code scroll sideways. */
 .skill-markdown { min-width: 0; color: var(--foreground); font-size: .875rem; line-height: 1.85; overflow-wrap: anywhere; }
+/* Conversation replies follow the app’s type scale; document views retain their reading scale. */
+.workshop-chat-page { -webkit-font-smoothing: antialiased; }
+.workshop-chat-header {
+  display: flex; align-items: center; gap: .5rem; min-width: 0;
+  padding-bottom: .625rem;
+}
+.workshop-chat-header h1 {
+  min-width: 0; margin: 0; font-size: 1rem; line-height: 1.4;
+  font-weight: 500; letter-spacing: normal;
+}
+.workshop-chat-header button { color: var(--muted-foreground); }
+.workshop-chat-header button:hover { color: var(--foreground); }
+.workshop-composer {
+  background: color-mix(in srgb, var(--muted) 22%, var(--background));
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.workshop-composer:focus-within { box-shadow: inset 0 0 0 1px var(--ring); }
+.workshop-model-trigger [data-slot="select-value"] { min-width: 0; overflow: hidden; }
+.workshop-model-menu { max-height: min(21rem, var(--radix-select-content-available-height)); }
+.workshop-model-menu [data-radix-select-viewport] { scrollbar-width: thin; }
+.workshop-model-menu [data-radix-select-viewport]::-webkit-scrollbar { display: block; width: 6px; }
+.workshop-model-menu [data-radix-select-viewport]::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+.workshop-model-menu [data-slot^="select-scroll-"] { display: none; }
+.workshop-composer .prompt-editor { min-height: 2rem; padding: .125rem .25rem; }
+.workshop-message-body, .workshop-transcript .skill-markdown {
+  font-size: .9375rem;
+  font-weight: 400;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.workshop-transcript .skill-markdown :is(h1,h2,h3,h4,h5,h6) {
+  margin-block: .8em .3em;
+  font-size: 1em;
+  font-weight: 600;
+}
+.workshop-transcript .skill-markdown h1 { font-size: 1.14em; }
+.workshop-transcript .skill-markdown h2 { font-size: 1.06em; }
+.workshop-transcript .skill-markdown strong { font-weight: 600; }
+.workshop-transcript .skill-markdown > :first-child { margin-top: 0; }
+.workshop-transcript .skill-markdown > :last-child { margin-bottom: 0; }
+.workshop-transcript .skill-markdown :is(td,th) { padding: .375rem .625rem; }
+.workshop-transcript button[aria-expanded], .workshop-step {
+  width: 100%; min-width: 0; max-width: 100%; border-radius: var(--radius-sm);
+}
+.workshop-chat-page [data-workshop-status="completed"] { color: var(--agent-installed); }
+.workshop-chat-page [data-workshop-status="failed"] { color: var(--destructive); }
+.workshop-chat-page [data-workshop-status="declined"] { color: var(--agent-configuration); }
+.workshop-chat-page [data-workshop-status="incomplete"] { color: var(--muted-foreground); }
+.workshop-chat-page [data-workshop-status="running"] { color: var(--color-blue-700); }
+.dark .workshop-chat-page [data-workshop-status="running"] { color: var(--color-blue-400); }
+.workshop-activity-toggle { width: 100%; justify-content: flex-start; font-weight: 400; padding-inline: .125rem .375rem; font-size: .8125rem; }
+.workshop-transcript button[aria-expanded] { justify-content: flex-start; }
+.workshop-activity-toggle:hover { background: var(--muted); }
+.workshop-activity-log { margin: .25rem 0 0 .5rem; padding-left: .5rem; border-left: 1px solid var(--border); color: var(--muted-foreground); }
+.workshop-step {
+  display: flex; min-width: 0; align-items: center; justify-content: flex-start;
+  gap: .5rem; min-height: 1.75rem; padding: .125rem .5rem;
+  color: var(--muted-foreground); font-size: .8125rem; font-weight: 400; text-align: left;
+}
+button.workshop-step:hover, button.workshop-step[aria-expanded="true"] { color: var(--foreground); background: var(--muted); }
+.workshop-step-detail { min-width: 0; margin: .25rem .5rem .5rem; }
+.workshop-step-detail [data-wrap] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workshop-step-detail [data-wrap] [data-slot="code-block-code"] { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.workshop-step-detail [data-wrap] [data-slot="code-block-line"] { margin-inline: 0; padding-inline: 0; }
+.workshop-activity-log [data-slot="code-block-content"] { max-height: min(14rem, 30vh); overflow-y: auto; }
+.workshop-activity-log .skill-markdown { color: var(--muted-foreground); font-size: .8125rem; }
+.workshop-report-reading .skill-markdown p { white-space: pre-line; }
+.workshop-reply-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.workshop-copy { color: var(--muted-foreground); }
+@media (hover: hover) {
+  .workshop-reply:not(:hover):not(:focus-within) .workshop-copy { opacity: 0; }
+}
+.workshop-action-reminder[data-state="open"] {
+  display: flex; flex-direction: column; width: 100%; max-height: 42vh;
+  padding: .625rem .875rem;
+  border: 1px solid var(--border); border-radius: var(--radius-xl);
+  background: var(--card); color: var(--card-foreground);
+}
+.workshop-action-reminder[data-state="closed"] { align-self: flex-start; }
+.workshop-question-option { min-height: 2rem; height: auto; gap: .625rem; padding: .3rem .5rem; color: var(--foreground); }
+.workshop-choice-number {
+  display: inline-grid; place-items: center; flex-shrink: 0; min-width: 1.25rem; height: 1.25rem;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  font-size: .75rem; font-weight: 400; color: var(--muted-foreground);
+}
+.workshop-choice-arrow { opacity: 0; color: var(--muted-foreground); }
+.workshop-question-option:is(:hover,:focus-visible) .workshop-choice-arrow { opacity: 1; }
+.workshop-step-detail [data-slot="code-block"] + [data-slot="code-block"] { margin-top: .375rem; }
 .skill-markdown > :first-child { margin-top: 0; }
 .skill-markdown > :last-child { margin-bottom: 0; }
 .skill-markdown :is(h1,h2,h3,h4,h5,h6) { margin-block: 1.5em .6em; font-weight: 500; line-height: 1.4; scroll-margin-block: 1.25rem; }
@@ -508,7 +596,7 @@ body[data-design-preview] {
 :is(.filter-trigger, .choice-fit) [data-slot="filter-sizer"] { display: grid; visibility: hidden; overflow: hidden; pointer-events: none; }
 :is(.filter-trigger, .choice-fit) [data-slot="filter-sizer"] > span { grid-area: 1 / 1; white-space: nowrap; }
 
-/* Store and skill management keep pagination visible while their cards scroll. */
-.app-page:has(> :is(.store-page, .inventory-page)) { height: 100%; display: flex; flex-direction: column; padding-bottom: 1rem; }
+/* These pages keep their navigation visible while their lists scroll. */
+.app-page:has(> :is(.store-page, .inventory-page, .workshop-conversations-page)) { height: 100%; display: flex; flex-direction: column; padding-bottom: 1rem; }
 
 .app-page:has(> .inventory-page) > .page-heading { flex-shrink: 0; }

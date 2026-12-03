@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode, type KeyboardEvent } from 'react';
-import { ChevronRightIcon, CircleCheckIcon, CircleHelpIcon, CircleXIcon, PencilIcon, TerminalIcon, CopyIcon, FileTextIcon, FolderTreeIcon, LoaderCircleIcon, PlayIcon, RefreshCwIcon, ArrowUpIcon, SquareIcon, XIcon } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState, type ReactNode, type KeyboardEvent } from 'react';
+import { BoxIcon, MessageCircleQuestionIcon, ArrowRightIcon, ChevronRightIcon, CheckIcon, MessageSquareTextIcon, CircleDashedIcon, BanIcon, GlobeIcon, FilesIcon, CircleXIcon, PencilIcon, TerminalIcon, CopyIcon, FileTextIcon, FolderTreeIcon, LoaderCircleIcon, RefreshCwIcon, ArrowUpIcon, SquareIcon, XIcon } from 'lucide-react';
 import { SkillDiffView } from '@/components/skill-diff-view';
 import type { SkillDiff } from '@/lib/upstream';
-import { workshop } from '@/lib/workshop';
+import { workshop, type CreationProposal,type WorkshopModel } from '@/lib/workshop';
 import { Button } from '@/components/ui/button';
+import { WorkshopExampleCard } from './workshop-example';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
 import { FieldLegend, FieldSet } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
@@ -17,9 +18,9 @@ import { SkillMarkdown, SkillCodeBlock } from '@/components/skill-markdown';
 
 export type WorkbenchWorkspace = { file: string; filesOpen: boolean };
 export type WorkshopQuestion = { token: string; questions: { id:string; question:string; isOther?:boolean; options?:{label:string;description:string}[] }[] };
-type WorkshopTool = {id:string;label?:string;status:string;output?:string};
+type WorkshopTool = {id:string;label?:string;path?:string;url?:string;command?:string;status:string;output?:string};
 type WorkshopChange = {path:string;kind:'added'|'modified'|'removed'};
-export type WorkbenchMessage = { id: string; role: 'user' | 'assistant'; text: string; skill?:'creator'|'evaluator'|'optimizer';agent?:'codex'|'pi'|'claude-code'|'sarvam-code';skillVersion?:string; files?: string[]; updates?: string[]; choices?: string[]; question?:string; plan?:boolean; runId?:string; startedAt?:number; finishedAt?:number; failed?:boolean; tools?:WorkshopTool[]; changes?:WorkshopChange[] };
+export type WorkbenchMessage = { actualModel?:WorkshopModel;modelChange?:{from:WorkshopModel|null;to:WorkshopModel|null}; id: string; role: 'user' | 'assistant'; text: string; skill?:'creator'|'evaluator'|'optimizer';agent?:'codex'|'pi'|'claude-code'|'sarvam-code';skillVersion?:string; files?: string[]; updates?: string[]; choices?: string[]; question?:string; plan?:boolean; preview?:boolean; clarification?:boolean; sample?:CreationProposal; creating?:boolean; created?:boolean; creationTrial?:boolean; evaluationPreparation?:boolean; runId?:string; startedAt?:number; finishedAt?:number; failed?:boolean; tools?:WorkshopTool[]; changes?:WorkshopChange[] };
 export type WorkbenchFile = { path: string; readable?: boolean };
 type TreeNode = { name: string; path: string; file?: WorkbenchFile; children: TreeNode[] };
 
@@ -79,41 +80,77 @@ function FileTree({ nodes, selected, onFile, collapsed, onToggle, depth = 0 }: {
   </ul>;
 }
 
+type WorkshopAction = {label:string; onSelect:()=>void; disabled?:boolean; dismiss?:boolean};
+
+function ActionReminder({title, actions, children, note, zh}: {
+  title:string; actions?:WorkshopAction[]; children?:ReactNode; note?:string; zh:boolean;
+}) {
+  const [open,setOpen]=useState(false);
+  const toggleLabel=open?(zh?'关闭问题':'Dismiss question'):(zh?'重新打开问题':'Reopen question');
+  return <Collapsible open={open} onOpenChange={setOpen}
+    className="workshop-action-reminder min-w-0 max-w-full" aria-label={title}>
+    <div className="flex items-center justify-between gap-2">
+      {open&&<span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+        <MessageCircleQuestionIcon aria-hidden="true" className="size-4"/>{zh?'问题':'Question'}
+      </span>}
+      <CollapsibleTrigger asChild>
+        <Button variant="plain" size={open?'icon-xs':'xs'} className="min-w-0 text-muted-foreground hover:bg-muted hover:text-foreground"
+          aria-label={open?toggleLabel:toggleLabel+' · '+title} title={toggleLabel}>
+          {open?<XIcon/>:<><MessageCircleQuestionIcon/><span className="truncate">{title}</span><ChevronRightIcon/></>}
+        </Button>
+      </CollapsibleTrigger>
+    </div>
+    <CollapsibleContent forceMount className="mt-2 min-w-0 overflow-y-auto data-[state=closed]:hidden">
+      {actions&&<>
+        <p className="mb-2 px-1 text-sm font-medium">{title}</p>
+        <div className="grid gap-0.5">{actions.map((action,index)=>
+          <Button key={action.label} variant="navigation" className="workshop-question-option" disabled={action.disabled}
+            onClick={()=>{if(action.dismiss)setOpen(false);action.onSelect();}}>
+            <span aria-hidden="true" className="workshop-choice-number">{index+1}</span>
+            <span className="min-w-0 flex-1 whitespace-normal text-start">{action.label}</span>
+            <ArrowRightIcon aria-hidden="true" className="workshop-choice-arrow"/>
+          </Button>)}</div>
+        {note&&<p className="mt-2 px-1 text-xs text-muted-foreground">{note}</p>}
+      </>}
+      {children}
+    </CollapsibleContent>
+  </Collapsible>;
+}
+
 function QuestionPanel({question,onAnswer,zh}: {question:WorkshopQuestion;onAnswer:(answers:Record<string,string>)=>Promise<void>;zh:boolean}) {
   const [answers,setAnswers]=useState<Record<string,{value:string; custom?:boolean}>>({});
   const [sending,setSending]=useState(false);
   const [error,setError]=useState('');
-  const form=useRef<HTMLFormElement>(null);
-  useEffect(()=>{form.current?.querySelector<HTMLElement>('input, textarea')?.focus();},[]);
   const submit = <Button type="submit" size="sm" className="ml-auto"
     disabled={sending||question.questions.some(item=>!answers[item.id]?.value.trim())}>
     {sending?(zh?'正在提交…':'Submitting…'):(zh?'发送':'Send')}
   </Button>;
-  return <Card size="sm" className="max-h-[42vh] overflow-y-auto"><CardContent>
-    <form ref={form} className="flex flex-col gap-2" aria-label={zh?'问题':'Questions'} onSubmit={async event=>{
+  return <form className="flex flex-col gap-2 p-1" aria-label={zh?'问题':'Questions'} onSubmit={async event=>{
       event.preventDefault();
       setSending(true);
       setError('');
       try { await onAnswer(Object.fromEntries(Object.entries(answers).map(([id, answer])=>[id,answer.value]))); }
       catch(reason){setError(String(reason));setSending(false);}
     }}>
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><CircleHelpIcon aria-hidden="true" className="size-3.5"/>{zh?'问题':'Question'}</p>
       {question.questions.map((item, index)=>{
         const selected=answers[item.id];
         const hasCustomAnswer=item.isOther||!item.options?.length;
         const last=index===question.questions.length-1;
         return <FieldSet key={item.id} className="gap-1" disabled={sending}>
           <FieldLegend variant="label" className="mb-1 max-w-full [overflow-wrap:anywhere]">{item.question}</FieldLegend>
-          {item.options?.map((option, optionIndex)=><label key={option.label} className="flex cursor-pointer items-baseline gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-muted focus-within:ring-1 focus-within:ring-ring has-checked:bg-muted">
+          {item.options?.map((option,optionIndex)=><label key={option.label} className="workshop-question-option flex cursor-pointer items-baseline rounded-md text-sm hover:bg-muted focus-within:ring-1 focus-within:ring-ring has-checked:bg-muted">
             <input className="sr-only" type="radio" name={item.id} checked={!selected?.custom&&selected?.value===option.label} onChange={()=>setAnswers(previous=>({...previous,[item.id]:{value:option.label}}))}/>
-            <span aria-hidden="true" className="shrink-0 rounded bg-muted px-1.5 text-xs text-muted-foreground">{optionIndex+1}</span>
-            <span className="min-w-0 [overflow-wrap:anywhere]">{option.label}{option.description&&<> <span className="text-muted-foreground">{option.description}</span></>}</span>
+            <span aria-hidden="true" className="workshop-choice-number">{optionIndex+1}</span>
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{option.label}
+              {option.description&&<span className="block text-xs leading-relaxed text-muted-foreground">{option.description}</span>}
+            </span>
+            {selected?.value===option.label&&!selected.custom&&<CheckIcon aria-hidden="true" className="size-3.5"/>}
           </label>)}
           {(hasCustomAnswer||last)&&<div className="flex min-w-0 items-end gap-2">
             {hasCustomAnswer&&<div className="flex min-w-0 flex-1 items-center gap-1.5">
               <PencilIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground"/>
               <Textarea variant="plain" autoComplete="off" aria-label={zh?`自行撰写回复 · ${item.question}`:`Write an answer · ${item.question}`}
-                placeholder={zh?'或自行撰写回复':'Or write your own answer'} maxLength={2000} rows={1}
+                placeholder={item.options?.length?(zh?'或写下你的回答':'Or write your own answer'):(zh?'写下你的回答':'Write your answer')} maxLength={2000} rows={1}
                 className="min-h-7 max-h-20 resize-none bg-transparent px-1 py-1"
                 value={selected?.custom?selected.value:''}
                 onChange={event=>setAnswers(previous=>({...previous,[item.id]:{value:event.target.value,custom:true}}))}/>
@@ -123,8 +160,7 @@ function QuestionPanel({question,onAnswer,zh}: {question:WorkshopQuestion;onAnsw
         </FieldSet>;
       })}
       {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-    </form>
-  </CardContent></Card>;
+    </form>;
 }
 
 function WorkshopElapsed({startedAt, finishedAt, zh}: {startedAt:number;finishedAt?:number;zh:boolean}) {
@@ -144,33 +180,102 @@ function WorkshopElapsed({startedAt, finishedAt, zh}: {startedAt:number;finished
   </span>;
 }
 
-function WorkshopExecution({tool, finished, zh, onInspect}: {tool:WorkshopTool;finished:boolean;zh:boolean;onInspect:()=>void}) {
-  const t=(cn:string,en:string)=>zh?cn:en;
-  const [StatusIcon, status]: [typeof TerminalIcon, string] = tool.status==='completed'?[CircleCheckIcon,t('已完成','Completed')]
-    :tool.status==='failed'?[CircleXIcon,t('失败','Failed')]
-    :tool.status==='declined'?[CircleXIcon,t('已拒绝','Declined')]
-    :finished?[TerminalIcon,t('未完成','Incomplete')]
-    :[LoaderCircleIcon,t('正在执行','Running')];
-  const command=tool.label??t('工具调用','Tool call');
-  const statusLabel=<span className="inline-flex shrink-0 items-center gap-1"><StatusIcon aria-hidden="true" className="size-3.5"/>{status}</span>;
-  if(!tool.output)return <div className="flex h-7 min-w-0 items-center gap-2 border border-transparent px-2.5 text-[0.8rem]">
-    {statusLabel}<OverflowText text={command} className="min-w-0 flex-1 truncate font-mono"/>
-  </div>;
-  return <Collapsible onOpenChange={open=>{if(open)onInspect();}}>
-    <CollapsibleTrigger asChild><Button variant="navigation" size="sm" className="group/execution gap-2 font-normal">
-      {statusLabel}<span className="min-w-0 flex-1 truncate text-left font-mono">{command}</span>
-      <ChevronRightIcon aria-hidden="true" className="group-data-[state=open]/execution:rotate-90"/>
-    </Button></CollapsibleTrigger>
-    <CollapsibleContent className="pt-1">
-      <SkillCodeBlock code={tool.output} zh={zh} wrap/>
+function executionDisplay(tool:WorkshopTool, zh:boolean, agent:string) {
+  const command = tool.label ?? '';
+  const wrapped = /^(?:\S*\/)?(?:zsh|bash|sh) -[a-z]*c (['"])([\s\S]*)\1$/.exec(command);
+  const read = /^cat ([\w./-]+)$/.exec(wrapped?.[2] ?? command);
+  if (read || command.toLowerCase()==='read') {
+    const path = tool.path ?? read?.[1];
+    if (!path) return { label: zh ? '读取文件' : 'Read file', detail: zh ? '未记录路径' : 'Path unavailable', Icon: FileTextIcon };
+    const label = path === 'CREATION.md' ? (zh ? '读取创建需求' : 'Read creation request')
+      : path === '.skills-space/INSTRUCTIONS.md' ? (zh ? '读取技能说明' : 'Read skill instructions')
+      : (zh ? '读取文件' : 'Read file');
+    return { label, detail: path, Icon: FileTextIcon };
+  }
+  if (command === 'read_web') return { label: zh ? '读取网页' : 'Read webpage', detail: tool.url, Icon: GlobeIcon };
+  if (command === 'File changes') return { label: zh ? '更改文件' : 'Change files', Icon: FilesIcon };
+  const script=tool.command || wrapped?.[2] || ((agent==='codex'||agent==='sarvam-code') && command);
+  if (script) {
+    const needsPreview=/[\r\n]/.test(script) || script.length>96;
+    const detail=needsPreview ? script.trimStart().split(/[\r\n]/,1)[0].slice(0,96).trimEnd()+'…' : script;
+    return {label:zh?'运行命令':'Run command', detail, fullCommand:needsPreview?(tool.command||command):undefined, Icon:TerminalIcon};
+  }
+  return { label: command || (zh ? '调用工具' : 'Tool call'), Icon: TerminalIcon };
+}
+
+function WorkshopExecution({tool, finished, zh, agent}: {tool:WorkshopTool;finished:boolean;zh:boolean;agent:string}) {
+  const {label, detail, fullCommand, Icon} = executionDisplay(tool, zh, agent);
+  const state = tool.status === 'completed' || tool.status === 'failed' || tool.status === 'declined'
+    ? tool.status : finished ? 'incomplete' : 'running';
+  const { Icon: StatusIcon, label: status } = {
+    completed: { Icon: CheckIcon, label: zh?'已完成':'Completed' },
+    failed: { Icon: CircleXIcon, label: zh?'失败':'Failed' },
+    declined: { Icon: BanIcon, label: zh?'已拒绝':'Declined' },
+    running: { Icon: LoaderCircleIcon, label: zh?'正在执行':'Running' },
+    incomplete: { Icon: CircleDashedIcon, label: zh?'未完成':'Incomplete' },
+  }[state];
+  const row = <>
+    <Icon aria-hidden="true" className="size-3.5 shrink-0"/>
+    <span className={detail?"max-w-[50%] shrink-0 truncate":"min-w-0 truncate"}>{label}</span>
+    {detail&&<span title={detail} className="workshop-step-target min-w-0 truncate font-mono text-xs text-muted-foreground">{detail}</span>}
+    <span title={status} data-workshop-status={state} className="ml-auto inline-flex shrink-0 items-center gap-1">
+      <StatusIcon aria-hidden="true" className={'size-3.5 '+(state==='running'?'animate-spin motion-reduce:animate-none':'')}/>
+      <span className={state==='completed'||state==='running'?'sr-only':undefined}>{status}</span>
+    </span>
+  </>;
+  if (!tool.output && !fullCommand) return <div className="workshop-step">{row}</div>;
+  return <Collapsible>
+    <CollapsibleTrigger asChild><Button variant="navigation" size="sm" className="workshop-step">{row}</Button></CollapsibleTrigger>
+    <CollapsibleContent className="workshop-step-detail">
+      {fullCommand&&<SkillCodeBlock code={fullCommand} title={zh?'完整命令':'Full command'} zh={zh} wrap/>}
+      {tool.output&&<SkillCodeBlock code={tool.output} title={fullCommand?(zh?'输出':'Output'):undefined} zh={zh} wrap/>}
     </CollapsibleContent>
   </Collapsible>;
 }
 
-export function WorkshopWorkbench({ id, agent, agentName, messages, files, workspace, onWorkspace, content, fileLoading = false, fileError = false, onFileRetry, onRefreshFiles, refreshing = false, notice, input, onInput, onSend, onStop, onConfirm, confirmLabel, onReviewResult, composerReplacement, onReviewPlan, promptEditor, sendDisabled = false, onInputKeyDown, running = false, activity, question, onAnswer, disabled = false, onCopy, onOpenExternal, zh, scrolls }: {
+function WorkshopSteps({tools,updates,assessment=false,working,finished,statusText,agent,zh,onOpenExternal}:{
+  tools:WorkshopTool[];updates:string[];assessment?:boolean;working:boolean;finished:boolean;
+  statusText:string;agent:string;zh:boolean;onOpenExternal:(url:string)=>void;
+}) {
+  const t=(cn:string,en:string)=>zh?cn:en;
+  const [open,setOpen]=useState(false);
+  const steps=tools.length+updates.length;
+  if(!steps)return null;
+  const lastTool=tools[tools.length-1];
+  const stepSummary=!open&&lastTool?executionDisplay(lastTool,zh,agent).label:undefined;
+  return <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger asChild><Button variant="plain" size="xs" className="workshop-activity-toggle group min-w-0 justify-start text-muted-foreground">
+        <ChevronRightIcon aria-hidden="true" className="motion-safe:transition-transform group-data-[state=open]:rotate-90"/>
+        {working&&<LoaderCircleIcon data-workshop-status="running" aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none"/>}
+        <span className="font-medium text-foreground">{assessment?t('评估步骤','Evaluation steps')+' · '+steps:t(`${steps} 个步骤`,`${steps} ${steps===1?'step':'steps'}`)}</span>
+        {tools.some(tool=>tool.status==='failed')&&<span data-workshop-status="failed">{t('有步骤失败','Failed step')}</span>}
+        {tools.some(tool=>tool.status==='declined')&&<span data-workshop-status="declined">{t('有步骤被拒绝','Declined step')}</span>}
+        {!assessment&&(working||stepSummary)&&<span role={working?'status':undefined} className="min-w-0 truncate font-normal">· {working?statusText:stepSummary}</span>}
+      </Button></CollapsibleTrigger>
+    <CollapsibleContent className="workshop-activity-log">
+      {tools.map(tool=><WorkshopExecution key={tool.id} tool={tool} agent={agent} finished={finished} zh={zh}/>)}
+      {updates.map(note=><div key={note} className="flex min-w-0 items-start gap-2 px-2 py-1">
+        <MessageSquareTextIcon aria-hidden="true" className="mt-1 size-3.5 shrink-0"/>
+        <SkillMarkdown conversation content={note} zh={zh} onOpenExternal={onOpenExternal}/>
+      </div>)}
+    </CollapsibleContent>
+  </Collapsible>;
+}
+
+function ProposalContent({sample,zh,onOpenExternal}:{sample:CreationProposal;zh:boolean;onOpenExternal:(url:string)=>void}) {
+  return <div className="flex min-w-0 flex-col gap-3">
+    <SkillMarkdown conversation content={sample.behavior} zh={zh} onOpenExternal={onOpenExternal}/>
+    {sample.input && sample.output && <WorkshopExampleCard label={zh?'技能使用示例':'Skill usage example'} inputLabel={zh?'示例输入':'Example input'}
+      input={<SkillMarkdown conversation content={sample.input} zh={zh} allowRemoteImages={false} onOpenExternal={onOpenExternal}/>}
+      answerLabel={zh?'示例回答':'Example answer'}
+      answer={<SkillMarkdown conversation content={sample.output} zh={zh} onOpenExternal={onOpenExternal}/>}/>}
+  </div>;
+}
+
+export function WorkshopWorkbench({ renderEvaluation, id, agent, agentName, messages, files, workspace, onWorkspace, content, fileLoading = false, fileError = false, onFileRetry, onRefreshFiles, refreshing = false, notice, input, onInput, onSend, onStop, onConfirm, confirmLabel, evaluationActions, creationActions, onReviewResult, composerReplacement, onReviewPlan, promptEditor, composerFiles, attachButton, modelPicker, hasPromptContent, sendDisabled = false, onInputKeyDown, running = false, activity, question, onAnswer, disabled = false, onCopy, onOpenExternal, zh, scrolls }: {
   id: string; agent: string; agentName?: string; messages: WorkbenchMessage[]; files: WorkbenchFile[]; workspace: WorkbenchWorkspace;
   onWorkspace: (value: Partial<WorkbenchWorkspace>) => void; content: string; fileLoading?: boolean; fileError?: boolean; onFileRetry?: () => void; onRefreshFiles: () => void; refreshing?: boolean; notice?: ReactNode; input: string;
-  sendDisabled?:boolean; promptEditor?: ReactNode; onReviewResult?: () => void; composerReplacement?: ReactNode; onReviewPlan?: () => void; confirmLabel?: string; onInputKeyDown?:(event:KeyboardEvent<HTMLElement>)=>boolean;
+  renderEvaluation?:(message:WorkbenchMessage)=>ReactNode; evaluationActions?:WorkshopAction[]; creationActions?:WorkshopAction[]; sendDisabled?:boolean; hasPromptContent?:boolean; promptEditor?: ReactNode; composerFiles?:ReactNode; attachButton?:ReactNode; modelPicker?:ReactNode; onReviewResult?: () => void; composerReplacement?: ReactNode; onReviewPlan?: () => void; confirmLabel?: string; onInputKeyDown?:(event:KeyboardEvent<HTMLElement>)=>boolean;
   onInput: (text: string) => void; onSend: () => void; onStop: () => void; onConfirm?: () => void; running?: boolean;
   question?:WorkshopQuestion; onAnswer?:(answers:Record<string,string>)=>Promise<void>;
   activity?: string; disabled?: boolean; onCopy: (content: string) => void; onOpenExternal: (url: string) => void; zh: boolean;
@@ -180,24 +285,20 @@ export function WorkshopWorkbench({ id, agent, agentName, messages, files, works
   const conversation = useRef<HTMLDivElement>(null), fileBody = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true), lastMessage = messages[messages.length - 1];
   const activeReply=running&&lastMessage?.role==='assistant'&&!lastMessage.finishedAt?lastMessage:undefined;
-  const [processOpen,setProcessOpen]=useState<Record<string,boolean>>({});
-  const status=running&&!question?<div role="status" className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-    <LoaderCircleIcon aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none"/>
-    <span className="truncate">{activity||(activeReply?.tools?.some(tool=>tool.status==='inProgress')?t('正在执行…','Running…'):t('思考中…','Thinking…'))}</span>
+  // Native questions can split one run across several assistant replies.
+  const runStarts=new Map<string,number>();
+  for(const message of messages){
+    if(message.role==='assistant' && !message.evaluationPreparation && message.runId && message.startedAt!==undefined && !runStarts.has(message.runId))
+      runStarts.set(message.runId,message.startedAt);
+  }
+  const statusText=activity || (activeReply?.creating?t('正在创建技能…','Creating the skill…')
+    :activeReply?.creationTrial?t('正在试用技能…','Trying the skill…'):t('正在回复…','Replying…'));
+  const status=running&&!question?<div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+    <LoaderCircleIcon aria-hidden="true" data-workshop-status="running" className="size-3.5 animate-spin motion-reduce:animate-none"/>{statusText}
   </div>:null;
-  const latestAuthoringMessage = [...messages].reverse().find(message => message.skill !== 'evaluator');
   const [diff,setDiff]=useState<{draftId:string;runId:string;files:WorkshopChange[];data?:SkillDiff;error?:string}>();
   const shownDiff=workspace.filesOpen&&diff?.draftId===id?diff:undefined;
   const [diffCache,setDiffCache]=useState<Record<string,SkillDiff>>({});
-  const recentChange=[...messages].reverse().find(message=>message.changes?.length)?.runId;
-  useEffect(()=>{
-    if(!recentChange)return;
-    let live=true;
-    void workshop<SkillDiff>('diff',{id,runId:recentChange}).then(data=>{
-      if(live)setDiffCache(previous=>({...previous,[recentChange]:data}));
-    }).catch(()=>{/* The review button reports unavailable comparisons. */});
-    return ()=>{live=false;};
-  },[id,recentChange]);
   const previousQuestion=useRef(question?.token);
   useEffect(()=>{
     if(previousQuestion.current&&!question)document.getElementById('workshop-message')?.focus();
@@ -205,6 +306,7 @@ export function WorkshopWorkbench({ id, agent, agentName, messages, files, works
   },[question]);
   const progressText=(update:string)=>update.replace(/<!-- skills-space:(?:plan-ready|scope-change) -->/g,'').trim();
   const currentPlan=[...messages].reverse().find(message=>message.plan);
+
   const [diffFile,setDiffFile]=useState('');
   async function showChanges(message:WorkbenchMessage) {
     if(!message.runId||!message.changes?.length)return;
@@ -241,81 +343,146 @@ export function WorkshopWorkbench({ id, agent, agentName, messages, files, works
   useEffect(() => {
     if (fileBody.current && !fileLoading) fileBody.current.scrollTop = scrolls[`${id}:${workspace.file}`] ?? 0;
   }, [id, workspace.file, workspace.filesOpen, fileLoading, content, scrolls]);
-  const canSend=!!input.split('\uFFFC').join('').trim()&&(!input.startsWith('/')||!!promptEditor)&&!disabled&&!running&&!sendDisabled;
+  const canSend=(hasPromptContent??(!!composerFiles||!!input.split('\uFFFC').join('').trim()))&&(!input.startsWith('/')||!!promptEditor)&&!disabled&&!running&&!sendDisabled;
   const selectedFile = files.find(file => file.path === workspace.file);
+
+  let reminder:ReactNode;
+  if (question && onAnswer) {
+    reminder=<ActionReminder key={id+question.token} title={t('需要你补充信息','Your input is needed')} zh={zh}>
+      <QuestionPanel question={question} onAnswer={onAnswer} zh={zh}/>
+    </ActionReminder>;
+  } else if (!running && evaluationActions?.length) {
+    reminder=<ActionReminder key={id+'evaluation'+lastMessage?.id} title={t('评估完成，接下来想做什么？','Evaluation complete. What would you like to do next?')} zh={zh} actions={evaluationActions}/>;
+  } else if (!running && onConfirm) {
+    const title=currentPlan?.sample?t('按这个方案创建技能吗？','Create the skill as proposed?'):t('按这个方案继续吗？','Proceed with this plan?');
+    const actions:WorkshopAction[]=[
+      {label:confirmLabel??t('按方案构建','Build this plan'), onSelect:onConfirm, disabled:disabled||sendDisabled||!!input.trim()||!!composerFiles},
+      {label:t('需要调整，继续讨论','Make changes in the conversation'), dismiss:true, disabled,
+        onSelect:()=>document.getElementById('workshop-message')?.focus()},
+    ];
+    if(onReviewPlan) actions.push({label:t('查看完整方案','View full plan'),onSelect:()=>{setDiff(undefined);onReviewPlan();}});
+    reminder=<ActionReminder key={id+'confirm'+(currentPlan?.id??'')} title={title} zh={zh} actions={actions}
+      note={input.trim()||composerFiles?t('先发送输入框里的修改意见，再确认。','Send your edits before confirming.'):undefined}/>;
+  } else if (!running && onReviewResult) {
+    reminder=<ActionReminder key={id+'review'+(lastMessage?.id??'')} title={t('本轮优化已完成，要查看结果吗？','Optimization is complete. Review the results?')} zh={zh}
+      actions={[{label:t('查看优化结果','Review optimization results'),onSelect:onReviewResult}]}/>;
+  } else if (!running && creationActions) {
+    reminder=<ActionReminder key={id+'created'+(lastMessage?.id??'')} title={t('技能已创建，接下来想做什么？','Your skill is ready. What would you like to do next?')} zh={zh} actions={creationActions}/>;
+  }
 
   return <div className="min-h-0 min-w-0 flex-1 overflow-x-auto" aria-label={t('技能创作工作台', 'Skill workbench')}>
     <ResizablePanelGroup orientation="horizontal" className={workspace.filesOpen ? 'min-w-[920px]' : undefined} aria-label={t('工作台分栏', 'Workbench panels')}>
       <ResizablePanel id="workshop-chat-panel" defaultSize={workspace.filesOpen ? '40%' : '100%'} minSize={workspace.filesOpen ? '40%' : '100%'}>
-        <section className="mx-auto flex h-full w-full max-w-3xl min-w-0 flex-col px-4 pb-2" aria-label={t('创作对话', 'Conversation')}>
+        <section className="mx-auto flex h-full w-full max-w-3xl min-w-0 flex-col px-3 pb-1 sm:px-6" aria-label={t('创作对话', 'Conversation')}>
           <div ref={conversation} aria-label={t('对话记录', 'Messages')} tabIndex={0}
-            className="no-scrollbar flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto pb-8 pt-5"
+            className="workshop-transcript no-scrollbar flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto pb-5 pt-6"
             onScroll={event => {
               const pane = event.currentTarget;
               scrolls[`${id}:chat`] = pane.scrollTop;
               nearBottom.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80;
             }}>
             {messages.map(message => {
-              const elapsed=message.startedAt!==undefined&&(message===activeReply||message.finishedAt!==undefined)
-                ? <WorkshopElapsed startedAt={message.startedAt} finishedAt={message.finishedAt} zh={zh}/>
+              const startedAt=message.evaluationPreparation?message.startedAt:(message.runId?runStarts.get(message.runId):message.startedAt);
+              const elapsed=startedAt!==undefined&&(message===activeReply||message.finishedAt!==undefined)
+                ? <WorkshopElapsed startedAt={startedAt} finishedAt={message.finishedAt} zh={zh}/>
                 : null;
-              const hasProcess=!!message.tools?.length||message.updates?.some(update=>progressText(update));
-              return message.role === 'user' ? <div key={message.id} className="min-w-0 max-w-[85%] self-end rounded-xl bg-muted/60 px-4 py-3 [overflow-wrap:anywhere]">
-              {message.question&&<p className="text-sm text-muted-foreground">{message.question}</p>}
-              <p className="whitespace-pre-wrap text-sm leading-6">{message.text}</p>
-            </div> : <div key={message.id} className="flex min-w-0 flex-col gap-3">
-              {message.skill?<p className="flex items-center gap-2 text-xs text-muted-foreground"><AgentLogo name={message.agent??agent} size={14}/><Hint text={message.skillVersion?`${message.skill} · ${message.skillVersion}`:undefined} focusable><span>{{creator:t('技能创建','Skill creation'),evaluator:t('技能评估','Skill evaluation'),optimizer:t('技能优化','Skill optimization')}[message.skill]}{message.agent?' · '+({codex:'Codex',pi:'Pi','claude-code':'Claude Code','sarvam-code':'Sarvam Code'}[message.agent]??message.agent):''}</span></Hint></p>:null}
-              {hasProcess ? <Collapsible
-                open={processOpen[message.id]??(message===activeReply)}
-                onOpenChange={open=>setProcessOpen(previous=>({...previous,[message.id]:open}))}>
-                <CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="group">
-                  <ChevronRightIcon data-icon="inline-start" className="group-data-[state=open]:rotate-90"/>
-                  {elapsed??t('过程记录','Progress notes')}
-                </Button></CollapsibleTrigger>
-                <CollapsibleContent className="pt-1 text-muted-foreground">
-                  {message.tools?.map(tool=><WorkshopExecution key={tool.id} tool={tool} finished={!!message.finishedAt} zh={zh} onInspect={()=>setProcessOpen(previous=>({...previous,[message.id]:true}))}/>)}
-                  {message.updates?.map((update, index) => {
-                    const content=progressText(update);
-                    return content&&<SkillMarkdown key={index} content={content} zh={zh} onOpenExternal={onOpenExternal}/>;
-                  })}
-                </CollapsibleContent>
-              </Collapsible> : elapsed&&<p className="text-xs text-muted-foreground">{elapsed}</p>}
-              {message.plan?<Card size="sm"><CardContent className="flex flex-col gap-2">
-                <span className="text-xs text-muted-foreground">{message===currentPlan&&(message===latestAuthoringMessage||running)?t('方案','Plan'):t('历史方案','Previous plan')}</span>
-                <SkillMarkdown content={message.text} zh={zh} onOpenExternal={onOpenExternal}/>
-              </CardContent></Card>:message.text&&<SkillMarkdown content={message.text} zh={zh} onOpenExternal={onOpenExternal}/>}
-              {message.changes?.length?<Card size="sm"><CardContent className="flex flex-wrap items-center justify-between gap-2">
-                <ul className="min-w-0 text-sm">{message.changes.map(change=>{
-                  const file=message.runId?diffCache[message.runId]?.files.find(item=>item.path===change.path):undefined;
-                  const lines=file?.diff.split('\n')??[];
-                  return <li key={change.path} className="break-all">{change.path} <span className="text-muted-foreground">{file?.diff?`+${lines.filter(line=>line.startsWith('+')).length} −${lines.filter(line=>line.startsWith('-')).length}`:({added:t('新增','Added'),modified:t('修改','Modified'),removed:t('删除','Deleted')})[change.kind]}</span></li>;
-                })}</ul>
-                <Button variant="outline" size="sm" onClick={()=>void showChanges(message)}>{t('查看变更','Review changes')}</Button>
-              </CardContent></Card>:null}
-              {message.files?.length ? <div className="flex flex-wrap gap-2">{message.files.map(file => <Button key={file} variant="ghost" size="sm" onClick={() => selectFile(file)}>
+              const speakerName=message.agent?{codex:'Codex',pi:'Pi','claude-code':'Claude Code','sarvam-code':'Sarvam Code'}[message.agent]:agentName||agent;
+              const updates=[...new Set(message.updates?.map(progressText).filter(note=>note && note!==message.text.trim()))];
+              const working=message===activeReply&&!question;
+              const preparation=!!message.evaluationPreparation;
+              const assessment=message.role==='assistant'&&message.skill==='evaluator'&&!message.creationTrial&&!preparation;
+              const evaluation=assessment?renderEvaluation?.(message):null;
+              const tools=message.tools??[];
+              const steps=tools.length+updates.length;
+              const copyText=message.sample?.output ?? message.text;
+              const copyAnswer=!preparation && !assessment && copyText && !working && (!message.preview||message.sample||message.clarification) &&
+                <Hint text={t('复制回答','Copy answer')}><Button variant="ghost" size="icon-xs" className="workshop-copy" aria-label={t('复制回答','Copy answer')} onClick={()=>onCopy(copyText)}><CopyIcon/></Button></Hint>;
+              const change=message.modelChange;
+              const changeName=(model:WorkshopModel|null)=>!model?t('默认','Default')
+                :change?.from?.label===change?.to?.label ? [model.provider,model.id].filter(Boolean).join(' / ') : model.label;
+              return message.role === 'user' ? <Fragment key={message.id}>
+                {message.modelChange&&<div role="note" className="flex min-w-0 items-center gap-3 text-xs text-muted-foreground">
+                  <span className="h-px flex-1 bg-border/60"/><BoxIcon className="size-3.5 shrink-0" aria-hidden="true"/>
+                  <span className="max-w-[75%] text-center [overflow-wrap:anywhere]">{t(
+                    '模型已从 '+changeName(message.modelChange.from)+' 更改为 '+changeName(message.modelChange.to)+'。',
+                    'Model changed from '+changeName(message.modelChange.from)+' to '+changeName(message.modelChange.to)+'.')}</span>
+                  <span className="h-px flex-1 bg-border/60"/>
+                </div>}
+                <div className="min-w-0 max-w-[85%] self-end rounded-xl bg-muted/60 px-3.5 py-2 [overflow-wrap:anywhere]">
+              {message.question&&<p className="mb-1.5 border-l-2 border-border pl-2 text-sm text-muted-foreground">{message.question}</p>}
+              <p className="workshop-message-body whitespace-pre-wrap">{message.text}</p>
+              {!!message.files?.length&&<div className="mt-1 flex flex-wrap gap-1">{message.files.map(file=>
+                <Button key={file} variant="ghost" size="xs" className="max-w-full" onClick={()=>selectFile(file)}>
+                  <FileTextIcon/><span className="truncate">{file.split('/').pop()}</span>
+                </Button>)}</div>}
+            </div></Fragment> : <div key={message.id} className="workshop-reply flex min-w-0 flex-col gap-2.5">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <Hint text={message.skillVersion ? `${message.skill} · ${message.skillVersion}` : undefined} focusable>
+                  <span className="inline-flex items-center gap-1.5">
+                    <AgentLogo name={message.agent??agent} size={14}/>
+                    <span className="font-medium text-foreground">{speakerName}</span>
+                    <span aria-hidden="true">·</span>
+                    {preparation?t('评估准备','Evaluation preparation'):message.creationTrial?t('试用','Trial'):message.skill==='evaluator'?t('评估','Evaluation'):message.skill==='optimizer'?t('优化','Optimization'):t('创建','Creation')}
+                  </span>
+                </Hint>
+                {elapsed}
+              </div>
+              {(assessment||preparation)&&working&&status}
+              {preparation&&updates.map(note=><SkillMarkdown key={note} conversation content={note} zh={zh} onOpenExternal={onOpenExternal}/>)}
+              <WorkshopSteps tools={tools} updates={preparation?[]:updates} assessment={assessment}
+                working={working} finished={message!==activeReply} agent={message.agent??agent}
+                statusText={statusText} zh={zh} onOpenExternal={onOpenExternal}/>
+              {preparation&&message.text&&<section className="grid min-w-0 gap-1.5">
+                <h3 className="text-sm font-medium">{t('评估任务','Evaluation task')}</h3>
+                <div className="min-w-0 border-s-2 border-border bg-muted/35 px-3.5 py-2.5">
+                  <SkillMarkdown conversation content={message.text} zh={zh} allowRemoteImages={false} onOpenExternal={onOpenExternal}/>
+                </div>
+              </section>}
+              {evaluation}
+              {!preparation&&!evaluation&&(assessment&&working?null:message.sample?<>{message===currentPlan?<ProposalContent sample={message.sample} zh={zh} onOpenExternal={onOpenExternal}/>:<Collapsible>
+                <CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="group"><ChevronRightIcon className="group-data-[state=open]:rotate-90"/>{t('之前的方案','Previous plan')}</Button></CollapsibleTrigger>
+                <CollapsibleContent className="pt-2"><ProposalContent sample={message.sample} zh={zh} onOpenExternal={onOpenExternal}/></CollapsibleContent>
+              </Collapsible>}
+              </>:message.preview&&!message.clarification?null:message.plan&&message!==currentPlan?<Collapsible>
+                <CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="group"><ChevronRightIcon className="group-data-[state=open]:rotate-90"/>{t('之前的方案','Previous plan')}</Button></CollapsibleTrigger>
+                <CollapsibleContent className="pt-2"><SkillMarkdown conversation content={message.text} zh={zh} onOpenExternal={onOpenExternal}/></CollapsibleContent>
+              </Collapsible>:assessment&&message.text?<Collapsible><CollapsibleTrigger asChild><Button variant="ghost" size="sm">{t('查看评估返回内容','View evaluation response')}</Button></CollapsibleTrigger><CollapsibleContent><SkillMarkdown conversation content={message.text} zh={zh} onOpenExternal={onOpenExternal}/></CollapsibleContent></Collapsible>:message.text&&<SkillMarkdown conversation content={message.text} zh={zh} onOpenExternal={onOpenExternal}/>)}
+              {copyAnswer&&(message===currentPlan||!message.plan)&&<div className="workshop-reply-actions">{copyAnswer}</div>}
+              {!message.created&&!!message.runId&&!!message.changes?.length&&<div>
+                <Button variant="ghost" size="sm" className="max-w-full text-muted-foreground" onClick={()=>void showChanges(message)}>
+                  <FilesIcon data-icon="inline-start"/>{t(`查看 ${message.changes.length} 个文件的变更`,`Review changes to ${message.changes.length} file${message.changes.length===1?'':'s'}`)}
+                  <ChevronRightIcon aria-hidden="true"/>
+                </Button>
+              </div>}
+              {!message.created&&!message.runId&&!!message.changes?.length&&<ul className="text-sm text-muted-foreground">
+                {message.changes.map(change=><li key={change.path} className="break-all">{change.path} · {change.kind==='added'?t('新增','Added'):change.kind==='removed'?t('删除','Removed'):t('修改','Modified')}</li>)}
+              </ul>}
+              {!evaluation&&message.files?.length ? <div className="flex flex-wrap gap-2">{message.files.map(file => <Button key={file} variant="ghost" size="sm" onClick={() => selectFile(file)}>
                 <FileTextIcon data-icon="inline-start" />{file.split('/').pop()}
               </Button>)}</div> : null}
-              {message===activeReply&&status}
+              {!assessment&&!preparation&&message===activeReply&&!steps&&status}
             </div>;
             })}
             {!activeReply&&status}
-            {onReviewResult && <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm text-muted-foreground">{t('本轮优化已完成','Optimization round complete')}</span><Button variant="outline" size="sm" onClick={onReviewResult}><FileTextIcon data-icon="inline-start"/>{t('查看优化结果','Review optimization results')}</Button></div>}
+
             {notice}
 
           </div>
           <div className="flex shrink-0 flex-col gap-3">
+            {reminder}
             {composerReplacement ?? <>
-            {question&&onAnswer&&<QuestionPanel key={question.token} question={question} onAnswer={onAnswer} zh={zh}/>}
-            {onConfirm?<Card size="sm"><CardContent className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-medium">{t('实施此方案？','Implement this plan?')}</span><div className="ml-auto flex flex-wrap gap-2">{onReviewPlan&&<Button variant="ghost" size="sm" onClick={()=>{setDiff(undefined);onReviewPlan();}}><FileTextIcon data-icon="inline-start"/>{t('查看方案','Review plan')}</Button>}<Button size="sm" disabled={running||disabled} onClick={onConfirm}><PlayIcon data-icon="inline-start"/>{confirmLabel??t('按方案构建','Build this plan')}</Button></div></CardContent></Card>:null}
-            <Card variant="composer" size="sm"><CardContent className="flex flex-col gap-3">
+            <Card variant="composer" size="sm" className="workshop-composer"><CardContent className="flex flex-col gap-1">
+              {composerFiles}
               {promptEditor??<>
               <label htmlFor="workshop-message" className="sr-only">{t('发送消息','Send a message')}</label>
               <Textarea autoComplete="off" id="workshop-message" rows={2} variant="plain" className="max-h-40 resize-none bg-transparent" value={input} disabled={disabled} maxLength={16000} aria-describedby="workshop-composer-help"
                 onChange={event=>onInput(event.target.value)} placeholder={onConfirm?t('补充要求，或告诉我方案哪里需要调整…','Add details or refine the plan…'):t('描述你的想法，输入 / 调用技能…','Describe what you need. Type / to choose a skill…')}
                 onKeyDown={event=>{if(event.nativeEvent.isComposing||event.keyCode===229)return;if(onInputKeyDown?.(event))return;if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();if(canSend)onSend();}}}/>
               </>}
-              <div className="flex min-w-0 items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-2"><Hint text={agentName||agent} focusable><span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"><AgentLogo name={agent} size={14}/><span>{agentName||agent}</span></span></Hint></div>
-                <Hint text={running?t('停止本轮执行','Stop this turn'):t('发送 · Enter；换行 · Shift+Enter','Send · Enter; new line · Shift+Enter')}><Button size="icon" aria-label={running?t('停止','Stop'):t('发送消息','Send message')} disabled={!running&&!canSend} onClick={running?onStop:onSend}>{running?<SquareIcon className="size-3.5" fill="currentColor"/>:<ArrowUpIcon/>}</Button></Hint>
+              <div className="flex min-w-0 items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-2">{attachButton}<Hint text={agentName||agent} focusable><span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"><AgentLogo name={agent} size={14}/><span>{agentName||agent}</span></span></Hint></div>
+                <div className="ml-auto flex min-w-0 items-center gap-2">{modelPicker}
+                  {<Hint text={running?t('停止本轮执行','Stop this turn'):t('发送 · Enter；换行 · Shift+Enter','Send · Enter; new line · Shift+Enter')}><Button size="icon" aria-label={running?t('停止','Stop'):t('发送消息','Send message')} disabled={!running&&!canSend} onClick={running?onStop:onSend}>{running?<SquareIcon className="size-3.5" fill="currentColor"/>:<ArrowUpIcon/>}</Button></Hint>}
+                </div>
               </div><span id="workshop-composer-help" className="sr-only">{t('Enter 发送，Shift+Enter 换行，也支持 Ctrl 或 Command 加 Enter。输入斜杠选择技能。','Enter sends, Shift+Enter adds a line. Ctrl or Command plus Enter also sends. Type slash to choose a skill.')}</span>
             </CardContent></Card>
             </>}
@@ -366,7 +533,17 @@ export function WorkshopWorkbench({ id, agent, agentName, messages, files, works
                   </div>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1.5 pb-4">
-                  {shownDiff?<ul className="flex flex-col gap-1">{shownDiff.files.map(file=><li key={file.path}><Button variant="ghost" size="sm" className="w-full justify-start" aria-pressed={diffFile===file.path} onClick={()=>setDiffFile(file.path)}><OverflowText text={file.path} className="truncate"/></Button></li>)}</ul>:<FileTree nodes={nodes} selected={workspace.file} onFile={selectFile} collapsed={collapsed}
+                  {shownDiff?<ul className="flex flex-col gap-1">{shownDiff.files.map(file=>{
+                    const patch=shownDiff.data?.files.find(item=>item.path===file.path)?.diff;
+                    const hunk=patch?.split('\n');
+                    const firstHunk=hunk?.findIndex(line=>line.startsWith('@@ '))??-1;
+                    const lines=firstHunk<0?hunk:hunk?.slice(firstHunk+1);
+                    return <li key={file.path}><Button variant="navigation" size="sm" aria-current={diffFile===file.path?'page':undefined} onClick={()=>setDiffFile(file.path)}>
+                      <OverflowText text={file.path} className="min-w-0 flex-1 truncate"/>
+                      <span className="shrink-0 text-xs tabular-nums">{lines&&patch?`+${lines.filter(line=>line.startsWith('+')).length} −${lines.filter(line=>line.startsWith('-')).length}`:
+                        file.kind==='added'?t('新增','Added'):file.kind==='removed'?t('删除','Removed'):t('修改','Modified')}</span>
+                    </Button></li>;
+                  })}</ul>:<FileTree nodes={nodes} selected={workspace.file} onFile={selectFile} collapsed={collapsed}
                     onToggle={path => setClosedFolders(previous => ({ ...previous, [id]: { ...previous[id], [path]: !previous[id]?.[path] } }))} />}
                 </div>
               </nav>

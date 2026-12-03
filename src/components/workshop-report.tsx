@@ -2,46 +2,66 @@ import type { ReactNode } from 'react';
 import { ChevronRightIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { CardHeader, CardContent } from '@/components/ui/card';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { SkillMarkdown } from './skill-markdown';
+import { notifyError } from '@/lib/notifications';
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import type { EvaluationResult } from '@/lib/workshop';
 
-export function evidenceText(evidence:string,path:string) {
- const prefix=evidence.match(/^[ \t]*\`?([^\r\n\`:：]+?)\`?[ \t]*[:：]\s*/);
- const relative=(value:string)=>value.trim().replace(/^\.\//,'').replace(/^skill\//,'');
- if (!prefix || relative(prefix[1])!==relative(path)) return evidence;
- return evidence.slice(prefix[0].length)||evidence;
+export function ReportMarkdown({text, zh}: {text:string; zh:boolean}) {
+  return <SkillMarkdown conversation content={text} zh={zh} allowRemoteImages={false}
+    onOpenExternal={url => void openUrl(url).catch(error => notifyError(String(error), zh))}/>;
 }
 
-export function WorkshopReportScore({result,actual=result.actual,zh,title}: {
+export function WorkshopReportScore({result,trialReport=result,zh,showSummary=true}: {
   result: EvaluationResult;
-  actual?: EvaluationResult['actual'];
+  trialReport?: EvaluationResult;
   zh: boolean;
-  title?: string;
+  showSummary?: boolean;
 }) {
   const t=(cn:string,en:string)=>zh?cn:en;
-  const structureEvidence=result.structure.map(item=>evidenceText(item.evidence,'SKILL.md'));
-  const sharedSkillSource=structureEvidence.length>0&&structureEvidence.every((text,i)=>text!==result.structure[i].evidence);
-  return <>
-   <CardHeader className="gap-2">
-     <h2 className="text-base font-medium">{title ?? t('评估结论','Evaluation summary')}</h2>
-     <p className="whitespace-pre-wrap leading-6 [overflow-wrap:anywhere]">{result.summary}</p>
-   </CardHeader>
-   <CardContent>
-     <dl className="grid grid-cols-2 gap-4">
-       <div><dt className="text-sm text-muted-foreground">{t('技能质量','Skill quality')}</dt><dd className="mt-1 text-lg font-medium tabular-nums">{result.structureScore} <span className="text-sm font-normal text-muted-foreground">/ 60</span></dd></div>
-       <div><dt className="text-sm text-muted-foreground">{t('实际效果','Task effectiveness')}</dt><dd className="mt-1 text-lg font-medium tabular-nums">{actual?<>{actual.score} <span className="text-sm font-normal text-muted-foreground">/ {actual.max}</span></>:<span className="text-sm font-normal text-muted-foreground">{t('未评估','Not evaluated')}</span>}</dd></div>
-     </dl>
-     <Collapsible className="mt-3">
-       <CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="group -ms-2"><ChevronRightIcon data-icon="inline-start" className="group-data-[state=open]:rotate-90"/>{t('分项评分','Score breakdown')}</Button></CollapsibleTrigger>
-       <CollapsibleContent className="flex flex-col gap-4 pt-3 text-sm [overflow-wrap:anywhere]">
-         {sharedSkillSource&&<p className="text-xs text-muted-foreground">{t('评分依据','Scoring source')} <code className="ms-1">SKILL.md</code></p>}
-         {result.structure.map((item,i)=><div key={item.id}><div className="flex justify-between gap-3"><h3 className="font-medium">{{metadata:t('元数据与适用范围','Metadata and applicability'),instructions:t('任务流程与指令','Workflow and instructions'),portability:t('通用性与依赖','Portability and dependencies'),resources:t('资源与简洁性','Resources and brevity')}[item.id]}</h3><span className="shrink-0 tabular-nums">{item.score} / {item.max}</span></div><p className="mt-1 whitespace-pre-wrap leading-6 text-muted-foreground">{sharedSkillSource?structureEvidence[i]:item.evidence}</p></div>)}
-         {actual?.checks.map((c,i)=><div key={i}><h3 className="font-medium">{c.expectation}</h3><p>{c.result}</p><p className="whitespace-pre-wrap leading-6 text-muted-foreground">{c.evidence}</p></div>)}
-       </CollapsibleContent>
-     </Collapsible>
-   </CardContent>
-  </>;
+  const actual = trialReport.actual;
+  const labels={
+    metadata:t('适用任务','Intended tasks'),instructions:t('操作说明','Instructions'),
+    portability:t('使用条件','Requirements'),resources:t('配套文件','Supporting files')
+  };
+  const statusText: Record<string,string> = {
+    fail:t('未达到','Unmet'), unverified:t('未验证','Untested'), pass:t('已达到','Met')
+  };
+  return <div className="workshop-report-reading flex min-w-0 flex-col gap-4">
+    {showSummary&&<div><h2 className="mb-1 text-base font-semibold">{result.verdict || t('评估结论','Evaluation summary')}</h2>
+      <ReportMarkdown text={result.summary} zh={zh}/></div>}
+    {actual ? <section className="grid min-w-0 gap-2">
+      <h4 className="flex flex-wrap items-baseline gap-x-2 font-semibold">
+        {t('试跑结果','Trial results')}
+        <span className="text-xs font-normal tabular-nums text-muted-foreground">{actual.score===null
+          ? t('未计分','Unscored') : `${actual.score} / ${actual.max}`}</span>
+      </h4>
+      {trialReport.scoringBasis ? <ReportMarkdown text={trialReport.scoringBasis} zh={zh}/> :
+        <ul className="grid gap-2">{actual.checks.map((check,i)=><li key={i} className="grid min-w-0 gap-0.5">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="font-medium">{check.expectation}</span>
+            <span className="text-xs text-muted-foreground">{statusText[check.result]}</span>
+          </div>
+          {check.evidence.trim()!==check.expectation.trim()&&<ReportMarkdown text={check.evidence} zh={zh}/>}
+        </li>)}</ul>}
+    </section> : trialReport.scoringBasis ? <ReportMarkdown text={trialReport.scoringBasis} zh={zh}/> : <p className="text-sm text-muted-foreground">{t('本次仅评估技能说明，实际使用效果仍待试跑。','This review covers the instructions. A trial is needed to judge the outcome.')}</p>}
+    <section className="@container grid min-w-0 gap-1.5">
+      <h4 className="flex flex-wrap items-baseline gap-x-2 font-semibold">
+        {t('技能评估得分','Skill evaluation score')}
+        <span className="tabular-nums">{result.structureScore} / 60</span>
+        <span className="text-xs font-normal text-muted-foreground">{t('技能说明与配套文件','Instructions and supporting files')}</span>
+      </h4>
+      <dl className="grid gap-y-1.5">{result.structure.map(item=><div key={item.id}
+        className="grid min-w-0 items-baseline gap-x-3 @min-[26rem]:grid-cols-[9rem_minmax(0,1fr)]">
+        <dt className="flex items-baseline justify-between gap-2 text-sm font-medium">
+          <span>{labels[item.id]}</span>
+          <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{item.score} / {item.max}</span>
+        </dt>
+        <dd className="min-w-0"><ReportMarkdown text={item.evidence} zh={zh}/></dd>
+      </div>)}</dl>
+    </section>
+  </div>;
 }
 
 export function WorkshopReportHistory({label,count,children}: {label:string;count:number;children:ReactNode}) {

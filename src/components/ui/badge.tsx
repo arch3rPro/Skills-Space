@@ -16,6 +16,8 @@ const badgeVariants = cva(
           "bg-destructive/10 text-destructive focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:focus-visible:ring-destructive/40 [a]:hover:bg-destructive/20",
         outline:
           "border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground",
+        "workshop-creation": "bg-current/5 text-[color-mix(in_srgb,var(--muted-foreground)_65%,var(--color-blue-800))] dark:text-[color-mix(in_srgb,var(--muted-foreground)_65%,var(--color-blue-300))]",
+        "workshop-optimization": "bg-current/5 text-[color-mix(in_srgb,var(--muted-foreground)_65%,var(--color-amber-800))] dark:text-[color-mix(in_srgb,var(--muted-foreground)_65%,var(--color-amber-300))]",
         installed: "border-agent-installed/25 bg-agent-installed/10 text-agent-installed",
         configuration: "border-agent-configuration/25 bg-agent-configuration/10 text-agent-configuration",
         "not-installed": "border-agent-absent/25 bg-agent-absent/10 text-agent-absent",

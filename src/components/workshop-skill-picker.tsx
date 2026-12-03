@@ -45,7 +45,7 @@ function textPoint(root:HTMLElement,offset:number):{node:Node;offset:number}{
  return {node:root,offset:root.childNodes.length};
 }
 function moveCaret(root:HTMLElement,offset:number){const point=textPoint(root,offset),range=document.createRange();range.setStart(point.node,point.offset);range.collapse(true);const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);}
-export function WorkshopPrompt({value,skill,onChange,disabled,hasSkill,zh,onSend,running,placeholder,onMenuOpenChange}:{value:string;skill?:WorkshopSkillId;onChange:(text:string,skill?:WorkshopSkillId)=>void;disabled:boolean;hasSkill:boolean;zh:boolean;onSend:()=>void;running:boolean;placeholder?:string;onMenuOpenChange?:(open:boolean)=>void}){
+export function WorkshopPrompt({value,skill,onChange,disabled,hasSkill,zh,onSend,running,placeholder,onMenuOpenChange,hasContent=!!value.split(invocationMarker).join('').trim()}:{value:string;skill?:WorkshopSkillId;onChange:(text:string,skill?:WorkshopSkillId)=>void;disabled:boolean;hasSkill:boolean;hasContent?:boolean;zh:boolean;onSend:()=>void;running:boolean;placeholder?:string;onMenuOpenChange?:(open:boolean)=>void}){
  const editor=useRef<HTMLDivElement>(null),composing=useRef(false),dismissed=useRef<string|null>(null),queryRange=useRef<{start:number;end:number}|null>(null);
  const [query,setQuery]=useState<string|null>(null),[highlight,setHighlight]=useState<WorkshopSkillId>('creator');
  const enabled=ids.filter(id=>hasSkill||id==='creator');
@@ -79,7 +79,7 @@ export function WorkshopPrompt({value,skill,onChange,disabled,hasSkill,zh,onSend
  function keyDown(event:KeyboardEvent<HTMLDivElement>){
   if(composing.current||event.nativeEvent.isComposing||event.keyCode===229)return;
   if(open){if(event.key==='Escape'){event.preventDefault();close();return;}if((event.key==='ArrowDown'||event.key==='ArrowUp')&&visible.length){event.preventDefault();const choices=visible.filter(id=>enabled.includes(id)),index=active?choices.indexOf(active):-1;if(choices.length)setHighlight(choices[(index+(event.key==='ArrowDown'?1:-1)+choices.length)%choices.length]);return;}if((event.key==='Enter'||event.key==='Tab')&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&active){event.preventDefault();select(active);return;}}
-  if(event.key==='Enter'){event.preventDefault();if(event.shiftKey)insertText('\n');else if(!running&&!disabled&&value.split(invocationMarker).join('').trim()&&!open)onSend();return;}
+  if(event.key==='Enter'){event.preventDefault();if(event.shiftKey)insertText('\n');else if(!running&&!disabled&&hasContent&&!open)onSend();return;}
   const root=editor.current;if(!root)return;
   if(event.key==='Backspace'||event.key==='Delete'){const selection=window.getSelection(),offset=caretOffset(root),text=editorText(root);if(selection?.isCollapsed&&offset!==null){const position=event.key==='Backspace'?offset-1:offset;if(text[position]===invocationMarker){event.preventDefault();replaceSelection(position,position+1);document.execCommand('delete');sync();}}}
  }
