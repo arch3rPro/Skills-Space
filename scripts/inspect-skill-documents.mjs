@@ -43,7 +43,7 @@ for (const path of paths) {
     if (!name || !description || name.startsWith("-") || name === "*" || /[\x00-\x1f\x7f]/.test(name)) throw new Error("Invalid skill metadata.");
     let skillInterface = null;
     let allowImplicitInvocation = null;
-    if (metadataOnly) {
+    if (metadataOnly || process.argv.includes("--with-interface")) {
       try {
         const file = join(path, "agents/openai.yaml");
         const resolved = await realpath(file), root = await realpath(path);

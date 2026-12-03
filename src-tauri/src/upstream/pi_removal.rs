@@ -169,7 +169,7 @@ pub(super) fn system_trash(path: &Path) -> Result<(), String> {
     };
     context
         .delete(path)
-        .map_err(|error| format!("Cannot move Pi skill to Trash: {error}"))
+        .map_err(|error| format!("Cannot move item to Trash: {error}"))
 }
 
 #[tauri::command]

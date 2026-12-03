@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, chmod, copyFile, stat, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, chmod, stat, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { contentHash } from './workshop-builtins.mjs';
-import { command, createDraft, readDraft, readDocument, runTurn, launcher, agentCommands } from './workshop.mjs';
+import { parseEvaluation, command, createDraft, readDraft, readDocument, runTurn, launcher, agentCommands, protocol } from './workshop.mjs';
 
 async function isolated(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'skills-space-workshop-')));
@@ -33,8 +33,27 @@ const emit=value=>process.stdout.write(JSON.stringify(value)+'\r\n');
 function identity(){if(claude){if(mode!=='identity')emit({type:'system',subtype:'init',session_id:session});}else if(!pi)emit({type:'thread.started',thread_id:session});}
 function wait(){process.on('SIGTERM',()=>{});fs.writeFileSync('.agent-started',String(process.pid));hold=setInterval(()=>{},1000);}
 function content(planning,instruction=''){
+if(instruction.includes('Write one realistic user task'))return 'Identify the marked value.';
+if(instruction.startsWith('Read ./skill/SKILL.md') && instruction.includes('Identify the marked value.')){
+ const match=instruction.match(/(?:Attached to this message|Available from this conversation): (\[[^\n]+\])/);
+ return match?fs.readFileSync(JSON.parse(match[1])[0],'utf8'):'No value supplied.';
+}
+if(instruction.includes('fenced skill-proposal JSON block')){
+ if(instruction.includes('解释这个方案'))return '只整理材料中没有确定的事项。\n<!-- skills-space:plan-unchanged -->';
+ if(instruction.includes('需要范文'))return '请贴一段你写的原文。';
+ const revised=instruction.includes('改为问句');
+ const meta={title:'Follow-Up Questions',supportingFiles:revised?['references/guide.md']:[]};
+ if(!instruction.includes('只确认用途'))meta.example={input:'交付时间待定。',output:revised?'交付时间是什么时候？':{'跟进':'确认交付时间。'}};
+ const fence=String.fromCharCode(96).repeat(3);
+ return '提取材料中尚待确认的事项。\n\n'+fence+'skill-proposal\n'+JSON.stringify(meta)+'\n'+fence;
+}
+if(instruction.startsWith('Read ./skill/SKILL.md')&&instruction.includes('交付时间待定。')){
+ const refs=JSON.parse(instruction.split('Available from this conversation: ').at(-1)).map(file=>fs.readFileSync(file,'utf8'));
+ fs.writeFileSync(path.resolve('../..','.trial-attachments'),JSON.stringify(refs));
+ return '实际回答：何时交付？';
+}
 if(path.basename(path.dirname(process.cwd()))==='.evaluations'){
- const rules=fs.readFileSync('.skills-space/INSTRUCTIONS.md','utf8'),skill=fs.readFileSync('skill/SKILL.md','utf8'),reference=fs.readFileSync('skill/references/template.md','utf8');
+ const rules=fs.readFileSync('.skills-space/INSTRUCTIONS.md','utf8'),skill=fs.readFileSync('skill/SKILL.md','utf8'),reference=fs.existsSync('skill/references/template.md')?fs.readFileSync('skill/references/template.md','utf8'):'';
  const root=path.dirname(path.dirname(process.cwd()));
  fs.appendFileSync(path.join(root,'.evaluation-reads'),JSON.stringify({name,args,instruction,rules,skill,reference,threadPolicy})+'\n');
  if(/Do not (?:write files or )?run commands/i.test(instruction))return 'Unable to read files: all commands are prohibited.';
@@ -42,14 +61,39 @@ if(path.basename(path.dirname(process.cwd()))==='.evaluations'){
  const report={schemaVersion:1,summary:evidence,structure:[{id:'metadata',score:8,max:10,evidence},{id:'instructions',score:15,max:20,evidence},{id:'portability',score:14,max:15,evidence},{id:'resources',score:13,max:15,evidence}],actual:null,issues:[]};
  return '# Evaluation\n\n'+String.fromCharCode(96).repeat(3)+'json\n'+JSON.stringify(report)+'\n'+String.fromCharCode(96).repeat(3);
 }
-if(!planning&&mode!=='scope'){fs.mkdirSync('skill/meeting-notes/references',{recursive:true});fs.writeFileSync('skill/meeting-notes/SKILL.md','---\nname: meeting-notes\ndescription: Meeting notes.\n---\n# Meeting notes\n');fs.writeFileSync('skill/meeting-notes/references/template.md','# Template\n');}
+function display(slug,title){
+ fs.mkdirSync('skill/'+slug+'/agents',{recursive:true});
+ fs.writeFileSync('skill/'+slug+'/agents/openai.yaml','interface:\n  display_name: '+title+'\n');
+}
+if(!planning&&instruction.includes('Use the exact H1')&&instruction.includes('# Follow-Up Questions')){
+ const repairing=instruction.includes('Correct the following package validation errors');
+ const slug=repairing?'follow-up-questions':'wrong-dir';
+ if(repairing){
+  if(fs.existsSync('skill/wrong-dir'))fs.renameSync('skill/wrong-dir','skill/'+slug);
+  else if(instruction.includes('references/guide.md')){
+   fs.mkdirSync('skill/'+slug+'/references',{recursive:true});
+   fs.writeFileSync('skill/'+slug+'/references/guide.md','Question phrasing guide');
+  }
+ }
+ display(slug,repairing?slug:'Wrong');
+ fs.writeFileSync('skill/'+slug+'/SKILL.md','---\nname: '+(repairing?slug:'other')+'\ndescription: '+(repairing?'Extract open questions.':'')+'\n---\n# Follow-Up Questions\n');
+ return repairing?'已修正并创建技能。':'未校验的成功宣告';
+}
+if(!planning&&mode!=='scope'){
+ const slug='meeting-notes',custom=instruction.match(/interface\.display_name exactly ("[^"\n]*")/);
+ display(slug,custom?JSON.parse(custom[1]):slug);
+ const description=instruction.match(/^Required description: (.+)$/m)?.[1]??'Meeting notes.';
+ fs.mkdirSync('skill/meeting-notes/references',{recursive:true});fs.writeFileSync('skill/meeting-notes/SKILL.md','---\nname: meeting-notes\ndescription: '+description+'\n---\n# Meeting notes\n');fs.writeFileSync('skill/meeting-notes/references/template.md','# Template\n');}
 return mode==='scope'?'# 修改方案\n\n将输出改为 JSON。\n<!-- skills-space:scope-change -->':planning?'# 构建方案\n\n区分决定与建议。\u2028保留原日期。\n<!-- skills-space:plan-ready -->':'已生成 skill/meeting-notes/SKILL.md。';
 }
 function respond(instruction=''){
+const config=args.find(arg=>arg.startsWith('developer_instructions='));
+const context=config?JSON.parse(config.slice('developer_instructions='.length)):args.includes('--append-system-prompt')?args[args.indexOf('--append-system-prompt')+1]:'';
+if(context){fs.appendFileSync('.creation-turns',JSON.stringify({context,message:instruction})+'\n');instruction=context+'\n'+instruction;}
 identity();
 if(mode==='wait'){wait();return;}
 if(mode==='reject'){emit(pi?{type:'response',command:'prompt',success:false,error:'Provider unavailable'}:claude?{type:'result',subtype:'error_during_execution',is_error:true,session_id:session,errors:['Provider unavailable']}:{type:'turn.failed',error:{message:'Provider unavailable'}});return;}
-const planning=args.includes('read-only')||args.includes('read,grep,find,ls')||claude&&args.includes('Read,Glob,Grep');
+const planning=args.includes('read-only')||args.includes('read,grep,find,ls')||args.includes('read,grep,find,ls,read_web')||claude&&args.includes('Read,Glob,Grep');
 const text=content(planning,instruction);
 if(pi){if(!args.includes('--no-extensions'))emit({type:'extension_ui_request',id:'status',method:'setStatus',statusKey:'test',statusText:'Working'});emit({type:'response',command:'prompt',success:true,data:{disposition:'started'}});emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'尚未完成的片段'}});emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text}]}});if(mode!=='incomplete')emit({type:'agent_settled',aborted:false});}
 else if(claude){emit({type:'stream_event',parent_tool_use_id:null,event:{type:'content_block_delta',delta:{type:'text_delta',text:'尚未完成的片段'}}});emit({type:'assistant',parent_tool_use_id:'other-agent',message:{content:[{type:'text',text:'不得覆盖主会话'}]}});emit({type:'assistant',parent_tool_use_id:null,message:{content:[{type:'text',text}]}});if(mode!=='incomplete')emit({type:'result',subtype:'success',is_error:false,...(mode==='identity'?{}:{session_id:session}),result:text});}
@@ -59,13 +103,31 @@ if(mode==='incomplete')process.exit(0);
 function rpc(message){
 fs.appendFileSync('.sarvam-requests',JSON.stringify(message)+'\n');
 if(message.method==='initialize'){emit(mode==='reject'?{id:message.id,error:{code:-32000,message:'Provider unavailable'}}:{id:message.id,result:{userAgent:'original-sarvam-simulation'}});}
-else if(message.method==='thread/start'||message.method==='thread/resume'){threadPolicy=message.params;threadId=message.params.threadId||session;emit({id:message.id,result:{thread:{id:threadId},model:'fixture-model'}});}
+else if(message.method==='thread/start'||message.method==='thread/resume'){threadPolicy=message.params;threadId=message.params.threadId||session;emit({id:message.id,result:{thread:{id:threadId},model:message.params.model||'fixture-model'}});}
+else if(message.method==='thread/inject_items'){
+ const item=message.params.items[0];if(item.role!=='developer')throw new Error('Wrong creation context role.');
+ threadPolicy.developerInstructions=item.content[0].text;emit({id:message.id,result:{}});
+}
 else if(message.method==='turn/start'){
  emit({id:message.id,result:{turn:{id:turnId}}});emit({method:'turn/started',params:{threadId,turn:{id:turnId}}});
  if(mode==='wait'){wait();return;}
  if(mode==='approval'){emit({id:99,method:'item/fileChange/requestApproval',params:{threadId,turnId}});return;}
+ if(appServer&&path.basename(path.dirname(process.cwd()))==='.evaluations'){
+  const text=content(true,message.params.input[0].text);
+  emit({method:'item/completed',params:{threadId,turnId,item:{type:'agentMessage',text}}});
+  emit({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
+  return;
+ }
+ if(appServer&&threadPolicy.developerInstructions){
+  const context=threadPolicy.developerInstructions,raw=message.params.input[0].text;
+  fs.appendFileSync('.creation-turns',JSON.stringify({context,message:raw})+'\n');
+  const text=content(threadPolicy.sandbox==='read-only',context+'\n'+raw);
+  emit({method:'item/completed',params:{threadId,turnId,item:{type:'agentMessage',text}}});
+  emit({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
+  return;
+ }
  if(appServer&&message.params.collaborationMode.mode==='default'){
-  if(mode!=='no-change'&&threadPolicy.sandbox==='workspace-write')content(false);
+  if(mode!=='no-change'&&threadPolicy.sandbox==='workspace-write')content(false,message.params.input[0].text);
   emit({method:'item/completed',params:{threadId,turnId,item:{type:'agentMessage',text:'Approved plan complete.'}}});
   emit({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
   return;
@@ -124,6 +186,8 @@ test('draft records reread real files, preserve external edits and reject outsid
   await mkdir(join(root,'skill','meeting-notes','references','example'),{recursive:true});
   await writeFile(join(root,'skill','meeting-notes','references','example','SKILL.md'),'# Example document, not a second skill\n');
   const reread=await command({base:context.base,home:context.home,action:'list'});
+  assert.ok(draft.conversationCreatedAt > 0);
+  assert.equal(reread[0].conversationCreatedAt,draft.conversationCreatedAt);
   assert.equal(reread.length,1);assert.equal(reread[0].skillFile,'skill/meeting-notes/SKILL.md');
   await writeFile(join(root,'skill','meeting-notes','SKILL.md'),'# External change\n');
   assert.equal(await readDocument(context.base,draft.id,'skill/meeting-notes/SKILL.md'),'# External change\n');
@@ -142,16 +206,21 @@ test('draft records reread real files, preserve external edits and reject outsid
   // Moving the creation default keeps each old record and installation source in place.
   const newBase=join(context.root,'new-workshop'),defaultBase=join(context.home,'.skills-space','workshop');
   const recordPath=join(root,'draft.json'),record=JSON.parse(await readFile(recordPath,'utf8'));
+  delete record.conversationCreatedAt;
+  record.messages=[{id:'first-turn',role:'assistant',text:'first',startedAt:12345000}];
   record.session='retained-original-session';await writeFile(recordPath,JSON.stringify(record));
   const request={base:newBase,bases:[context.base,defaultBase],home:context.home};
   const fresh=await command({...request,action:'create',input:userInput('pi')});
   assert.equal(fresh.directory,join(newBase,'drafts',fresh.id));
   const retained=await command({...request,action:'read',id:draft.id});
+  assert.equal(retained.conversationCreatedAt,12345000);
   assert.equal(retained.directory,root);assert.equal(retained.skillDirectory,join(root,'skill','meeting-notes'));assert.equal(retained.session,record.session);
   assert.equal(await command({...request,action:'directory',id:draft.id,skill:true}),retained.skillDirectory);
+  const legacyDocument=join(retained.skillDirectory,'SKILL.md');
+  await writeFile(legacyDocument,'---\nname: meeting-notes\ndescription: Original\n---\n# External change\n');
   const revised=await command({...request,action:'update',id:draft.id,input:{title:'旧目录继续编辑',description:'不迁移原来源'}});
   assert.equal(revised.directory,root);assert.equal(revised.session,record.session);
-  assert.equal((await readDraft(context.base,draft.id)).description,'不迁移原来源');
+  assert.equal(revised.description,undefined);assert.match(await readFile(legacyDocument,'utf8'),/description: "不迁移原来源"/);
   await command({...request,action:'stop',id:draft.id});
   assert.equal(await readFile(join(root,'.stop'),'utf8'),'stop');
   await assert.rejects(stat(join(newBase,'drafts',draft.id)),{code:'ENOENT'});
@@ -170,7 +239,7 @@ test('draft records reread real files, preserve external edits and reject outsid
   const review=join(root,'review');await mkdir(review,{recursive:true});
   await writeFile(join(review,'report.md'),'# Healthy report');
   const healthy=await command({...request,action:'detail',id:draft.id});
-  assert.equal(healthy.content,'# External change\n');assert.equal(healthy.report,'# Healthy report');assert.equal(healthy.contentError,null);assert.equal(healthy.reportError,null);
+  assert.equal(healthy.content,'---\nname: meeting-notes\ndescription: "不迁移原来源"\n---\n# External change\n');assert.equal(healthy.report,'# Healthy report');assert.equal(healthy.contentError,null);assert.equal(healthy.reportError,null);
   await writeFile(join(review,'report.md'),'x'.repeat(512*1024+1));
   const badReport=await command({...request,action:'detail',id:draft.id});
   assert.equal(badReport.content,healthy.content);assert.equal(badReport.contentError,null);assert(badReport.reportError);
@@ -178,6 +247,142 @@ test('draft records reread real files, preserve external edits and reject outsid
   await writeFile(join(root,'skill','meeting-notes','SKILL.md'),'x'.repeat(512*1024+1));
   const badBody=await command({...request,action:'detail',id:draft.id});
   assert(badBody.contentError);assert.equal(badBody.report,'# Healthy report');assert.equal(badBody.reportError,null);
+});
+
+test('read tool calls retain the actual path supplied by Pi and Claude',()=>{
+  const pi=protocol('pi',{type:'tool_execution_start',toolName:'read',toolCallId:'p',args:{path:'PLAN.md'}});
+  assert.equal(pi.tool.path,'PLAN.md');
+  const claude=protocol('claude-code',{type:'assistant',message:{content:[{type:'tool_use',id:'c',name:'Read',input:{file_path:'/project/source.md'}}]}});
+  assert.equal(claude.tools[0].path,'/project/source.md');
+});
+
+test('Pi read and bash previews use the returned text and the exact command',()=>{
+  const start=protocol('pi',{type:'tool_execution_start',toolName:'bash',toolCallId:'b',args:{command:'pwd'}});
+  assert.equal(start.tool.command,'pwd');
+  const finish=(toolName,content,isError=false)=>protocol('pi',{type:'tool_execution_end',toolCallId:'b',toolName,isError,result:{content}}).tool;
+  assert.equal(finish('read',[{type:'text',text:'# Notes'},{type:'image',data:'binary'},{type:'text',text:'Body'}]).output,'# Notes\nBody');
+  const long='A'.repeat(4100)+'last line';
+  assert.equal(finish('read',[{type:'text',text:long}]).output,long.slice(0,3998)+'\n…');
+  assert.deepEqual(finish('bash',[{type:'text',text:long}],true),{id:'b',status:'failed',output:'…\n'+long.slice(-3998)});
+  assert.equal(finish('bash',[]).output,'');
+});
+
+test('creation can confirm and build a proposal without an input/output example',async t=>{
+  const context=await isolated(t),cli=await fakeAgents(context),oldPath=process.env.PATH;
+  process.env.PATH=[context.bin,oldPath].join(delimiter);
+  t.after(()=>{process.env.PATH=oldPath;});
+  const draft=await createDraft(context.base,{brief:'只确认用途',agent:'codex',sampleFirst:true});
+  const request={base:context.base,home:context.home,cli,nativeQuestions:true,id:draft.id,kind:'plan',message:draft.brief};
+  await runTurn(request);
+  const planned=await readDraft(context.base,draft.id);
+  assert.equal(planned.stage,'planned');
+  assert.equal(planned.skillFile,null);
+  assert.equal(planned.creationSample.input,undefined);
+  const plan=await readFile(join(planned.directory,'PLAN.md'),'utf8');
+  assert.ok(plan.includes(planned.creationSample.behavior));
+  assert.ok(!plan.includes('Example answer'));
+  await runTurn({...request,kind:'build',plan});
+  const built=await readDraft(context.base,draft.id);
+  assert.equal(built.stage,'ready');
+  assert.equal(built.messages.at(-1).created,true);
+  assert.deepEqual(built.approvedSample,planned.creationSample);
+  await assert.rejects(command({...request,action:'validate',kind:'chat',skill:'evaluator',creationTrial:true}),/approved example/);
+});
+
+test('sample-first creation confirms the corrected example and tries its input in the same conversation',async t=>{
+  const context=await isolated(t),cli=await fakeAgents(context),oldPath=process.env.PATH;
+  process.env.PATH=[context.bin,oldPath].join(delimiter);
+  t.after(()=>{process.env.PATH=oldPath;});
+  const first=join(context.root,'reference.md'),second=join(context.home,'reference.md');
+  await writeFile(first,'First reference');await writeFile(second,'Second reference');
+  const input={brief:'提取跟进问题',agent:'codex',sampleFirst:true};
+  await assert.rejects(createDraft(context.base,{...input,attachments:[first,join(context.root,'missing.md')]}),/Could not copy attachment: missing.md/);
+  assert.deepEqual(await command({base:context.base,action:'list'}),[]);
+  const draft=await createDraft(context.base,{...input,attachments:[first,second,first]});
+  await rm(first);
+  assert.deepEqual(draft.attachments,['input/1/reference.md','input/2/reference.md']);
+  assert.deepEqual(await Promise.all(draft.attachments.map(file=>readDocument(context.base,draft.id,file))),['First reference','Second reference']);
+  const request={base:context.base,home:context.home,cli,nativeQuestions:true,id:draft.id,kind:'plan',message:draft.brief};
+  await runTurn(request);
+  const original=await readDraft(context.base,draft.id);
+  const sent=JSON.parse((await readFile(join(draft.directory,'.creation-turns'),'utf8')).trim());
+  assert.equal(sent.message,draft.brief);
+  assert.match(sent.context,/reference files in \.\/input\//);
+  assert.deepEqual(original.messages[0].files,draft.attachments);
+  assert.ok(!sent.context.includes(draft.brief));
+  assert.equal(original.skillFile,null);
+  assert.equal(original.title,'follow-up-questions');
+  assert.deepEqual(original.creationSample.supportingFiles,[]);
+  assert.deepEqual(JSON.parse(original.creationSample.output),{'跟进':'确认交付时间。'});
+  await runTurn({...request,kind:'chat',message:'需要范文'});
+  const waiting=await readDraft(context.base,draft.id);
+  assert.equal(waiting.stage,'draft');
+  assert.equal(waiting.creationSample,undefined);
+  assert.equal(waiting.messages.at(-1).text,'请贴一段你写的原文。');
+  await assert.rejects(runTurn({...request,kind:'build',plan:original.messages.at(-1).text}),/plan changed/);
+  await writeFile(first,'Updated reference');
+  const followup={...request,kind:'chat',conversationTurn:true,message:'改为问句',attachments:[first]};
+  await assert.rejects(command({...followup,action:'validate',attachments:[first,join(context.root,'missing.md')]}),/Could not copy attachment: missing.md/);
+  assert.ok(!(await readDraft(context.base,draft.id)).files.some(file=>file.path.startsWith('input/chat/')));
+  await command({...followup,action:'validate'});
+  await rm(first);
+  await command({...followup,action:'run'});
+  const revised=await readDraft(context.base,draft.id);
+  const [copied]=revised.messages.at(-2).files;
+  assert.match(copied,/^input\/chat\/[a-f0-9-]+\/1\/reference\.md$/);
+  assert.equal(await readDocument(context.base,draft.id,copied),'Updated reference');
+  const instructions=async()=>JSON.parse((await readFile(join(draft.directory,'.creation-turns'),'utf8')).trim().split('\n').at(-1)).message;
+  assert.ok((await instructions()).includes('Attached to this message: '+JSON.stringify([copied])));
+  assert.equal(revised.creationSample.output,'交付时间是什么时候？');
+  assert.equal(revised.skillFile,null);
+  await runTurn({...request,kind:'chat',message:'解释这个方案'});
+  const discussion=await readDraft(context.base,draft.id);
+  assert.equal(discussion.messages.at(-1).text,'只整理材料中没有确定的事项。');
+  assert.ok((await instructions()).includes('Available from this conversation: '+JSON.stringify([...draft.attachments,copied])));
+  assert.equal(discussion.stage,'planned');
+  assert.deepEqual(discussion.creationSample,revised.creationSample);
+  await assert.rejects(runTurn({...request,kind:'build',plan:original.messages.at(-1).text}),/plan changed/);
+  await runTurn({...request,kind:'build',plan:revised.messages.at(-1).text});
+  const built=await readDraft(context.base,draft.id);
+  assert.deepEqual(built.approvedSample,revised.creationSample);
+  const repair=built.messages.at(-1);
+  for(const field of ['目录名','name','description','interface.display_name'])assert.ok(repair.updates[0].includes(field));
+  assert.match(repair.updates.at(-1),/references\/guide\.md/);
+  assert.match(await readFile(join(built.directory,'.approved-plan.md'),'utf8'),/references\/guide\.md/);
+  assert.equal(await readFile(join(built.skillDirectory,'references','guide.md'),'utf8'),'Question phrasing guide');
+  assert.equal(repair.text,'已修正并创建技能。');
+  assert.equal(built.session,discussion.session);
+  const requests=(await readFile(join(draft.directory,'.sarvam-requests'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  const resumes=requests.filter(call=>call.method==='thread/resume').slice(-2);
+  assert.deepEqual(resumes.map(call=>call.params.threadId),[built.session,built.session]);
+  assert.equal(built.messages.at(-1).created,true);
+  assert.equal(built.title,'follow-up-questions');
+  assert.match(await readFile(join(built.skillDirectory,'agents','openai.yaml'),'utf8'),/display_name: follow-up-questions/);
+  await command({...request,action:'run',kind:'chat',skill:'evaluator',creationTrial:true});
+  const tried=await readDraft(context.base,draft.id);
+  assert.equal(tried.messages.at(-2).text,revised.creationSample.input);
+  assert.equal(tried.messages.at(-1).text,'实际回答：何时交付？');
+  assert.deepEqual(JSON.parse(await readFile(join(draft.directory,'.trial-attachments'),'utf8')),['First reference','Second reference','Updated reference']);
+  assert.equal(tried.session,built.session);
+  assert.deepEqual(tried.evaluations,[]);
+  await writeFile(join(draft.directory,'.test-mode'),'no-change');
+  const image=join(context.root,'sample.png');
+  await writeFile(image,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jL1sAAAAASUVORK5CYII=','base64'));
+  const attachmentOnly={...followup,message:'',attachments:[second,image]};
+  await command({...attachmentOnly,action:'validate'});
+  await command({...attachmentOnly,action:'run'});
+  const afterUpload=await readDraft(context.base,draft.id);
+  assert.equal(afterUpload.messages.at(-2).text,'');
+  const [another,picture]=afterUpload.messages.at(-2).files;
+  const calls=(await readFile(join(draft.directory,'.sarvam-requests'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.deepEqual(calls.filter(call=>call.method==='turn/start').at(-1).params.input[1],{type:'localImage',path:join(draft.directory,picture)});
+  assert.notEqual(another,copied);
+  assert.equal(await readDocument(context.base,draft.id,another),'Second reference');
+  await command({...request,action:'delete-conversation',lastMessageId:afterUpload.messages.at(-1).id});
+  await assert.rejects(stat(join(draft.directory,'input','chat')),{code:'ENOENT'});
+  assert.equal(await readDocument(context.base,draft.id,draft.attachments[0]),'First reference');
+  assert.equal(await readFile(second,'utf8'),'Second reference');
+  assert.ok((await readDraft(context.base,draft.id)).skillFile);
 });
 
 test('all supported Agent protocols plan read-only, confirm exact content and preserve conversation on build',async t=>{
@@ -203,7 +408,8 @@ test('all supported Agent protocols plan read-only, confirm exact content and pr
     assert.equal(plan,'# 构建方案\n\n区分决定与建议。\u2028保留原日期。');
     assert.equal(planned.messages.filter(item=>item.role==='assistant').at(-1).text,plan);
     await assert.rejects(command({...request,action:'validate',kind:'build',message:'确认构建',plan:plan+'unreviewed'}),/plan changed/);
-    await runTurn({...request,kind:'build',message:'确认构建',plan});
+    const model={id:'test-model',label:'Test model',...(agent==='pi'&&{provider:'test-provider'})};
+    await runTurn({...request,model,kind:'build',message:'确认构建',plan});
     const built=await readDraft(context.base,draft.id);
     assert.equal(built.stage,'ready');assert.equal(built.run.phase,'complete');assert.equal(built.skillFile,'skill/meeting-notes/SKILL.md');
     assert.equal(built.messages.filter(item=>item.role==='user').length,2);
@@ -216,8 +422,15 @@ test('all supported Agent protocols plan read-only, confirm exact content and pr
     assert.equal(await readDocument(context.base,draft.id,built.skillFile),originalSkill);
     assert.equal((await readFile(join(draft.directory,'.creator-preparations'),'utf8')).trim(),'use');
     const calls=(await readFile(join(draft.directory,'.agent-arguments'),'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(proposed.messages.filter(m=>m.modelChange).length,1);
+    assert.deepEqual(built.messages.findLast(m=>m.role==='user').modelChange.to,model);
+    for(const call of calls.slice(1)){
+      if(agent==='sarvam-code')assert(call.includes('model="test-model"'));
+      else assert.equal(call[call.indexOf('--model')+1],model.id);
+      if(agent==='pi')assert.equal(call[call.indexOf('--provider')+1],model.provider);
+    }
     if(agent==='codex'){assert(calls[0].includes('read-only'));assert(calls[1].includes('workspace-write'));assert(calls[1].includes('resume'));assert(calls[1].includes(planned.session));}
-    else if(agent==='pi'){assert(calls[0].includes('read,grep,find,ls'));assert(calls[0].includes('--no-mcp'));assert.equal(calls[0][calls[0].indexOf('--session-id')+1],calls[1][calls[1].indexOf('--session-id')+1]);}
+    else if(agent==='pi'){assert(calls[0].includes('read,grep,find,ls,read_web'));assert(calls[1].includes('read,grep,find,ls,read_web,write,edit'));assert(calls[0].includes('--no-mcp'));assert.equal(calls[0][calls[0].indexOf('--session-id')+1],calls[1][calls[1].indexOf('--session-id')+1]);}
     else if(agent==='claude-code'){
       assert.equal(calls[0][calls[0].indexOf('--tools')+1],'Read,Glob,Grep');assert(calls[0].includes('--strict-mcp-config'));
       assert.equal(calls[0][calls[0].indexOf('--permission-mode')+1],'dontAsk');assert.equal(calls[1][calls[1].indexOf('--permission-mode')+1],'acceptEdits');
@@ -349,7 +562,9 @@ test('Codex native planning answers the active request, expires it on stop and s
   const noChange=await readDraft(context.base,draft.id);
   assert.equal(noChange.stage,'planned');
   assert.equal(noChange.run.phase,'failed');
-  assert.match(noChange.run.error,/did not produce any skill changes/);
+  assert.match(noChange.run.error,/自动修正后仍未通过创建校验/);
+  assert.equal(noChange.messages.at(-1).updates.length,2);
+  assert.ok(!noChange.messages.at(-1).created);
   assert.equal(noChange.skillFile,null);
 
   await rm(join(draft.directory,'.test-mode'));
@@ -366,7 +581,7 @@ test('Codex native planning answers the active request, expires it on stop and s
 
 });
 
-test('editing creation metadata preserves prompt, Agent, plan, conversation and generated skill files', {skip:process.platform==='win32'},async t=>{
+test('editing creation metadata updates only the owned skill description and preserves the conversation', {skip:process.platform==='win32'},async t=>{
   const context=await isolated(t),cli=await fakeAgents(context),oldPath=process.env.PATH;
   process.env.PATH=context.bin;t.after(()=>{process.env.PATH=oldPath;});
   const draft=await createDraft(context.base,{...userInput('codex'),description:'用于整理会议记录。'});
@@ -383,23 +598,47 @@ test('editing creation metadata preserves prompt, Agent, plan, conversation and 
   assert.equal(await readDocument(context.base,draft.id,'PLAN.md'),originalPlan);
   await runTurn({...request,kind:'build',message:'按方案构建',plan:originalPlan});
   const built=await readDraft(context.base,draft.id),before=await readDocument(context.base,draft.id,built.skillFile);
-  const saved=await command({...request,action:'update',input:{title:renamed.title,description:'只修改展示描述'}});
+  assert.equal(built.description,undefined);
+  assert.match(before,/description: "新的创作描述"/);
+  const displayPath=join(built.skillDirectory,'agents','openai.yaml');
+  assert.match(await readFile(displayPath,'utf8'),/display_name: 新的名称/);
+  const config='interface:\n  display_name: Previous\n  icon_small: ./assets/icon.svg\npolicy:\n  allow_implicit_invocation: false\n';
+  await writeFile(displayPath,config);
+  const declared='\uFEFF---\r\nname: meeting-notes\r\ndescription: >- # keep comment\r\n  Declared\r\n  metadata.\r\nmetadata:\r\n  version: "2.4.1"\r\nlicense: MIT\r\ncompatibility: Requires Node 22 or later.\r\n---\r\n# Skill content\r\n';
+  const path=join(built.skillDirectory,'SKILL.md'),recordPath=join(built.directory,'draft.json');
+  await writeFile(path,declared);
+  const legacy=JSON.parse(await readFile(recordPath,'utf8'));
+  legacy.description='旧版自定义描述';
+  await writeFile(recordPath,JSON.stringify(legacy));
+  const description='整理会议记录: 保留 "负责人" 和 #截止日期';
+  const update=input=>command({...request,action:'update',input:{title:renamed.title,...input}});
+  await assert.rejects(update({description:' '}),/needs a description/);
+  await assert.rejects(update({description,expectedDescription:'Changed'}),/description changed/);
+  assert.equal(await readFile(path,'utf8'),declared);
+  assert.equal(await readFile(displayPath,'utf8'),config);
+  await assert.rejects(update({title:'Stale',expectedDisplayName:'Outdated'}),/display name changed/);
+  const saved=await update({description,expectedDescription:'Declared metadata.'});
   assert.equal(saved.stage,'ready');assert.equal(saved.brief,draft.brief);assert.equal(saved.agent,'codex');
   assert.deepEqual(saved.messages,built.messages);
-  assert.equal(await readDocument(context.base,draft.id,built.skillFile),before);
+  assert.equal(saved.description,undefined);
+  const expected=declared.replace('>- # keep comment\r\n  Declared\r\n  metadata.',JSON.stringify(description)+' # keep comment');
+  assert.equal(await readFile(path,'utf8'),expected);
+  await update({title:'只改名'});
+  assert.equal(await readFile(path,'utf8'),expected);
   assert.equal(await readDocument(context.base,draft.id,'CREATION.md'),draft.brief);
-
-  // Read real frontmatter through the same pinned upstream parser used by details.
-  const declared='---\nname: meeting-notes\ndescription: Declared metadata.\nmetadata:\n  version: "2.4.1"\nlicense: MIT\ncompatibility: Requires Node 22 or later.\n---\n# Skill content\n';
-  await writeFile(join(built.skillDirectory,'SKILL.md'),declared);
-  const inspector=join(context.root,'inspector');await mkdir(inspector);
-  const helper=join(inspector,'inspect-skill-documents.mjs');
-  await copyFile(resolve('scripts/inspect-skill-documents.mjs'),helper);
-  await symlink(resolve('src-tauri/resources/upstream/skills'),join(inspector,'skills'));
+  const helper=resolve('src-tauri/resources/upstream/inspect-skill-documents.mjs');
   const inspected=spawnSync(process.execPath,[helper,JSON.stringify([built.skillDirectory]),'--metadata-only'],{encoding:'utf8',timeout:5000});
   assert.equal(inspected.status,0,inspected.stderr);
   const metadata=JSON.parse(inspected.stdout)[0];
-  assert.equal(metadata.version,'2.4.1');assert.equal(metadata.license,'MIT');assert.equal(metadata.compatibility,'Requires Node 22 or later.');assert.equal(metadata.hash,null);assert.equal(metadata.error,null);
+  assert.equal(metadata.name,'meeting-notes');
+  assert.equal(metadata.interface.display_name,'只改名');
+  assert.equal(metadata.interface.icon_small,'./assets/icon.svg');
+  assert.equal(metadata.allowImplicitInvocation,false);
+  await rm(displayPath);
+  await symlink(path,displayPath);
+  await assert.rejects(update({title:'Rejected'}),/Cannot edit agents/);
+  assert.equal(await readFile(path,'utf8'),expected);
+  assert.equal(metadata.version,'2.4.1');assert.equal(metadata.license,'MIT');assert.equal(metadata.compatibility,'Requires Node 22 or later.');assert.equal(metadata.hash,undefined);assert.equal(metadata.error,null);assert.equal(metadata.description,description);
 });
 
 
@@ -436,13 +675,17 @@ const fs=require('node:fs'),path=require('node:path');
 const args=process.argv.slice(2),cwd=process.cwd(),evaluating=path.basename(path.dirname(cwd))==='.evaluations';
 const root=evaluating?path.dirname(path.dirname(cwd)):cwd;
 let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>input+=chunk);process.stdin.on('end',()=>{
-const resource=fs.readFileSync(path.join(cwd,'.skills-space/INSTRUCTIONS.md'),'utf8');
-const role=evaluating?'evaluator':resource.includes('skill-optimizer')?'optimizer':'creator';
+const example=input.startsWith('Read ./skill/SKILL.md');
+const resource=example?'':fs.readFileSync(path.join(cwd,'.skills-space/INSTRUCTIONS.md'),'utf8');
+const role=example?'example':evaluating?'evaluator':resource.includes('skill-optimizer')?'optimizer':'creator';
 const mode=fs.existsSync(path.join(root,'.assessment-mode'))?fs.readFileSync(path.join(root,'.assessment-mode'),'utf8'):'normal';
 const session=role==='creator'?'creator-original-session':role==='optimizer'?'optimizer-separate-session':'evaluation-'+path.basename(cwd);
 fs.appendFileSync(path.join(root,'.assessment-calls'),JSON.stringify({args,cwd,input,role,session})+'\n');
 const emit=value=>process.stdout.write(JSON.stringify(value)+'\n');emit({type:'thread.started',thread_id:session});
-if(evaluating){
+if(example){
+if(mode==='fail'){emit({type:'turn.failed',error:{message:'Example provider unavailable'}});return;}
+emit({type:'item.completed',item:{type:'agent_message',text:'Observed '+fs.readFileSync('skill/SKILL.md','utf8').length}});
+}else if(evaluating){
 if(mode==='fail'){emit({type:'item.completed',item:{type:'agent_message',text:'# Partial failed review'}});emit({type:'turn.failed',error:{message:'Evaluation provider unavailable'}});return;}
 if(mode==='wait'){emit({type:'item.completed',item:{type:'agent_message',text:'# Partial stopped review'}});fs.writeFileSync(path.join(root,'.evaluation-started'),String(process.pid));process.on('SIGTERM',()=>{});setInterval(()=>{},1000);return;}
 if(mode==='mutate'){fs.appendFileSync('skill/SKILL.md','\nUnauthorized snapshot edit');}
@@ -450,7 +693,7 @@ const report={schemaVersion:1,summary:'Useful but the output contract needs clar
 const text=mode==='malformed'?'# Review without required JSON':'# Review\n\nEvidence-based findings.\n\n'+String.fromCharCode(96).repeat(3)+'json\n'+JSON.stringify(report)+'\n'+String.fromCharCode(96).repeat(3);
 emit({type:'item.completed',item:{type:'agent_message',text}});
 }else{
-const planning=args.includes('read-only');if(!planning){fs.mkdirSync('skill/meeting-notes/references',{recursive:true});fs.writeFileSync('skill/meeting-notes/SKILL.md','---\nname: meeting-notes\ndescription: Meeting notes.\n---\n# Meeting notes\n');fs.writeFileSync('skill/meeting-notes/references/template.md','# Template\n');}
+const planning=args.includes('read-only');if(!planning){fs.mkdirSync('skill/meeting-notes/agents',{recursive:true});fs.writeFileSync('skill/meeting-notes/agents/openai.yaml','interface:\n  display_name: meeting-notes\n');fs.mkdirSync('skill/meeting-notes/references',{recursive:true});fs.writeFileSync('skill/meeting-notes/SKILL.md','---\nname: meeting-notes\ndescription: Meeting notes.\n---\n# Meeting notes\n');fs.writeFileSync('skill/meeting-notes/references/template.md','# Template\n');}
 if(!planning&&role==='optimizer'&&JSON.parse(fs.readFileSync('draft.json','utf8')).optimizationParent)fs.appendFileSync('skill/meeting-notes/SKILL.md',args.join(' ')+'\\n'+input.slice(-60)+'\\n');
 const text=input.endsWith('Ask for a template choice.')?'Which template?':planning?'# Plan '+role+'\n\nKeep one portable skill.\n<!-- skills-space:plan-ready -->':'Completed '+role;
 emit({type:'item.completed',item:{type:'agent_message',text}});
@@ -567,6 +810,62 @@ emit({type:'item.completed',item:{type:'agent_message',text}});
   assert.deepEqual(restarted.optimization.history.map(round=>round.id),[firstId,secondId]);
   assert.equal(await contentHash((await readDraft(context.base,reopened)).skillDirectory),finalCandidate.candidateHash);
 
+  // The initial assessment executes the task without revealing the expected answer.
+  const exampleInput='Summarize this meeting',expectation='Private grading criterion';
+  const exampleRequest={...request,action:'run',kind:'chat',skill:'evaluator',exampleInput,expectation,model:{id:'baseline-model',label:'Baseline model'}};
+  await command(exampleRequest);
+  const firstAnswer=(await readDraft(context.base,draft.id)).lastTrial;
+  await command(exampleRequest);
+  const exampleReview=(await readDraft(context.base,draft.id)).evaluations.at(-1);
+  assert.notEqual(exampleReview.example.id,firstAnswer.id);
+  assert.equal(exampleReview.phase,'complete');assert.equal(exampleReview.example.input,exampleInput);
+  assert.equal(exampleReview.example.output,exampleReview.output);
+  const originalTrial=(await calls()).findLast(call=>call.role==='example');
+  assert(originalTrial.input.includes(exampleInput));assert(!originalTrial.input.includes(expectation));
+  assert(originalTrial.args.includes('read-only'));assert(!originalTrial.args.includes('resume'));
+  await command({...request,action:'optimization-end'});
+  const exampleRound=await command({...request,action:'optimization-open',evaluationId:exampleReview.id,findingTitle:exampleReview.result.issues[0].title});
+  const workflow={...staged,id:exampleRound,model:{id:'editing-model',label:'Editing model'}};
+  await command({...workflow,kind:'chat',message:'Clarify reassignment.'});
+  await command({...workflow,kind:'build',message:'Implement the clarified reassignment rule.',plan:await readDocument(context.base,exampleRound,'PLAN.md')});
+  const compared=await readDraft(context.base,exampleRound);
+  assert.equal(compared.evaluationFinding,exampleReview.result.issues[0].title);
+  assert.equal(compared.baselineExample.id,exampleReview.example.id);
+  assert.equal(compared.lastTrial.input,exampleInput);assert.equal(compared.lastTrial.sourceHash,compared.candidateHash);
+  assert.equal(compared.lastTrial.agent,exampleReview.agent);assert(compared.lastTrial.output);
+  const trialCalls=(await readFile(join(compared.directory,'.assessment-calls'),'utf8')).trim().split('\n').map(JSON.parse).filter(call=>call.role==='example');
+  assert.deepEqual(compared.lastTrial.model,exampleRequest.model);
+  assert.equal(trialCalls[0].args[trialCalls[0].args.indexOf('--model')+1],exampleRequest.model.id);
+  assert.equal(trialCalls.length,1);assert.equal(trialCalls[0].input,originalTrial.input);
+  // A retry runs only the candidate. Keeping the original preserves its bytes.
+  await writeFile(join(compared.directory,'.assessment-mode'),'fail');
+  await command({...workflow,kind:'chat',skill:'evaluator',retryExample:true});
+  let retried=await readDraft(context.base,exampleRound);
+  assert.equal(retried.run.phase,'failed');assert(!retried.lastTrial.output);
+  await assert.rejects(command({...request,action:'optimization-apply',roundId:exampleRound,candidateHash:retried.candidateHash}),/saved example/);
+  await writeFile(join(compared.directory,'.assessment-mode'),'normal');
+  await command({...workflow,kind:'chat',skill:'evaluator',retryExample:true});
+  retried=await readDraft(context.base,exampleRound);assert.equal(retried.lastTrial.output,compared.lastTrial.output);
+  await command({...request,action:'optimization-end'});assert.equal(await contentHash(source),finalCandidate.candidateHash);
+  const next=await command({...request,action:'optimization-start'});
+  const direct={...workflow,id:next};
+  await command({...direct,kind:'chat',message:'Add a different clarification.'});
+  await command({...direct,kind:'build',message:'Apply a second clarification.',plan:await readDocument(context.base,next,'PLAN.md')});
+  await command({...direct,kind:'chat',skill:'evaluator',compareExample:true,exampleInput:'A different example',expectation});
+  const directResult=await readDraft(context.base,next);
+  assert.equal(directResult.baselineExample.input,'A different example');
+  assert.equal(directResult.lastTrial.baselineId,directResult.baselineExample.id);
+  await command({...request,action:'optimization-apply',roundId:next,candidateHash:directResult.candidateHash});
+  assert.equal(await contentHash(source),directResult.candidateHash);
+  const installed=await command({...request,id:undefined,action:'installed-review',agent:'codex',identity:'/installed/meeting',document:originalText});
+  await command({...exampleRequest,id:installed.id});
+  const readonly=await command({...request,action:'read',id:installed.id});
+  assert.equal(readonly.evaluations.at(-1).phase,'complete');
+  assert.equal(readonly.evaluations.at(-1).example.input,exampleInput);
+  assert(!(await command({...request,id:undefined,action:'list'})).some(row=>row.id===installed.id));
+  for(const action of ['optimization-start','optimization-apply','update'])await assert.rejects(command({...request,id:installed.id,action}),/read-only/);
+  await assert.rejects(command({...request,id:installed.id,action:'validate',skill:'optimizer'}),/read-only/);
+
   const legacy=await createDraft(context.base,userInput('codex')),legacyPath=join(legacy.directory,'draft.json');
   const legacyRecord=JSON.parse(await readFile(legacyPath,'utf8'));legacyRecord.session='legacy-original-session';await writeFile(legacyPath,JSON.stringify(legacyRecord));
   await runTurn({...request,id:legacy.id});const legacyState=await readDraft(context.base,legacy.id);
@@ -604,4 +903,119 @@ test('evaluation Agent selection permits read-only reads and preserves the creat
     assert.match(await readDocument(context.base,draft.id,report.reportPath),/# Evaluation/);
   }
   const persisted=await command({...request,action:'detail'});assert.equal(persisted.evaluations.length,4);assert.equal(persisted.currentSourceHash,sourceHash);
+});
+
+test('workshop deletion separates conversations from creations and includes only owned rounds',async t=>{
+  const {base,home}=await isolated(t);
+  const parent=await createDraft(base,userInput('pi'));
+  const round=await createDraft(base,userInput('codex'));
+  const other=await createDraft(base,userInput('codex'));
+  const stored=async draft=>JSON.parse(await readFile(join(draft.directory,'draft.json'),'utf8'));
+  const save=(draft,record)=>writeFile(join(draft.directory,'draft.json'),JSON.stringify(record));
+  await save(round,{...await stored(round),optimizationParent:parent.id});
+  const skill=join(parent.directory,'skill','notes');
+  await mkdir(skill);await writeFile(join(skill,'SKILL.md'),'# Notes');
+  const example={input:'original input',output:'original output'};
+  await save(parent,{...await stored(parent),stage:'ready',session:'old',sessions:{'creator:pi':'old'},
+    messages:[{id:'last',role:'assistant',text:'answer'}],approvedSample:example,evaluations:[{id:'report'}]});
+  const request={base,home,id:parent.id,action:'delete-conversation',lastMessageId:'last'};
+  await assert.rejects(command({...request,activeId:parent.id}),/finish/);
+  await assert.rejects(command({...request,lastMessageId:'stale'}),/conversation changed/);
+  await command(request);
+  const cleared=await readDraft(base,parent.id);
+  assert.deepEqual(cleared.messages,[]);assert.equal(cleared.conversationDeleted,true);
+  assert.equal(cleared.session,null);assert.deepEqual(cleared.sessions,{});
+  assert.ok(cleared.conversationId && cleared.conversationId!==parent.id);
+  assert.deepEqual(cleared.approvedSample,example);assert.deepEqual(cleared.evaluations,[{id:'report'}]);
+  assert.equal(await readDocument(base,parent.id,cleared.skillFile),'# Notes');
+  const review=await command({base:join(base,'elsewhere'),bases:[base],home,id:parent.id,action:'removal-roots'});
+  assert.deepEqual(review.roots,[parent.directory,round.directory]);
+  assert.ok(!review.roots.includes(other.directory));
+  await assert.rejects(command({...request,id:round.id,action:'removal-roots'}),/original/);
+  await save(round,{...await stored(round),stage:'planned',creationSample:example,pendingSkill:'optimizer'});
+  await command({...request,id:round.id,lastMessageId:null});
+  const reset=await stored(round);assert.equal(reset.stage,'draft');assert.equal(reset.creationSample,undefined);
+  assert.equal(reset.optimizationParent,parent.id);
+});
+
+test('automatic evaluation keeps its generated input, actual answer and selected materials',async t=>{
+  const context=await isolated(t),cli=await fakeAgents(context),oldPath=process.env.PATH;
+  process.env.PATH=context.bin;t.after(()=>{process.env.PATH=oldPath;});
+  const draft=await command({...context,action:'installed-review',identity:'test-skill',title:'Test skill',document:'# Test skill',agent:'codex'});
+  const request={base:context.base,home:context.home,cli,id:draft.id,kind:'chat',skill:'evaluator',agent:'codex',nativeQuestions:true,autoEvaluate:true};
+  const file=join(context.root,'sample.txt');
+  await writeFile(file,'selected value');
+  for(const withMaterial of [true,false]){
+    const message=withMaterial?'Check precision.':'Evaluate how this skill performs.';
+    const model=withMaterial?{id:'test-model',label:'Test model'}:null;
+    const turn={...request,model,message,expectation:withMaterial?message:'',attachments:withMaterial?[file]:[]};
+    await command({...turn,action:'validate'});
+    if(withMaterial)await rm(file);
+    await command({...turn,action:'run'});
+    const state=await command({...request,action:'read'}),report=state.evaluations.at(-1);
+    assert.equal(state.run.phase,'complete',state.run.error);
+    const replies=state.messages.filter(message=>message.runId===report.id);
+    assert.equal(replies.length,2);
+    const [preparation,assessment]=replies;
+    assert.equal(preparation.evaluationPreparation,true);
+    assert.equal(preparation.text,report.example.input);
+    assert.notEqual(preparation.id,assessment.id);
+    assert.ok(preparation.finishedAt<=assessment.startedAt);
+    assert.equal(assessment.evaluationPreparation,undefined);
+    assert.deepEqual(assessment.files,[report.reportPath]);
+    assert.equal(state.messages.filter(message=>message.role==='user'&&message.text===turn.message).length,1);
+    assert.equal(report.example.input,'Identify the marked value.');
+    assert.equal(report.example.output,withMaterial?'selected value':'No value supplied.');
+    assert.equal(report.actualModel.id,model?.id??'fixture-model');
+    assert.deepEqual(report.example.actualModel,report.actualModel);
+    const userMessage=state.messages.findLast(m=>m.role==='user');
+    if(withMaterial)assert.equal(userMessage.modelChange,undefined);
+    else assert.deepEqual(userMessage.modelChange,{from:{id:'test-model',label:'Test model'},to:null});
+    assert.equal(report.focus,message);
+    assert.equal(report.example.references?.length??0,withMaterial?1:0);
+  }
+});
+
+test('evaluation accepts Finder metadata changes between trial and review but rejects skill edits', async t => {
+  const context = await isolated(t), cli = await fakeAgents(context), oldPath = process.env.PATH;
+  process.env.PATH = context.bin;
+  t.after(() => { process.env.PATH = oldPath; });
+  const draft = await createDraft(context.base, { title: 'Test skill', brief: 'Review a response.', agent: 'codex' });
+  const skillDirectory = join(draft.directory, 'skill', 'test-skill');
+  await mkdir(skillDirectory);
+  await writeFile(join(skillDirectory, 'SKILL.md'), '# Test skill');
+  const request = { ...context, cli, id: draft.id, skill: 'evaluator', kind: 'chat', message: 'Review the answer.' };
+  const input = 'Identify the marked value.';
+  const example = await runTurn(request, undefined, undefined, { trial: { input } });
+  const resources = join(skillDirectory, 'references');
+  await mkdir(resources);
+  await writeFile(join(resources, '.DS_Store'), 'folder view');
+  const review = { ...request, task: input, output: example.output };
+  await runTurn(review, undefined, undefined, { example });
+  const reviewed = await command({ ...request, action: 'detail' });
+  assert.equal(reviewed.run.phase, 'complete', reviewed.run.error);
+  assert.equal(reviewed.evaluations[0].sourceHash, example.sourceHash);
+  assert.equal(reviewed.currentSourceHash, example.sourceHash);
+
+  await writeFile(join(resources, '.instructions'), 'Actual skill resource');
+  await runTurn(review, undefined, undefined, { example });
+  const changed = await readDraft(context.base, draft.id);
+  assert.equal(changed.run.phase, 'failed');
+  assert.match(changed.run.error, /skill changed after the example ran/);
+});
+
+test('evaluation conclusions preserve partial checks and bind evidence to its source',()=>{
+  const report={schemaVersion:2,summary:'Only the first requirement could be verified.',
+    structure:[['metadata',10],['instructions',20],['portability',15],['resources',15]].map(([id,max])=>({id,max,score:max,evidence:'Read the document.'})),
+    actual:{score:null,max:40,checks:[{expectation:'A usable answer',result:'pass',evidence:'A value was returned.'},{expectation:'Confirmed delivery',result:'unverified',evidence:'No receipt.'}]},
+    issues:[{source:'output',title:'Missing receipt',requirement:'Confirm delivery',impact:'Delivery is unknown.',evidence:'Pending',suggestion:'Check the receipt.',nextStep:'retry_example'}]};
+  const parse=()=>parseEvaluation('```json\n'+JSON.stringify(report)+'\n```',[],{output:'Pending',materials:[]});
+  assert.deepEqual(parse().actual,{...report.actual,score:null});
+  report.schemaVersion=3;
+  assert.throws(parse,/scoring rationale/);
+  report.scoringBasis='The returned value can be used. Delivery still needs a receipt.';
+  assert.equal(parse().scoringBasis,report.scoringBasis);
+  assert.equal(parse().actual.score,null);
+  report.issues[0].evidence='Delivered';assert.throws(parse,/quoted evidence/);
+  report.issues[0].source='material';report.issues[0].path='outside.txt';assert.throws(parse,/Unknown material/);
 });

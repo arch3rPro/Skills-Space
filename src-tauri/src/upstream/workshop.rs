@@ -1,4 +1,5 @@
 //! Workbench-owned records and structured original Agent processes.
+mod removal;
 use super::*;
 use std::io::Write;
 use serde_json::{json, Value};
@@ -46,6 +47,8 @@ struct WorkshopDocumentMetadata {
     version: Option<String>,
     license: Option<String>,
     compatibility: Option<String>,
+    #[serde(default)]
+    interface: Value,
 }
 
 // Reuse the existing upstream frontmatter reader; no folder hashing or second parser.
@@ -59,14 +62,23 @@ fn enrich_metadata(engine: &Engine, result: &mut Value, hash: bool, directory_fi
     let paths: Vec<String> = drafts.iter().filter_map(|draft| draft[directory_field].as_str().map(str::to_owned)).collect();
     if paths.is_empty() { return Ok(()); }
     let mut args = vec!["--stdin"];
-    if !hash { args.push("--metadata-only"); }
+    if !hash { args.push("--metadata-only"); } else if directory_field == "skillDirectory" { args.push("--with-interface"); }
     let metadata: Vec<WorkshopDocumentMetadata> =
         call_helper(engine, "inspect-skill-documents.mjs", &args, &paths)
             .map_err(|error| format!("Cannot read workshop skill metadata: {error}"))?;
     for draft in drafts {
         let document = draft[directory_field].as_str().and_then(|path| metadata.iter().find(|document| document.document.path == path));
+        let display_name = document.and_then(|doc| doc.interface["display_name"].as_str()).filter(|name| !name.trim().is_empty());
+        if directory_field == "skillDirectory" {
+            if let Some(name) = display_name.or_else(|| document.and_then(|doc| doc.document.name.as_deref())) {
+                if display_name.is_none() && draft["customTitle"] == true && draft["title"] != name {
+                    draft["legacyDisplayName"] = draft["title"].clone();
+                }
+                draft["title"] = json!(name);
+            }
+        }
         draft["metadata"] = document.map(|document| json!({
-            "name": document.document.name, "description": document.document.description, "error": document.document.error,
+            "name": document.document.name, "displayName": display_name, "description": document.document.description, "error": document.document.error,
             "version": document.version, "hash": document.document.hash, "license": document.license, "compatibility": document.compatibility,
         })).unwrap_or(Value::Null);
     }
@@ -76,16 +88,28 @@ fn enrich_metadata(engine: &Engine, result: &mut Value, hash: bool, directory_fi
 #[tauri::command]
 pub async fn workshop_command(app: AppHandle, action: String, input: Value) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if !matches!(action.as_str(), "builtins" | "builtin-detail" | "builtin-check" | "builtin-update" | "agents" | "list" | "read" | "detail" | "document" | "create" | "update" | "open" | "stop" | "answer" | "diff" | "send" | "optimization-start" | "optimization-open" | "optimization-apply" | "optimization-end") {
+        if !matches!(action.as_str(), "builtins" | "builtin-detail" | "installed-review" | "builtin-check" | "builtin-update" | "agents" | "models" | "list" | "read" | "detail" | "document" | "create" | "update" | "review-deletion" | "delete-creation" | "delete-conversation" | "open" | "stop" | "answer" | "diff" | "send" | "optimization-start" | "optimization-open" | "optimization-apply" | "optimization-end") {
             return Err("Unknown workshop action.".into());
         }
-        if action.starts_with("optimization-") {
+        let _mutation = if matches!(action.as_str(), "delete-creation" | "delete-conversation" | "update") {
+            Some(MUTATION.lock().map_err(|_| "Workshop state is unavailable.")?)
+        } else { None };
+        if action == "review-deletion" { return removal::handle(&app, &action, input); }
+        if action.starts_with("optimization-") || matches!(action.as_str(), "delete-creation" | "delete-conversation" | "update") {
             {
                 let mut active = ACTIVE.lock().map_err(|_| "Workshop state is unavailable.")?;
                 if active.is_some() { return Err("Wait for the current workshop task to finish.".into()); }
                 *active = Some(String::new());
             }
-            let result = request(&app, &action, input).and_then(|(engine, value)| call(&engine, &value));
+            let result = if action == "delete-creation" {
+                removal::handle(&app, &action, input)
+            } else {
+                request(&app, &action, input).and_then(|(engine, value)| {
+                    let mut result = call(&engine, &value)?;
+                    if action == "update" { enrich_metadata(&engine, &mut result, false, "skillDirectory")?; }
+                    Ok(result)
+                })
+            };
             *ACTIVE.lock().map_err(|_| "Workshop state is unavailable.")? = None;
             return result;
         }
@@ -126,7 +150,7 @@ pub async fn workshop_command(app: AppHandle, action: String, input: Value) -> R
         }
         let (engine, value) = request(&app, if action == "open" { "directory" } else { &action }, input)?;
         let mut result = call(&engine, &value)?;
-        if matches!(action.as_str(), "list" | "read" | "detail" | "create" | "update") { enrich_metadata(&engine, &mut result, action == "detail", "skillDirectory")?; }
+        if matches!(action.as_str(), "list" | "read" | "detail" | "create") { enrich_metadata(&engine, &mut result, action == "detail", "skillDirectory")?; }
         if matches!(action.as_str(), "builtins" | "builtin-detail" | "builtin-update") { enrich_metadata(&engine, &mut result, false, "directory")?; }
         if action == "open" {
             use tauri_plugin_opener::OpenerExt;
