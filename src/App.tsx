@@ -1310,8 +1310,8 @@ function App() {
           onAdd={() => startInstall("", page === "agents" && selectedAgent ? [selectedAgent] : [])}
         />}
         {visibleRows.length > 0 && (builtinView ? !listLoading : !dshNativeDirectory || !loading) && skillCards()}
+          {visibleRows.length > 12 && (builtinView ? !listLoading : !dshNativeDirectory || !loading) && <InventoryPagination key={`${inventoryPageKey}:${inventoryPageSize}`} pages={inventoryPageCount} page={inventoryPage} size={inventoryPageSize} zh={zh} pageDisabled={busy || listLoading} onPage={next => {setInventoryPageChoice({key:inventoryPageKey,page:next});inventoryScrollPosition.current=0;globalThis.document.getElementById('inventory-list')?.scrollTo({top:0});}} onSize={size=>{setInventoryPageSizeOverride(size);setInventoryPageChoice({key:inventoryPageKey,page:1});inventoryScrollPosition.current=0;globalThis.document.getElementById('inventory-list')?.scrollTo({top:0});}} />}
         </div>
-        {visibleRows.length > 12 && (builtinView ? !listLoading : !dshNativeDirectory || !loading) && <InventoryPagination key={`${inventoryPageKey}:${inventoryPageSize}`} pages={inventoryPageCount} page={inventoryPage} size={inventoryPageSize} zh={zh} pageDisabled={busy || listLoading} onPage={next => {setInventoryPageChoice({key:inventoryPageKey,page:next});inventoryScrollPosition.current=0;globalThis.document.getElementById('inventory-list')?.scrollTo({top:0});}} onSize={size=>{setInventoryPageSizeOverride(size);setInventoryPageChoice({key:inventoryPageKey,page:1});inventoryScrollPosition.current=0;globalThis.document.getElementById('inventory-list')?.scrollTo({top:0});}} />}
 
       </TabsContent></Tabs></section>}
       {page === "settings" && <section className="settings-page mx-auto flex w-full max-w-4xl flex-col" aria-label={labels.settings}>

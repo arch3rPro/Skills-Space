@@ -286,6 +286,16 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 /* Card grids scroll in both WebKit and Chromium without different native scrollbar tracks. */
 .inventory-card-scrollbar { scrollbar-width: none; }
 .inventory-card-scrollbar::-webkit-scrollbar { display: none; }
+.inventory-card-scrollbar:has(> .inventory-pagination) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  scroll-padding-bottom: 4rem;
+}
+.inventory-card-scrollbar:has(> .inventory-pagination) > * { flex-shrink: 0; }
+@media (prefers-reduced-transparency: reduce) {
+  .inventory-pagination { background-color: var(--popover); backdrop-filter: none; }
+}
 .appearance-settings { container: appearance / inline-size; }
 .appearance-settings .settings-fields > [data-slot="field"] { padding-block: .75rem; }
 .appearance-theme-group { display: grid; grid-template-columns: 8rem minmax(0,1fr); gap: 1.5rem; padding-block: .75rem; }

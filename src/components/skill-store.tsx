@@ -352,10 +352,10 @@ export function SkillStore({ zh, initialPageSize, onPageSize, disabled, session,
     {initialLoading ? <LoadingCards variant="inventory" count={6} label={searching ? t('正在搜索…', 'Searching…') : t('正在读取排行榜…', 'Loading leaderboard…')} className="skill-grid" />
       : items?.length ? <StoreCards getScrollContainer={getScrollContainer} key={reload} skills={shownItems ?? []} metric={searching ? 'search' : board} descriptions={session.current.descriptions} loadDescription={loadDescription} zh={zh} disabled={installDisabled} installingSource={installingSource} onInstall={skill => void installSkill(skill)} onOpen={skill => void inspectDetail(skill, searching ? 'search' : board, getScrollContainer()?.scrollTop ?? 0)} />
       : <Empty className="min-h-64"><EmptyHeader><EmptyMedia variant="icon"><SearchIcon aria-hidden="true" /></EmptyMedia><EmptyTitle>{error ? t('无法加载技能', 'Could not load skills') : searching ? t('未找到匹配的技能', 'No matching skills') : t('暂无技能', 'No skills')}</EmptyTitle>{searching && !error && <EmptyDescription>{t('试试其他关键词，或清除来源筛选。', 'Try another keyword or clear the source filter.')}</EmptyDescription>}</EmptyHeader><EmptyContent>{error ? <Button variant="outline" onClick={refresh}>{t('重试', 'Retry')}</Button> : searching && <Button variant="outline" onClick={clearSearch}>{t('返回排行榜', 'Back to leaderboard')}</Button>}</EmptyContent></Empty>}
+      <InventoryPagination key={`${board}:${query}:${owner}:${pageSize}`} page={currentPage} pages={hasPageCount ? totalPages : null} size={pageSize} zh={zh} embedded={embedded}
+        label={searching ? t('搜索结果分页', 'Search results pagination') : t('榜单分页', 'Leaderboard pagination')}
+        pageDisabled={loading} sizeDisabled={loading || disabled} onPage={changePage} onSize={value => selectPageSize(String(value))} />
     </div>
-    <InventoryPagination key={`${board}:${query}:${owner}:${pageSize}`} page={currentPage} pages={hasPageCount ? totalPages : null} size={pageSize} zh={zh} embedded={embedded}
-      label={searching ? t('搜索结果分页', 'Search results pagination') : t('榜单分页', 'Leaderboard pagination')}
-      pageDisabled={loading} sizeDisabled={loading || disabled} onPage={changePage} onSize={value => selectPageSize(String(value))} />
     {loading && items && <span className="sr-only" role="status"><LoaderCircleIcon aria-hidden="true" />{t('正在刷新…', 'Refreshing…')}</span>}
   </section>;
 }
