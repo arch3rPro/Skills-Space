@@ -1,23 +1,17 @@
 import { builtinInventorySkill, useBuiltinSkills, type InventorySkill } from "@/components/builtin-skills";
-import { SkillWorkshop } from "@/components/skill-workshop";
 import { createWorkshopSession, workshop, type BuiltinSkill } from "@/lib/workshop";
 import { SkillDetail, SkillDetailHeader, SkillDetailMetadata, SkillMetadataField, SkillVersionMetadata } from "@/components/skill-detail";
-import { SkillStore } from "@/components/skill-store";
 import { createMarketplaceSession } from "@/lib/marketplace";
 import { type VersionReadState } from '@/components/version-value';
 import { createPiPackageCache } from '@/lib/pi-package-cache';
 import { piPackageSkills, type PiInventoryResult } from '@/lib/pi-packages';
 import type { PiPackageSummary } from '@/lib/pi-packages';
-import { PiExtensions } from '@/components/pi-extensions';
 import type {CodexPlugin,CodexSnapshot} from '@/lib/codex';
-import { CodexPluginDirectory, type CodexDirectoryNavigation } from '@/components/codex-plugin-directory';
+import type { CodexDirectoryNavigation } from "@/components/codex-plugin-directory";
 import { CodexSkillIcon } from "@/components/codex-skill-icon";
 import { Choice } from "@/components/choice";
 import { InventoryCard, InventoryCardHeader, InventoryCardFooter } from '@/components/inventory-card';
-import { CodexSettings, type CodexSettingsHandle } from "@/components/codex-settings";
-import { CodexPluginPage } from "@/components/codex-plugin-page";
-import { CodexMarketplaces } from "@/components/codex-marketplaces";
-import { CodexManagement } from "@/components/codex-management";
+import type { CodexSettingsHandle } from "@/components/codex-settings";
 import { CodexPluginUpdateDialog } from "@/components/codex-plugin-update-dialog";
 import { CodexAuthorizationDialog } from "@/components/codex-authorization-dialog";
 import { CodexConfirmation } from "@/components/codex-confirmation";
@@ -31,13 +25,11 @@ import { ListStartIcon, ZapIcon, ScaleIcon } from "lucide-react";
 import { SkillBatchToggleControls } from "@/components/skill-batch-toggle-controls";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { PiChangeNotice } from "@/components/pi-change-notice";
-import { HermesManagement } from "@/components/hermes-management";
 import { hermesActionSkills, hermesCardNotice, hermesReason, mergeHermesStates, type HermesSettings, type HermesEditorHandle } from "@/lib/hermes";
 import { InventoryEmpty } from "@/components/inventory-empty";
 import { InventoryToolbar, InventoryToolbarBatchSelect, InventoryToolbarCheckUpdates, InventoryToolbarFilterTrigger, InventoryToolbarRefresh, InventoryToolbarSearch } from "@/components/inventory-toolbar";
 import { InventoryPagination } from "@/components/inventory-pagination";
 import { dshNativeFilterOptions, DshNativeEmpty } from "@/components/dsh-context-fields";
-import { DshManagement } from "@/components/dsh-management";
 import { DshPolicySwitch, DshPolicyChannels } from "@/components/dsh-policy-controls";
 import { dshPolicyNeedsConfirmation, dshPolicySaveFeedback, dshSkillNotice, mergeDshStates, dshDiscoveredSkills, dshSourceLabel, dshScopeKey, filterDshSkills, dshMatchesMembership, normalizeDshFilters, unreadableDshPreset, createDshContextWriter, type DshPolicyAction, type DshSnapshot, type DshRemoval, type DshEditorHandle } from "@/lib/dsh";
 import { ProjectImportOptions } from "@/components/project-import-options";
@@ -62,13 +54,12 @@ import { recheckSourceRemoval, retryableSkills } from "@/lib/operation-results";
 import { RemovalReview } from "@/components/removal-review";
 import { Toaster } from "@/components/ui/sonner";
 import { notifySuccess, notifyError, useFeedbackError, useInstallationProgress, type InstallationProgressState } from "@/lib/notifications";
-import { PiManagement, type PiManagementHandle } from "@/components/pi-management";
+import type { PiManagementHandle } from "@/components/pi-management";
 import { type PiSettings, type PiRemovalPlan, piStateReason, piConfiguredDirectory, mergePiSkillStates } from "@/lib/pi";
 import { Switch } from "@/components/ui/switch";
 import { syncWindowAppearance } from "@/lib/window-appearance";
 import { OverflowText } from "@/components/overflow-text";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { GeneralSettings } from "@/components/general-settings";
 import { useNodeRuntimeDownload } from "@/hooks/use-node-runtime-download";
 import { InstallReview } from "@/components/install-review";
 import { InstallModeField } from "@/components/install-mode-field";
@@ -76,7 +67,6 @@ import { AgentLogo } from "@/components/agent-logo";
 import { AgentStatusBadge } from "@/components/agent-status-badge";
 import { ProjectEditor, ProjectIcon } from "@/components/project-editor";
 import { ScopeSidebar } from "@/components/scope-sidebar";
-import { AgentManagement } from "@/components/agent-management";
 import { AgentPicker } from "@/components/agent-picker";
 import { StepIndicator } from "@/components/step-indicator";
 import { SidebarFooterHint, SidebarQuickSettings, sidebarFooterButtonClassName } from "@/components/sidebar-quick-settings";
@@ -84,14 +74,13 @@ import { ActionMenu } from "@/components/action-menu";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Modal, ModalActions } from "@/components/modal";
-import { type CSSProperties, lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { type CSSProperties, type ReactNode, lazy, memo, Suspense, useLayoutEffect, useDeferredValue, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { BookOpenIcon, CircleArrowUpIcon, PaletteIcon, TerminalIcon, FilePlusIcon, RotateCcwIcon, Trash2Icon, CircleHelpIcon, InfoIcon, DownloadIcon, PackageIcon, ClockIcon, FolderOpenIcon, GitBranchIcon, Globe2Icon, LayoutDashboardIcon, PackagePlusIcon, RefreshCwIcon, LoaderCircleIcon, Settings2Icon, LightbulbIcon, ShoppingBagIcon } from "lucide-react";
-import { AppearanceSettings } from "@/components/appearance-settings";
 import { applyAppearance, cachedAppearance, cacheAppearance, normalizeAppearance } from "@/lib/appearance";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadingCards } from "@/components/loading-cards";
@@ -113,6 +102,29 @@ import {createFilterSession,filterContext,useViewFilters} from '@/lib/filter-ses
 import {useLocalDirectories} from '@/hooks/use-local-directories';
 import {DirectoryLink} from '@/components/directory-link';
 import {SkillDirectoryMenu} from '@/components/skill-directory-menu';
+
+const SkillStore = lazy(() => import("@/components/skill-store").then(module => ({ default: module.SkillStore })));
+const SkillWorkshop = lazy(() => import("@/components/skill-workshop").then(module => ({ default: module.SkillWorkshop })));
+const CodexPluginDirectory = lazy(() => import("@/components/codex-plugin-directory").then(module => ({ default: module.CodexPluginDirectory })));
+const CodexPluginPage = lazy(() => import("@/components/codex-plugin-page").then(module => ({ default: module.CodexPluginPage })));
+const CodexMarketplaces = lazy(() => import("@/components/codex-marketplaces").then(module => ({ default: module.CodexMarketplaces })));
+const CodexSettings = lazy(() => import("@/components/codex-settings").then(module => ({ default: module.CodexSettings })));
+const CodexManagement = lazy(() => import("@/components/codex-management").then(module => ({ default: module.CodexManagement })));
+const PiManagement = lazy(() => import("@/components/pi-management").then(module => ({ default: module.PiManagement })));
+const PiExtensions = lazy(() => import("@/components/pi-extensions").then(module => ({ default: module.PiExtensions })));
+const DshManagement = lazy(() => import("@/components/dsh-management").then(module => ({ default: module.DshManagement })));
+const HermesManagement = lazy(() => import("@/components/hermes-management").then(module => ({ default: module.HermesManagement })));
+const AppearanceSettings = lazy(() => import("@/components/appearance-settings").then(module => ({ default: module.AppearanceSettings })));
+const GeneralSettings = lazy(() => import("@/components/general-settings").then(module => ({ default: module.GeneralSettings })));
+const AgentManagement = lazy(() => import("@/components/agent-management").then(module => ({ default: module.AgentManagement })));
+
+const SkillInventoryCard = memo(function SkillInventoryCard({ skill, checked, render }: {
+  skill: InventorySkill;
+  checked: boolean;
+  render: (skill: InventorySkill, checked: boolean) => ReactNode;
+}) {
+  return render(skill, checked);
+});
 
 function SourceIcon({ skill, agent }: { skill: InstalledSkill; agent?: string }) {
   const origin = agentSkillOrigin(skill,agent);
@@ -260,17 +272,18 @@ function App() {
   const inventorySnapshots=useRef(new Map<string,Inventory>());
   const inventoryGeneration=useRef(0);
   const inventoryContext=useRef<string|null>(null);
+  const acceptedMutationScope=useRef<string|null>(null);
+  const forcedInventoryScope=useRef<string|null>(null);
   const inventoryKey=(scope:Target)=>JSON.stringify([scope.host,scope.scope,scope.projectPath??null,contextFor(scope)]);
   function invalidateInventory(){inventoryGeneration.current++;inventorySnapshots.current.clear();inventoryReads.current.clear();}
   function acceptInventoryMutation(){invalidateInventory();++request.current;setLoading(false);}
   async function loadInventory(scope:Target,fresh=true){
     const dshContextKey=contextFor(scope),key=inventoryKey(scope);
-    if(!fresh){const cached=inventorySnapshots.current.get(key);if(cached)return cached;}
     const pending=inventoryReads.current.get(key);
     if(pending&&(!fresh||pending.fresh))return pending.promise;
     if(fresh)invalidateInventory();
     const generation=inventoryGeneration.current;
-    const read=invoke<Inventory>("upstream_inventory",{target:scope,dshContextKey}).then(value=>{
+    const read=invoke<Inventory>("upstream_inventory",{target:scope,dshContextKey,fresh}).then(value=>{
       if(value.dsh)value=mergeDshStates(value,value.dsh)??value;
       if(generation===inventoryGeneration.current)inventorySnapshots.current.set(key,value);
       return value;
@@ -356,7 +369,7 @@ function App() {
 
   useNodeRuntimeDownload(zh);
   useInstallationProgress(installationProgress, zh);
-  const t = (chinese: string, english: string) => zh ? chinese : english;
+  const t = useCallback((chinese: string, english: string) => zh ? chinese : english, [zh]);
   const labels: Record<Page, string> = { installed: t("技能空间", "Skill Space"), discover: t("技能商店", "Skills Store"), agents: "Agents", workshop: t("创意工坊", "Workshop"), settings: t("设置", "Settings") };
   const filter = page === "agents" ? selectedAgent : agentFilter;
   const deferredQuery = useDeferredValue(query);
@@ -386,22 +399,23 @@ function App() {
   const showStatusFilter=sourceRows.some(skill=>managedSkillEnabled(skill,activeSkillAgent)!==null||piNativeBatch&&!!skill.piState||hermesNative&&!!skill.hermesState||codexNative&&!!skill.codexState);
   const statusOptions=[{value:"all",label:t("全部状态","All states")},{value:"enabled",label:t("已启用","Enabled")},{value:"disabled",label:t("已停用","Disabled")},...(piNativeBatch?[{value:"auto",label:t("自动选择","Automatic selection")},{value:"manual",label:t("手动调用","Manual invocation")}]:[]),...(hermesNative?[{value:"preload",label:t("会话预加载","Session preload")},{value:"ondemand",label:t("按需加载","Load on demand")}]:[]),...(codexNative&&sourceRows.some(skill=>skill.codexState?.runtimeScope==="unloaded")?[{value:"unloaded",label:t("未列入 Codex 技能列表","Not listed by Codex")}]:[]),...(codexNative&&sourceRows.some(skill=>skill.codexState?.enabled===null&&skill.codexState.runtimeScope!=="unloaded")?[{value:"unknown",label:t("启停状态待确认","Enablement unconfirmed")}]:[])];
   const effectiveStatusFilter=page!=="installed"&&showStatusFilter&&statusOptions.some(option=>option.value===statusFilter)?statusFilter:"all";
-  const rows=(dshAgentView?dshVisibleRows:filteredRows).filter(skill=>{
+  const rows=useMemo(() => (dshAgentView?dshVisibleRows:filteredRows).filter(skill=>{
     if(effectiveSourceFilter!=="all"&&skillSourceFilterKey(skill,activeSkillAgent)!==effectiveSourceFilter)return false;
     if(effectiveStatusFilter==="all")return true;
     if(effectiveStatusFilter==="auto"||effectiveStatusFilter==="manual")return !!skill.piState&&(effectiveStatusFilter==="manual"?skill.piState.manualOnly:!skill.piState.manualOnly);
     if(effectiveStatusFilter==="preload"||effectiveStatusFilter==="ondemand")return !!skill.hermesState&&skill.hermesState.enabled&&(effectiveStatusFilter==="preload"?skill.hermesState.autoLoad:!skill.hermesState.autoLoad);
     if(effectiveStatusFilter==="unloaded"||effectiveStatusFilter==="unknown")return !!skill.codexState&&(effectiveStatusFilter==="unloaded"?skill.codexState.runtimeScope==="unloaded":skill.codexState.enabled===null&&skill.codexState.runtimeScope!=="unloaded");
     return managedSkillEnabled(skill,activeSkillAgent)===(effectiveStatusFilter==="enabled");
-  });
+  }), [dshAgentView, dshVisibleRows, filteredRows, effectiveSourceFilter, effectiveStatusFilter, activeSkillAgent]);
   useEffect(()=>{setPiPackagePage(null);setPiPackageSummary({count:piPackageCache.peek(target)?.packages.length??null,loading:!piPackageCache.peek(target),packages:piPackageCache.peek(target)?.packages});setPiPackageTab(false);setCodexMarkets(false);setCodexAdding(false);setCodexDirectoryDetail(null);setCodexDirectoryView({tab:"public",section:null});setCodexPluginPage(null);setCodexReturnDetail(null);setCodexPluginTab(false);},[target,activeSkillAgent]);
-  const selectedRecords=allRows.filter(skill=>selected.includes(skill.path));
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const selectedRecords = useMemo(() => allRows.filter(skill => selectedSet.has(skill.path)), [allRows, selectedSet]);
   const selectedDshSkills=dshNativeBatch?selectedRecords.filter(skill=>!!skill.dshState):[];
   const selectedHermesSkills=hermesNative?selectedRecords.filter(skill=>!!skill.hermesState):[];
   const piBatchSkills=piNativeBatch?selectedRecords.filter(skill=>!!skill.piState):[];
   const piBatchAvailable = { enable: piActionSkills(piBatchSkills,"enable").length > 0, disable: piActionSkills(piBatchSkills,"disable").length > 0, auto: piActionSkills(piBatchSkills,"auto").length > 0, manual: piActionSkills(piBatchSkills,"manual").length > 0 };
-  const canSetPiInvocation = (skill: InstalledSkill) => canAgentSkillAction(skill,activeSkillAgent,"pi-invocation");
-  const canSelectSkill = (skill: InstalledSkill) => skillCollection(skill,activeSkillAgent??undefined)==="managed"&&(canUpdate(inventory?.skills ?? [],[skill.name]) || canRemove(inventory?.skills ?? [],[skill.name],removalTargetAgents(skill,filter))) || ["codex-toggle","pi-toggle","pi-invocation","hermes-toggle","hermes-preload","dsh-invocation","dsh-trash"].some(action=>canAgentSkillAction(skill,activeSkillAgent,action as Parameters<typeof canAgentSkillAction>[2]));
+  const canSetPiInvocation = useCallback((skill: InstalledSkill) => canAgentSkillAction(skill,activeSkillAgent,"pi-invocation"), [activeSkillAgent]);
+  const canSelectSkill = useCallback((skill: InstalledSkill) => skillCollection(skill,activeSkillAgent??undefined)==="managed"&&(canUpdate(inventory?.skills ?? [],[skill.name]) || canRemove(inventory?.skills ?? [],[skill.name],removalTargetAgents(skill,filter))) || ["codex-toggle","pi-toggle","pi-invocation","hermes-toggle","hermes-preload","dsh-invocation","dsh-trash"].some(action=>canAgentSkillAction(skill,activeSkillAgent,action as Parameters<typeof canAgentSkillAction>[2])), [activeSkillAgent, inventory, filter]);
   const codex = useCodexManagement({detailPluginId:codexPluginPage?.id??null,inventoryReady:inventory!==null&&!loading,active:activeSkillAgent==="codex",directoryActive:codexAdding,initialSnapshot:inventory?.codex,target,zh,onBusy:setBusy,onSaved:(snapshot,refreshInventory,changed)=>{
     // Catalog reads enrich this scope; only writes invalidate other scopes.
     if(changed)acceptInventoryMutation();
@@ -433,7 +447,7 @@ function App() {
   const catalog = useMemo(() => orderAgents(inventory?.agents ?? [], preferences.agentOrder), [inventory, preferences.agentOrder]);
   const agentById = useMemo(() => new Map(catalog.map(agent => [agent.id, agent])), [catalog]);
   const skillCountByAgent = useMemo(() => installedSkillCounts(inventory), [inventory]);
-  const isVisible = (agent: Agent) => !preferences.hiddenAgents.includes(agent.id) && (agent.installationStatus === "confirmed" || preferences.visibleAgents.includes(agent.id));
+  const isVisible = useCallback((agent: Agent) => !preferences.hiddenAgents.includes(agent.id) && (agent.installationStatus === "confirmed" || preferences.visibleAgents.includes(agent.id)), [preferences.hiddenAgents, preferences.visibleAgents]);
   const shownAgents = catalog.filter(isVisible);
   const applyNavigation = (next: Page) => { setPiPackagePage(null);setCodexMarkets(false); setCodexPluginPage(null);setCodexReturnDetail(null);setPage(next); setDetail(null); setSelected([]); setBulkSelectionMode(false); };
   const navigate = (next: Page) => guardPi(()=>applyNavigation(next));
@@ -480,7 +494,17 @@ function App() {
   useEffect(() => {
     void invoke<Preferences>("upstream_preferences").then(value => setPreferences({ ...value, ...normalizeAppearance(value) })).catch((reason) => setError(String(reason), t("应用设置读取失败，请重新打开设置。", "Could not read app settings. Reopen Settings.")));
   }, []);
-  useEffect(() => { setSelected([]); setUpdates([]); setDetail(null); void refresh(target,false,undefined,false); }, [target,dshContextKey]);
+  useEffect(() => {
+    setSelected([]); setUpdates([]); setDetail(null);
+    const key = inventoryKey(target);
+    if (acceptedMutationScope.current === key) {
+      acceptedMutationScope.current = null;
+      return;
+    }
+    const fresh = forcedInventoryScope.current === key;
+    forcedInventoryScope.current = null;
+    void refresh(target, false, undefined, fresh);
+  }, [target,dshContextKey]);
   useEffect(() => {
     if (!updates.length || busy || loading || checkingUpdates) return;
     let cancelled = false;
@@ -904,9 +928,9 @@ function App() {
     }
     setBusy(true); setWizardError("");
     try {
-      const [currentHome, next] = await Promise.all([home ? Promise.resolve(home) : homeDir(), loadInventory(nextTarget)]);
+      const [currentHome, agents] = await Promise.all([home ? Promise.resolve(home) : homeDir(), invoke<Agent[]>("upstream_agents", { target: nextTarget })]);
       setHome(currentHome);
-      setWizard((current) => current ? { ...current, target: nextTarget, catalog: next.agents, eveSubagents: ["root"], agents: current.agents.filter((id) => next.agents.some((agent) => agent.id === id) && !(current.inspection?.skills.some(s=>!!s.downloadUrl) && id === "eve")) } : null);
+      setWizard((current) => current ? { ...current, target: nextTarget, catalog: agents, eveSubagents: ["root"], agents: current.agents.filter((id) => agents.some((agent) => agent.id === id) && !(current.inspection?.skills.some(s=>!!s.downloadUrl) && id === "eve")) } : null);
     } catch (reason) { setWizardError(String(reason),t("目标目录检查失败，请重新检查目标。","Could not inspect target folders. Check the targets again.")); }
     finally { setBusy(false); }
   }
@@ -915,13 +939,27 @@ function App() {
     const onProgress = operation.action === "add" ? startInstallationProgress("checking") : undefined;
     setBusy(true); setError(""); setWizardError(""); setResult(null); setLastOperation(operation);
     try {
-      const next = await invoke<OperationResult>("upstream_apply", { operation, onProgress });
+      const next = await invoke<OperationResult>("upstream_apply", { operation, onProgress, dshContextKey: contextFor(operation.target) });
       setResult(next); setPending(null); setDetail(null);
       if (next.inventory && next.items.length && next.items.every(item => item.status === "complete")) notifySuccess(operation.action === "remove" ? t("卸载完成", "Uninstalled") : operation.action === "update" ? t("更新完成", "Updated") : t("安装完成", "Installed"));
       else notifyError(t("部分操作未完成，请查看结果", "Some operations are incomplete. Review the results."), zh);
       if (wizard) setWizard((current) => current ? { ...current, step: 4 } : null);
       setUpdates([]); setSelected([]);
-      if (operation.target.scope !== target.scope || operation.target.projectPath !== target.projectPath) setTarget(operation.target);
+      const key = inventoryKey(operation.target);
+      const changedScope = key !== inventoryKey(target);
+      if (next.inventory) {
+        acceptInventoryMutation();
+        const actual = next.inventory.dsh ? mergeDshStates(next.inventory, next.inventory.dsh) ?? next.inventory : next.inventory;
+        inventorySnapshots.current.set(key, actual);
+        if (changedScope) {
+          acceptedMutationScope.current = key;
+          setTarget(operation.target);
+        }
+        else {
+          inventoryContext.current = key;
+          setInventory(previous => reconcileCodexInventory(previous, actual));
+        }
+      } else if (changedScope) setTarget(operation.target);
       else await refresh(operation.target);
     } catch (reason) {
       await refresh(target);
@@ -1115,10 +1153,10 @@ function App() {
     </>;
   }
   const builtinQuery = useDeferredValue(builtinFilters.query);
-  const builtinRows = builtin.rows
+  const builtinRows = useMemo(() => builtin.rows
     .map(builtinInventorySkill)
     .filter(skill => [skill.name, skill.description, skill.builtin?.name, skill.builtin?.publisher]
-      .some(value => value?.toLowerCase().includes(builtinQuery.trim().toLowerCase())));
+      .some(value => value?.toLowerCase().includes(builtinQuery.trim().toLowerCase()))), [builtin.rows, builtinQuery]);
   const visibleRows: InventorySkill[] = builtinView ? builtinRows : rows;
   const wideInventoryPageSize = useWideInventoryPageSize();
   const [inventoryPageSizeOverride, setInventoryPageSizeOverride] = useState<number | null>(null);
@@ -1135,7 +1173,7 @@ function App() {
   }, [inventoryPageKey, inventoryPageSize]);
   const inventoryPageCount = Math.max(1, Math.ceil(visibleRows.length / inventoryPageSize));
   const inventoryPage = inventoryPageChoice.key === inventoryPageKey ? Math.min(inventoryPageChoice.page, inventoryPageCount) : 1;
-  const cardRows = visibleRows.slice((inventoryPage - 1) * inventoryPageSize, inventoryPage * inventoryPageSize);
+  const cardRows = useMemo(() => visibleRows.slice((inventoryPage - 1) * inventoryPageSize, inventoryPage * inventoryPageSize), [visibleRows, inventoryPage, inventoryPageSize]);
   const listLoading = builtinView ? builtin.loading : loading;
   const builtinDetailRequest = documentRequest.current;
   const builtinActionBusy = builtin.loading || builtin.checking || builtin.updating;
@@ -1144,54 +1182,62 @@ function App() {
     return builtin.checks.some(item => item.id === skill.id && item.candidate);
   }
 
+  const cardActions = useRef({ openDetail, changeDshPolicy, changeHermes, togglePiSkill, changePiInvocation, selectAgent, openDirectory, prepareDshRemoval, preparePiRemoval, prepare, toggleCodex: codex.toggle, reviewBuiltin: builtin.setReview });
+  useLayoutEffect(() => {
+    cardActions.current = { openDetail, changeDshPolicy, changeHermes, togglePiSkill, changePiInvocation, selectAgent, openDirectory, prepareDshRemoval, preparePiRemoval, prepare, toggleCodex: codex.toggle, reviewBuiltin: builtin.setReview };
+  });
+  const renderSkillCard = useCallback((skill: InventorySkill, checked: boolean) => {
+    const builtIn = skill.builtin;
+    const native = !builtIn && skillCollection(skill,activeSkillAgent??undefined)==="agent";
+    const displayName = codexNative && native ? codexSkillDisplayName(skill) : skill.name;
+    const selectionKey = skill.path;
+    const selectable = !builtIn && canSelectSkill(skill);
+    const update = builtIn ? undefined : updatesBySkill.get(skill.name);
+    const updateable = !builtIn && !native && canUpdate(inventory?.skills ?? [], [skill.name]);
+    const sourceLabel = builtIn ? builtIn.publisher : skillSourceLabel(skill,zh,activeSkillAgent??undefined);
+    const skillAgents = detectedSkillAgents(skill, catalog);
+    const agents = [...skillAgents].sort((a, b) => Number(isVisible(b)) - Number(isVisible(a)));
+    const duplicateNotice = ambiguous.has(skill.name) ? sameNameNotice(dshNativeBatch?nativeSourceSkills:inventory?.skills??[], skill.name, zh, activeSkillAgent) : null;
+    const cardAgentState = skillAgentState(skill,activeSkillAgent);
+    const cardHermesState = cardAgentState.hermes;
+    const dshNotice = cardAgentState.dsh ? dshSkillNotice(cardAgentState.dsh,zh) : null;
+    const notes = [
+      builtIn ? null : duplicateNotice,
+      cardAgentState.codex?.enabled===null?codexSkillToggleHint(cardAgentState.codex,codex.snapshot?.plugins??[],zh):null,
+      dshNotice,
+      cardHermesState && hermesCardNotice(cardHermesState) ? hermesReason(cardHermesState,zh) : null,
+      !native && update?.localState === "modified" ? t("本地已修改", "Locally modified") : null,
+      !native && update?.status === "unknown" && skill.updateable ? t("未能检查", "Check unavailable") : null,
+      update?.status === "removed" && updateable ? t("来源已移除", "Removed upstream") : null,
+      skill.eveLocations?.length ? `Eve · ${skill.eveLocations.map(slot => slot === "root" ? t("根 Agent", "Root Agent") : slot).join(", ")}` : null,
+    ].filter((note): note is string => !!note);
+    return <InventoryCard onOpen={bulkSelectionMode && !builtIn ? undefined : () => void cardActions.current.openDetail(skill)} role={bulkSelectionMode ? "checkbox" : "article"} aria-label={bulkSelectionMode ? `${t("选择", "Select")} ${skill.name}` : undefined} aria-checked={bulkSelectionMode ? checked : undefined} aria-disabled={bulkSelectionMode ? busy || !selectable : undefined} tabIndex={bulkSelectionMode && !busy && selectable ? 0 : undefined} data-skill-card variant="inventory" className={cn("group min-w-0 cursor-pointer text-left", !bulkSelectionMode && "active:ring-ring")}
+      onClick={() => {
+        if (bulkSelectionMode) { if (!busy && selectable) setSelected(previous => toggle(previous, selectionKey)); return; }
+      }}
+      onKeyDown={bulkSelectionMode ? event => { if (event.target !== event.currentTarget || event.key !== " " && event.key !== "Enter") return; event.preventDefault(); if (!event.repeat && !busy && selectable) setSelected(previous => toggle(previous, selectionKey)); } : undefined}>
+      <InventoryCardHeader inert={bulkSelectionMode} selection={bulkSelectionMode && <Checkbox className="size-3.5 shrink-0" aria-label={`${t("选择", "Select")} ${displayName}`} disabled={busy || !selectable} checked={checked} />} heading={<button type="button" className="flex w-full min-w-0 cursor-pointer items-center gap-2 text-left" aria-label={`${t("查看技能", "View skill")} ${displayName}`} onClick={() => void cardActions.current.openDetail(skill)}>{codexNative && native && <CodexSkillIcon src={skill.codexState?.icon} fallback={<PackageIcon className="size-4 shrink-0" aria-hidden="true"/>}/>}<OverflowText className="block min-w-0 truncate" text={displayName} /></button>} information={notes.length > 0 && <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="shrink-0 text-primary hover:text-primary" aria-label={`${t("查看技能信息", "View skill information")} ${displayName}`} onClick={() => void cardActions.current.openDetail(skill)}><InfoIcon aria-hidden="true" /></Button></TooltipTrigger><TooltipContent tone="surface" className="whitespace-pre-line">{[...new Set(notes)].join("\n")}</TooltipContent></Tooltip>} control={<>{cardAgentState.dsh&&<DshPolicySwitch state={cardAgentState.dsh} name={displayName} project={target.scope==='project'} disabled={busy} zh={zh} onChange={action=>void cardActions.current.changeDshPolicy([skill],action)}/>} {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!cardHermesState.canToggle?0:undefined}><Switch checked={cardHermesState.enabled} disabled={busy||!hermesSettings||!cardHermesState.canToggle} aria-label={`${cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")} ${displayName}`} onCheckedChange={enabled=>cardActions.current.changeHermes(skill,"toggle",enabled)}/></span></TooltipTrigger><TooltipContent>{cardHermesState.canToggle?(cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
+        {cardAgentState.codex && cardAgentState.codex.enabled !== null && <Hint stable text={codexSkillToggleHint(cardAgentState.codex,codex.snapshot?.plugins??[],zh)} disabled={busy||!codex.snapshot||!!codex.snapshot.unavailableReason||!cardAgentState.codex.canToggle}><Switch checked={cardAgentState.codex.enabled===true} disabled={busy||!codex.snapshot||!!codex.snapshot.unavailableReason||!cardAgentState.codex.canToggle} aria-label={`${t("启用技能","Enable skill")} ${displayName}`} onCheckedChange={enabled=>cardActions.current.toggleCodex([skill],enabled)}/></Hint>}
+        {activeSkillAgent === "pi" && skill.piState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!skill.piState.canToggle?0:undefined}><Switch checked={skill.piState.enabled} disabled={busy || !piSettings || !skill.piState.canToggle} aria-label={`${skill.piState.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")} ${displayName}`} onCheckedChange={enabled => void cardActions.current.togglePiSkill(skill, enabled)} /></span></TooltipTrigger><TooltipContent>{piStateReason(skill.piState, zh)}</TooltipContent></Tooltip>}</>} description={<button type="button" className="block w-full min-w-0 cursor-pointer whitespace-normal text-left" onClick={() => void cardActions.current.openDetail(skill)} aria-label={`${t("查看技能", "View skill")} ${displayName}`}><OverflowText className="min-h-10 line-clamp-2 leading-5" text={skill.description || t("暂无描述", "No description")} /></button>} />
+      <InventoryCardFooter inert={bulkSelectionMode} metadata={<span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">{builtIn ? <PackageIcon aria-hidden="true" className="size-3.5 shrink-0" /> : dshNativeBatch&&native?<FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0"/>:<SourceIcon skill={skill} agent={activeSkillAgent??undefined} />}<span className="truncate">{sourceLabel}</span></span>}>
+          {(builtIn ? builtin.checks.some(item => item.id === builtIn.id && item.candidate) : update?.status === "available" && updateable) && <Hint stable text={t("可更新", "Update available")} disabled={busy || !!builtIn && builtinActionBusy}><Button size="icon-sm" variant="ghost" disabled={busy || !!builtIn && builtinActionBusy} aria-label={`${t("更新", "Update")} ${displayName}`} onClick={() => builtIn ? cardActions.current.reviewBuiltin(builtIn.id) : void cardActions.current.prepare("update", [skill.name], [])}><CircleArrowUpIcon aria-hidden="true" className="text-skill-update" /></Button></Hint>}
+          {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="inline-flex" tabIndex={!cardHermesState.canPreload?0:undefined}><Button variant="ghost" size="icon-sm" data-preserve-appearance={cardHermesState.canPreload} disabled={busy||!hermesSettings||!cardHermesState.canPreload} aria-pressed={cardHermesState.autoLoad} aria-label={`${cardHermesState.autoLoad?t("会话预加载","Session preload"):t("按需加载","Load on demand")} ${displayName}`} onClick={()=>cardActions.current.changeHermes(skill,"preload",!cardHermesState.autoLoad)}>{cardHermesState.autoLoad?<ZapIcon aria-hidden="true"/>:<ClockIcon aria-hidden="true"/>}</Button></span></TooltipTrigger><TooltipContent tone="surface">{cardHermesState.canPreload?(cardHermesState.autoLoad?t("会话预加载","Session preload"):t("按需加载","Load on demand")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
+          {activeSkillAgent === "pi" && skill.piState && <PiInvocationToggle state={skill.piState} disabled={busy || !piSettings} readOnly={!canSetPiInvocation(skill)} zh={zh} onChange={manualOnly=>void cardActions.current.changePiInvocation(skill,manualOnly)} />}
+          {cardAgentState.codex&&<SkillInvocationStatus automatic={cardAgentState.codex.allowImplicitInvocation} zh={zh}/>}
+          {cardAgentState.dsh&&<DshPolicyChannels state={cardAgentState.dsh} name={displayName} project={target.scope==='project'} disabled={busy} zh={zh} onChange={action=>void cardActions.current.changeDshPolicy([skill],action)}/>}
+          {!builtIn && page !== "agents" && <div className="flex shrink-0 [&>*+*]:-ml-1.5">{agents.slice(0, 4).map((agent) => <Hint stable text={agent.name} disabled={busy} key={agent.id}><button type="button" aria-label={t(`查看 ${agent.name} 的技能`, `View ${agent.name} skills`)} disabled={busy} className="flex size-6 items-center justify-center rounded-full bg-card hover:z-10 focus-visible:z-10" onClick={() => cardActions.current.selectAgent(agent.id)}><AgentLogo name={agent.id} size={20} /></button></Hint>)}{agents.length > 4 && <Hint stable text={agents.slice(4).map((agent) => agent.name).join(", ")} focusable><span className="z-10 flex size-6 items-center justify-center rounded-full bg-muted text-[10px] font-medium">+{agents.length - 4}</span></Hint>}</div>}
+          <Tooltip><TooltipTrigger asChild>{!builtIn && !native ? <Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={canRemove(inventory?.skills ?? [], [skill.name], removalTargetAgents(skill, filter))} disabled={busy || !canRemove(inventory?.skills ?? [], [skill.name], removalTargetAgents(skill, filter))} aria-label={`${t("卸载", "Uninstall")} ${displayName}`} onClick={() => cardActions.current.prepare("remove", [skill.name], removalTargetAgents(skill, filter))}><Trash2Icon aria-hidden="true" /></Button> : <Button type="button" variant="ghost" size="icon-sm" data-preserve-appearance={true} disabled={busy} aria-label={`${t("打开目录", "Open folder")} ${displayName}`} onClick={()=>void cardActions.current.openDirectory(skill.path)}><FolderOpenIcon aria-hidden="true" /></Button>}</TooltipTrigger><TooltipContent>{!builtIn && !native?t("卸载","Uninstall"):t("打开目录","Open folder")}</TooltipContent></Tooltip>
+          {native && canAgentSkillAction(skill,activeSkillAgent,"dsh-trash") && <Hint stable text={t("卸载","Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={true} disabled={busy} aria-label={`${t("卸载","Uninstall")} ${displayName}`} onClick={()=>void cardActions.current.prepareDshRemoval(skill)}><Trash2Icon aria-hidden="true"/></Button></Hint>}
+          {native && canAgentSkillAction(skill,activeSkillAgent,"pi-trash") && <Hint stable text={t("卸载", "Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={true} disabled={busy} aria-label={`${t("卸载", "Uninstall")} ${displayName}`} onClick={()=>void cardActions.current.preparePiRemoval(skill)}><Trash2Icon aria-hidden="true" /></Button></Hint>}
+</InventoryCardFooter>
+    </InventoryCard>;
+  }, [activeSkillAgent, ambiguous, builtin.checks, builtinActionBusy, bulkSelectionMode, busy,
+    canSelectSkill, canSetPiInvocation, catalog, codex.snapshot, codexNative, dshNativeBatch, filter,
+    hermesSettings, inventory, isVisible, nativeSourceSkills, page, piSettings, t, target.scope, updatesBySkill, zh]);
+
   function skillCards() {
     return <div className="skill-grid grid auto-rows-fr gap-4" data-inventory-grid data-pi-config-pending={piConfigPending}>
-      {cardRows.map((skill) => {
-        const builtIn = skill.builtin;
-        const native = !builtIn && skillCollection(skill,activeSkillAgent??undefined)==="agent";
-        const displayName = codexNative && native ? codexSkillDisplayName(skill) : skill.name;
-        const selectionKey = skill.path;
-        const selectable = !builtIn && canSelectSkill(skill);
-        const update = builtIn ? undefined : updatesBySkill.get(skill.name);
-        const updateable = !builtIn && !native && canUpdate(inventory?.skills ?? [], [skill.name]);
-        const sourceLabel = builtIn ? builtIn.publisher : skillSourceLabel(skill,zh,activeSkillAgent??undefined);
-        const skillAgents = detectedSkillAgents(skill, catalog);
-        const agents = [...skillAgents].sort((a, b) => Number(isVisible(b)) - Number(isVisible(a)));
-        const duplicateNotice = ambiguous.has(skill.name) ? sameNameNotice(dshNativeBatch?nativeSourceSkills:inventory?.skills??[], skill.name, zh, activeSkillAgent) : null;
-        const cardAgentState = skillAgentState(skill,activeSkillAgent);
-        const cardHermesState = cardAgentState.hermes;
-        const dshNotice = cardAgentState.dsh ? dshSkillNotice(cardAgentState.dsh,zh) : null;
-        const notes = [
-          builtIn ? null : duplicateNotice,
-          cardAgentState.codex?.enabled===null?codexSkillToggleHint(cardAgentState.codex,codex.snapshot?.plugins??[],zh):null,
-          dshNotice,
-          cardHermesState && hermesCardNotice(cardHermesState) ? hermesReason(cardHermesState,zh) : null,
-          !native && update?.localState === "modified" ? t("本地已修改", "Locally modified") : null,
-          !native && update?.status === "unknown" && skill.updateable ? t("未能检查", "Check unavailable") : null,
-          update?.status === "removed" && updateable ? t("来源已移除", "Removed upstream") : null,
-          skill.eveLocations?.length ? `Eve · ${skill.eveLocations.map(slot => slot === "root" ? t("根 Agent", "Root Agent") : slot).join(", ")}` : null,
-        ].filter((note): note is string => !!note);
-        return <InventoryCard onOpen={bulkSelectionMode && !builtIn ? undefined : () => void openDetail(skill)} key={`${skill.name}:${skill.path}`} role={bulkSelectionMode ? "checkbox" : "article"} aria-label={bulkSelectionMode ? `${t("选择", "Select")} ${skill.name}` : undefined} aria-checked={bulkSelectionMode ? selected.includes(selectionKey) : undefined} aria-disabled={bulkSelectionMode ? busy || !selectable : undefined} tabIndex={bulkSelectionMode && !busy && selectable ? 0 : undefined} data-skill-card variant="inventory" className={cn("group min-w-0 cursor-pointer text-left", !bulkSelectionMode && "active:ring-ring")}
-          onClick={() => {
-            if (bulkSelectionMode) { if (!busy && selectable) setSelected(previous => toggle(previous, selectionKey)); return; }
-          }}
-          onKeyDown={bulkSelectionMode ? event => { if (event.target !== event.currentTarget || event.key !== " " && event.key !== "Enter") return; event.preventDefault(); if (!event.repeat && !busy && selectable) setSelected(previous => toggle(previous, selectionKey)); } : undefined}>
-          <InventoryCardHeader inert={bulkSelectionMode} selection={bulkSelectionMode && <Checkbox className="size-3.5 shrink-0" aria-label={`${t("选择", "Select")} ${displayName}`} disabled={busy || !selectable} checked={selected.includes(selectionKey)} />} heading={<button type="button" className="flex w-full min-w-0 cursor-pointer items-center gap-2 text-left" aria-label={`${t("查看技能", "View skill")} ${displayName}`} onClick={() => void openDetail(skill)}>{codexNative && native && <CodexSkillIcon src={skill.codexState?.icon} fallback={<PackageIcon className="size-4 shrink-0" aria-hidden="true"/>}/>}<OverflowText className="block min-w-0 truncate" text={displayName} /></button>} information={notes.length > 0 && <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="shrink-0 text-primary hover:text-primary" aria-label={`${t("查看技能信息", "View skill information")} ${displayName}`} onClick={() => void openDetail(skill)}><InfoIcon aria-hidden="true" /></Button></TooltipTrigger><TooltipContent tone="surface" className="whitespace-pre-line">{[...new Set(notes)].join("\n")}</TooltipContent></Tooltip>} control={<>{cardAgentState.dsh&&<DshPolicySwitch state={cardAgentState.dsh} name={displayName} project={target.scope==='project'} disabled={busy} zh={zh} onChange={action=>void changeDshPolicy([skill],action)}/>} {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!cardHermesState.canToggle?0:undefined}><Switch checked={cardHermesState.enabled} disabled={busy||!hermesSettings||!cardHermesState.canToggle} aria-label={`${cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")} ${displayName}`} onCheckedChange={enabled=>changeHermes(skill,"toggle",enabled)}/></span></TooltipTrigger><TooltipContent>{cardHermesState.canToggle?(cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
-            {cardAgentState.codex && cardAgentState.codex.enabled !== null && <Hint stable text={codexSkillToggleHint(cardAgentState.codex,codex.snapshot?.plugins??[],zh)} disabled={busy||!codex.snapshot||!!codex.snapshot.unavailableReason||!cardAgentState.codex.canToggle}><Switch checked={cardAgentState.codex.enabled===true} disabled={busy||!codex.snapshot||!!codex.snapshot.unavailableReason||!cardAgentState.codex.canToggle} aria-label={`${t("启用技能","Enable skill")} ${displayName}`} onCheckedChange={enabled=>codex.toggle([skill],enabled)}/></Hint>}
-            {activeSkillAgent === "pi" && skill.piState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!skill.piState.canToggle?0:undefined}><Switch checked={skill.piState.enabled} disabled={busy || !piSettings || !skill.piState.canToggle} aria-label={`${skill.piState.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")} ${displayName}`} onCheckedChange={enabled => void togglePiSkill(skill, enabled)} /></span></TooltipTrigger><TooltipContent>{piStateReason(skill.piState, zh)}</TooltipContent></Tooltip>}</>} description={<button type="button" className="block w-full min-w-0 cursor-pointer whitespace-normal text-left" onClick={() => void openDetail(skill)} aria-label={`${t("查看技能", "View skill")} ${displayName}`}><OverflowText className="min-h-10 line-clamp-2 leading-5" text={skill.description || t("暂无描述", "No description")} /></button>} />
-          <InventoryCardFooter inert={bulkSelectionMode} metadata={<span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">{builtIn ? <PackageIcon aria-hidden="true" className="size-3.5 shrink-0" /> : dshNativeBatch&&native?<FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0"/>:<SourceIcon skill={skill} agent={activeSkillAgent??undefined} />}<span className="truncate">{sourceLabel}</span></span>}>
-              {(builtIn ? builtinUpdateAvailable(builtIn) : update?.status === "available" && updateable) && <Hint stable text={t("可更新", "Update available")} disabled={busy || !!builtIn && builtinActionBusy}><Button size="icon-sm" variant="ghost" disabled={busy || !!builtIn && builtinActionBusy} aria-label={`${t("更新", "Update")} ${displayName}`} onClick={() => builtIn ? builtin.setReview(builtIn.id) : void prepare("update", [skill.name], [])}><CircleArrowUpIcon aria-hidden="true" className="text-skill-update" /></Button></Hint>}
-              {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="inline-flex" tabIndex={!cardHermesState.canPreload?0:undefined}><Button variant="ghost" size="icon-sm" data-preserve-appearance={cardHermesState.canPreload} disabled={busy||!hermesSettings||!cardHermesState.canPreload} aria-pressed={cardHermesState.autoLoad} aria-label={`${cardHermesState.autoLoad?t("会话预加载","Session preload"):t("按需加载","Load on demand")} ${displayName}`} onClick={()=>changeHermes(skill,"preload",!cardHermesState.autoLoad)}>{cardHermesState.autoLoad?<ZapIcon aria-hidden="true"/>:<ClockIcon aria-hidden="true"/>}</Button></span></TooltipTrigger><TooltipContent tone="surface">{cardHermesState.canPreload?(cardHermesState.autoLoad?t("会话预加载","Session preload"):t("按需加载","Load on demand")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
-              {activeSkillAgent === "pi" && skill.piState && <PiInvocationToggle state={skill.piState} disabled={busy || !piSettings} readOnly={!canSetPiInvocation(skill)} zh={zh} onChange={manualOnly=>void changePiInvocation(skill,manualOnly)} />}
-              {cardAgentState.codex&&<SkillInvocationStatus automatic={cardAgentState.codex.allowImplicitInvocation} zh={zh}/>}
-              {cardAgentState.dsh&&<DshPolicyChannels state={cardAgentState.dsh} name={displayName} project={target.scope==='project'} disabled={busy} zh={zh} onChange={action=>void changeDshPolicy([skill],action)}/>}
-              {!builtIn && page !== "agents" && <div className="flex shrink-0 [&>*+*]:-ml-1.5">{agents.slice(0, 4).map((agent) => <Hint stable text={agent.name} disabled={busy} key={agent.id}><button type="button" aria-label={t(`查看 ${agent.name} 的技能`, `View ${agent.name} skills`)} disabled={busy} className="flex size-6 items-center justify-center rounded-full bg-card hover:z-10 focus-visible:z-10" onClick={() => selectAgent(agent.id)}><AgentLogo name={agent.id} size={20} /></button></Hint>)}{agents.length > 4 && <Hint stable text={agents.slice(4).map((agent) => agent.name).join(", ")} focusable><span className="z-10 flex size-6 items-center justify-center rounded-full bg-muted text-[10px] font-medium">+{agents.length - 4}</span></Hint>}</div>}
-              <Tooltip><TooltipTrigger asChild>{!builtIn && !native ? <Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={canRemove(inventory?.skills ?? [], [skill.name], removalTargetAgents(skill, filter))} disabled={busy || !canRemove(inventory?.skills ?? [], [skill.name], removalTargetAgents(skill, filter))} aria-label={`${t("卸载", "Uninstall")} ${displayName}`} onClick={() => prepare("remove", [skill.name], removalTargetAgents(skill, filter))}><Trash2Icon aria-hidden="true" /></Button> : <Button type="button" variant="ghost" size="icon-sm" data-preserve-appearance={true} disabled={busy} aria-label={`${t("打开目录", "Open folder")} ${displayName}`} onClick={()=>void openDirectory(skill.path)}><FolderOpenIcon aria-hidden="true" /></Button>}</TooltipTrigger><TooltipContent>{!builtIn && !native?t("卸载","Uninstall"):t("打开目录","Open folder")}</TooltipContent></Tooltip>
-              {native && canAgentSkillAction(skill,activeSkillAgent,"dsh-trash") && <Hint stable text={t("卸载","Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={true} disabled={busy} aria-label={`${t("卸载","Uninstall")} ${displayName}`} onClick={()=>void prepareDshRemoval(skill)}><Trash2Icon aria-hidden="true"/></Button></Hint>}
-              {native && canAgentSkillAction(skill,activeSkillAgent,"pi-trash") && <Hint stable text={t("卸载", "Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={true} disabled={busy} aria-label={`${t("卸载", "Uninstall")} ${displayName}`} onClick={()=>void preparePiRemoval(skill)}><Trash2Icon aria-hidden="true" /></Button></Hint>}
-</InventoryCardFooter>
-        </InventoryCard>;
-      })}
+      {cardRows.map(skill => <SkillInventoryCard key={`${skill.name}:${skill.path}`} skill={skill} checked={selectedSet.has(skill.path)} render={renderSkillCard} />)}
     </div>;
   }
 
@@ -1209,7 +1255,7 @@ function App() {
       <SidebarHeader className="app-brand px-3.5 pb-4 pt-4"><div className="flex min-w-0 items-center gap-2.5 group-data-[collapsible=icon]:justify-center"><img width={28} height={28} className="size-7 shrink-0 rounded-md object-cover" src={appIcon} alt="" /><p className="min-w-0 flex-1 truncate text-base font-medium tracking-tight group-data-[collapsible=icon]:hidden">Skills Space</p></div></SidebarHeader>
       <SidebarContent className="gap-2 px-1.5 group-data-[collapsible=icon]:px-0">
         <SidebarGroup><SidebarMenu>{(["discover", "installed", "workshop"] as const).map(item => <SidebarMenuItem key={item}><SidebarMenuButton disabled={busy} isActive={page === item && !detail} onClick={() => navigate(item)} tooltip={labels[item]}>{item === "discover" ? <ShoppingBagIcon className="text-primary" aria-hidden="true"/> : item === "workshop" ? <LightbulbIcon className="text-primary" aria-hidden="true"/> : <LayoutDashboardIcon className="text-primary" aria-hidden="true"/>}<span className="group-data-[collapsible=icon]:hidden">{labels[item]}</span></SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu></SidebarGroup>
-        <ScopeSidebar home={home} error={error} onRefresh={scope => guardPi(()=>{invalidateInventory();setTarget({ ...scope });})} preferences={preferences} target={target} inventory={inventory} selected={selectedAgent} active={page === "agents" && !detail} disabled={busy || saving || !!wizard || !!pending || !!creation || !!restoration || !!dependencyFlow} zh={zh} onSelect={selectScopeAgent} onSave={change => save({ ...preferences, ...change })} onAdd={addProject} onEdit={setProjectEditor} onForget={forgetProject} onOpen={path => void openDirectory(path)} />
+        <ScopeSidebar home={home} error={error} onRefresh={scope => guardPi(()=>{invalidateInventory();forcedInventoryScope.current=inventoryKey(scope);setTarget({ ...scope });})} preferences={preferences} target={target} inventory={inventory} selected={selectedAgent} active={page === "agents" && !detail} disabled={busy || saving || !!wizard || !!pending || !!creation || !!restoration || !!dependencyFlow} zh={zh} onSelect={selectScopeAgent} onSave={change => save({ ...preferences, ...change })} onAdd={addProject} onEdit={setProjectEditor} onForget={forgetProject} onOpen={path => void openDirectory(path)} />
       </SidebarContent>
       <SidebarFooter className="px-2 py-3">
         <div className="grid grid-cols-3 items-center gap-1 group-data-[collapsible=icon]:grid-cols-1 group-data-[collapsible=icon]:justify-items-center">
@@ -1220,6 +1266,7 @@ function App() {
     </Sidebar>
     {macWindow && <WindowSidebarToolbar zh={zh} fullscreen={windowFullscreen} />}
     <SidebarInset className="desktop-content relative">{!macWindow && <Hint text={t("展开或收起侧栏","Toggle sidebar")}><SidebarTrigger className="absolute left-2 top-0 lg:top-1" aria-label={t("展开或收起侧栏","Toggle sidebar")} /></Hint>}<main id="main-content" tabIndex={-1} className="app-content subtle-scrollbar w-full min-w-0"><div className={cn("app-page mx-auto w-full min-w-0", !detail && (page === "installed" || page === "discover" || page === "agents" && !codexPluginTab && !piPackageTab) && "app-page-wide")} style={page === "workshop" && workshopWorkbench ? {maxWidth:"none",paddingInline:"1.5rem",paddingBottom:"1rem",height:"100%",display:"flex",flexDirection:"column"} : undefined}>
+      <Suspense fallback={<Skeleton className="h-32 w-full motion-reduce:animate-none" role="status" aria-label={t("读取中…", "Loading…")} />}>
 
       {builtin.renderUpdateDialog(updated => {
         if (documentIdentity.current && builtinDetailRequest === documentRequest.current && builtinDetail?.id === updated.id) {
@@ -1324,6 +1371,7 @@ function App() {
           policyInventory={inventory?.dsh?.policy} onContext={(_scope,key,path)=>setDshContext(target,key,'settings',path)} onBack={() => setSettingsDsh(false)} />}</>}
       </TabsContent></Tabs></section>}
       </>}
+      </Suspense>
     </div></main></SidebarInset>
     {projectEditor && <ProjectEditor project={projectEditor} projects={preferences.projects} home={home} zh={zh} busy={saving} onSave={saveProject} onClose={() => setProjectEditor(null)} />}
     <Modal bodyStep={dependencyFlow?.step} busy={busy || useBusy} title={t("项目导入", "Project import")} description={t("查找项目依赖中提供的技能，选择智能体后安装。", "Find skills provided by project dependencies, then choose Agents to install them.")} open={!!dependencyFlow} onClose={closeProjectFlow}>{dependencyFlow && <div className="flex min-w-0 flex-col gap-5 text-sm">
