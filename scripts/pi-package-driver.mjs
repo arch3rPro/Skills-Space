@@ -113,19 +113,22 @@ export async function packagePlan(agent,cwd,source,{resolveReferences=false,chec
   if(!affected.length)throw Error('Package is no longer configured.');
   return {manager,affected,state,references};
 }
+export async function installedPackagePaths(agent, cwd, home) {
+  const {manager,global,project}=await originalManager(agent,cwd,home);
+  const paths={};
+  for(const [scope,settings] of [['global',global],['project',project]])for(const [index,entry] of (settings.packages??[]).entries()) {
+    const value=typeof entry==='string'?entry:entry?.source;
+    if(typeof value!=='string')continue;
+    try { paths[`${scope}:${index}`]={path:manager.getInstalledPath(value,scope==='global'?'user':'project')}; } catch { /* Existing scanner reports missing/unsupported sources. */ }
+  }
+  return paths;
+}
 if(process.argv[1]===fileURLToPath(import.meta.url))try {
   const [action,agent,cwd,source,expected]=process.argv.slice(2);
   if(action==='reference') {
     const state=readState(agent);await prepareNpmReference(agent,cwd,JSON.parse(source),state);process.stdout.write(JSON.stringify({installations:state.installations??{}}));
   } else if(action==='paths') {
-    const {manager,global,project}=await originalManager(agent,cwd,source);
-    const paths={};
-    for(const [scope,settings] of [['global',global],['project',project]])for(const [index,entry] of (settings.packages??[]).entries()) {
-      const value=typeof entry==='string'?entry:entry?.source;
-      if(typeof value!=='string')continue;
-      try { paths[`${scope}:${index}`]={path:manager.getInstalledPath(value,scope==='global'?'user':'project')}; } catch { /* Existing scanner reports missing/unsupported sources. */ }
-    }
-    process.stdout.write(JSON.stringify(paths));
+    process.stdout.write(JSON.stringify(await installedPackagePaths(agent,cwd,source)));
   } else {
   const {manager,affected,references}=await packagePlan(agent,cwd,source,{resolveReferences:action==='check'});
   if(action==='update') {

@@ -6,28 +6,10 @@ use std::collections::BTreeSet;
 pub(super) struct Configuration {
     pub directories: Vec<String>,
     pub bundled: Vec<String>,
-    pub warnings: Vec<String>,
 }
-pub(super) fn configuration(engine: &Engine) -> Result<Configuration, String> {
-    let hermes_home = engine.env_home("HERMES_HOME", ".hermes");
-    if !hermes_home.join("config.yaml").exists()
-        && !hermes_home.join("skills/.bundled_manifest").exists()
-    {
-        return Ok(Configuration::default());
-    }
-    let mut command = engine.command(&engine.node, &engine.home);
-    command
-        .arg(engine.resources.join("inspect-hermes-config.mjs"))
-        .arg(&engine.home)
-        .arg(hermes_home);
-    let output = run_process(&mut command)?;
-    if !output.success {
-        return Ok(Configuration {
-            warnings: vec!["Hermes skill directory configuration could not be inspected.".into()],
-            ..Configuration::default()
-        });
-    }
-    serde_json::from_str(&output.stdout)
+#[cfg(test)]
+fn configuration(engine: &Engine) -> Result<Configuration, String> {
+    serde_json::from_value(inspect(engine, &crate::upstream::tests::global())?)
         .map_err(|_| "Cannot inspect Hermes skill directories.".into())
 }
 
@@ -52,20 +34,11 @@ pub struct SkillState {
     pub cli_addressable: bool,
 }
 pub(super) fn inspect(engine: &Engine, target: &Target) -> Result<serde_json::Value, String> {
-    target.directory(&engine.home)?;
-    let mut command = engine.command(&engine.node, &engine.home);
-    command
-        .arg(engine.resources.join("inspect-hermes-config.mjs"))
-        .arg(&engine.home)
-        .arg(engine.env_home("HERMES_HOME", ".hermes"));
-    if target.scope == "project" {
-        command.arg(target.directory(&engine.home)?);
-    }
-    let output = run_process_with_timeout(&mut command, Duration::from_secs(20))?;
-    if !output.success {
-        return Err("Cannot inspect Hermes skill settings. Check config.yaml.".into());
-    }
-    serde_json::from_str(&output.stdout).map_err(|_| "Unsupported Hermes settings response.".into())
+    let directory = target.directory(&engine.home)?;
+    let project = (target.scope == "project").then_some(directory);
+    worker::call(engine, "hermes", serde_json::json!([
+        engine.home, engine.env_home("HERMES_HOME", ".hermes"), project
+    ]), None).map_err(|_| "Cannot inspect Hermes skill settings. Check config.yaml.".into())
 }
 pub(super) fn augment_observed(
     engine: &Engine,

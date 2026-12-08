@@ -42,7 +42,7 @@ export function readProjectTrust(home, agentDir, project, globalSettings = {}) {
   }
   return {trusted:!requiresTrust || globalSettings.defaultProjectTrust === 'always', decision:globalSettings.defaultProjectTrust === 'always', dependency};
 }
-export function inspectPiSkills(home, agentDir, project = null, management = false) {
+export function inspectPiSkills(home, agentDir, project = null, management = false, packagePaths = undefined) {
   const warnings = [], resources = new Map(), dependencies = [], configs = [];
   let visited = 0;
   function read(path, optional = true, limit = 1024 * 1024) {
@@ -181,7 +181,8 @@ export function inspectPiSkills(home, agentDir, project = null, management = fal
   let resolvedPackages = {};
   if (packageManagerAvailable && [activeLocal, global].some(config => Array.isArray(config?.data.packages) && config.data.packages.length)) {
     try {
-      resolvedPackages = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('./pi-package-driver.mjs', import.meta.url)), 'paths', agentDir, project || home, home], {encoding:'utf8',timeout:12000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe']}));
+      if (packagePaths === null) throw Error('Package paths unavailable.');
+      resolvedPackages = packagePaths ?? JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('./pi-package-driver.mjs', import.meta.url)), 'paths', agentDir, project || home, home], {encoding:'utf8',timeout:12000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe']}));
     } catch (error) { warnings.push('Some original Pi package paths could not be inspected.'); }
   }
   const packageSeen = new Map();
@@ -314,7 +315,26 @@ export function inspectPiSkills(home, agentDir, project = null, management = fal
   const recoveryIssues=Object.entries(journal.records).filter(([file,record])=>!existsSync(file) && record.scope===chosen.scope && record.settingsPath===canonical(chosen.path)).map(([file,record])=>({file,name:record.name,source:record.source,reason:'missingOrRenamed'}));
   return {codemode,runtimeVersion:/^\d+\.\d+\.\d+$/.test(releaseRaw?.trim()??'')?releaseRaw.trim():null,additionalDirectories:chosen.entries.filter(value=>!isPattern(value)).map(value=>expand(value,chosen.base)).filter(path=>!existsSync(path)||statSync(path).isDirectory()),projectTrusted:trust.trusted,projectTrustDecision:trust.decision,trustRevision:trust.dependency.revision,recoveryIssues,skillCommands:chosen.data.enableSkillCommands ?? null,inheritedSkillCommands:local ? global.data.enableSkillCommands ?? true : true,target:{host:'local',scope:project?'project':'global',projectPath:project},path:chosen.path,revision:chosen.revision,entries:chosen.entries,dependencies,skills,warnings,agentDirectory:agentDir,visibilityExtensionAllowed:strings(global.data.extensions ?? []) && enabled(extensionPath,global.data.extensions ?? [],agentDir)};
 }
+export async function inspectPiSkillsInProcess(home, agentDir, project = null, management = false) {
+  let packagePaths = {};
+  try {
+    const release = readFileSync(join(agentDir, 'install/current-version'), 'utf8').trim();
+    const hasPackages = base => {
+      try {
+        const path = join(base, 'settings.json');
+        return statSync(path).size <= 1024 * 1024
+          && JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')).packages?.length > 0;
+      } catch { return false; }
+    };
+    if (supportsPiPackageVersion(release) && (hasPackages(agentDir) || project && hasPackages(join(project, '.pi')))) {
+      const { installedPackagePaths } = await import('./pi-package-driver.mjs');
+      packagePaths = await installedPackagePaths(agentDir, project || home, home);
+    }
+  } catch { packagePaths = null; }
+  return inspectPiSkills(home, agentDir, project, management, packagePaths);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  try { const [home, agentDir, project] = process.argv.slice(2); if (!isAbsolute(home) || !isAbsolute(agentDir) || project && !isAbsolute(project)) throw Error('Pi inspection requires absolute paths.'); process.stdout.write(JSON.stringify(inspectPiSkills(home,agentDir,project || null,process.argv[5]==='--management'))); }
+  try { const [home, agentDir, project] = process.argv.slice(2); if (!isAbsolute(home) || !isAbsolute(agentDir) || project && !isAbsolute(project)) throw Error('Pi inspection requires absolute paths.'); process.stdout.write(JSON.stringify(await inspectPiSkillsInProcess(home,agentDir,project || null,process.argv[5]==='--management'))); }
   catch (error) { process.stderr.write(error.message); process.exitCode=1; }
 }

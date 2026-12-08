@@ -76,7 +76,39 @@ export async function inspectDsh(home,dshHome,project=null,options={}) {
   }
   return snapshot;
 }
-async function inspectContext(home,dshHome,project,options,configuration){
+function inspectionReads() {
+  const directories = new Map(), documents = new Map();
+  return {
+    entries(path) {
+      if (!directories.has(path)) directories.set(path, readdir(path, { withFileTypes: true })
+        .then(entries => entries.sort((a, b) => a.name.localeCompare(b.name))));
+      return directories.get(path);
+    },
+    document(path, name) {
+      const key = JSON.stringify([path, name]);
+      if (!documents.has(key)) documents.set(key, readMetadata(path, name));
+      return documents.get(key);
+    },
+  };
+}
+
+async function readMetadata(file, entryName) {
+  const raw = await text(file);
+  let parsed;
+  try { parsed = metadata(raw); }
+  catch (error) {
+    parsed = { name: entryName.replace(/\.md$/, ''), description: '', modelInvocable: false, userInvocable: false, reason: error.message };
+    try {
+      const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      const data = match ? yamlDocument(match[1]).toJS({ maxAliasCount: 50 }) : {};
+      if (typeof data?.name === 'string') parsed.name = data.name.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 255);
+      if (typeof data?.description === 'string') parsed.description = data.description;
+    } catch { /* Keep the original diagnostic for invalid metadata. */ }
+  }
+  return { parsed, documentRevision: fingerprint(raw) };
+}
+
+async function inspectContext(home,dshHome,project,options,configuration,reads=inspectionReads()){
   const {warnings,dependencies,configurations,configurationFiles,presets,profiles,writableVersion}=configuration;
   const version=configuration.runtimeVersion;
   let projectRoot=project?resolve(project):null;
@@ -125,21 +157,21 @@ async function inspectContext(home,dshHome,project,options,configuration){
     root.canCreate=root.inScope&&['user-dsh','project-dsh','configured-dsh','custom'].includes(root.source)&&physicalRoot===systemPath(root.path)&&!sharedRoots.some(shared=>physicalRoot===shared||physicalRoot.startsWith(shared+sep));
     if(seen.has(root.path))continue;seen.add(root.path);
     try{
-      for(const entry of(await readdir(root.path,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))){
+      for(const entry of await reads.entries(physicalRoot)){
         if(++scanned>10000||skills.length>=2000)throw Error('Skill inspection limit exceeded');
         if(root.source==='user-dsh'&&entry.name==='.system')continue;
         const path=join(root.path,entry.name),info=await stat(path).catch(()=>null);
         const file=info?.isDirectory()?join(path,'SKILL.md'):info?.isFile()&&entry.name.endsWith('.md')?path:null;if(!file)continue;
         try{
-          const raw=await text(file),actual=await realpath(path),actualFile=await realpath(file);let parsed;
-          try{parsed=metadata(raw);}catch(error){parsed={name:entry.name.replace(/\.md$/,''),description:'',modelInvocable:false,userInvocable:false,reason:error.message};try{const m=raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);const data=m?yamlDocument(m[1]).toJS({maxAliasCount:50}):{};if(typeof data?.name==='string')parsed.name=data.name.replace(/[\x00-\x1f\x7f]/g,'').slice(0,255);if(typeof data?.description==='string')parsed.description=data.description;}catch{}}
+          const actual=await realpath(path),actualFile=await realpath(file);
+          const { parsed, documentRevision } = await reads.document(actualFile, entry.name);
           if(parsed.reason)warnings.push(`${file}: ${parsed.reason}`);
           const inScope=root.inScope;
           const native=['user-dsh','project-dsh','configured-dsh','custom'].includes(root.source)&&inScope&&root.rank!==600;
           const rootActual=await canonical(root.path);
           const sharedRoot=sharedRoots.some(shared=>rootActual===shared||rootActual.startsWith(shared+sep)||actualFile===shared||actualFile.startsWith(shared+sep));
           const privateFile=native&&!sharedRoot&&rootActual===systemPath(root.path)&&await privatePath(file)&&actual===systemPath(path)&&!basename(actual).startsWith('.')&&!relative(rootActual,actualFile).split(sep).includes('.system');
-          skills.push({...parsed,declaredPath:systemPath(path),path:actual,file:actualFile,source:root.source,rank:root.rank,contextKey:root.contextKey,cliAddressable:root.path===canonicalRoot&&info.isDirectory()&&parsed.name===entry.name,shadowed:false,configured:root.source.startsWith('configured')||root.source==='custom',inScope,reason:parsed.reason??null,documentRevision:fingerprint(raw),canSetInvocation:privateFile&&!parsed.reason&&parsed.invocationEditable!==false,canTrash:privateFile,physicalRoot:rootActual});
+          skills.push({...parsed,declaredPath:systemPath(path),path:actual,file:actualFile,source:root.source,rank:root.rank,contextKey:root.contextKey,cliAddressable:root.path===canonicalRoot&&info.isDirectory()&&parsed.name===entry.name,shadowed:false,configured:root.source.startsWith('configured')||root.source==='custom',inScope,reason:parsed.reason??null,documentRevision,canSetInvocation:privateFile&&!parsed.reason&&parsed.invocationEditable!==false,canTrash:privateFile,physicalRoot:rootActual});
         }catch(error){if(!absent(error))warnings.push(`${file}: skill could not be inspected`);}
       }
     }catch(error){if(!absent(error))warnings.push(`${root.path}: skill directory could not be inspected`);}
@@ -157,9 +189,10 @@ async function inspectContext(home,dshHome,project,options,configuration){
 }
 async function inspectAll(home,dshHome,project,options,configuration){
   const requests=[...configuration.presets.filter(preset=>preset.directoryStatus!=='none').map(preset=>({contextKey:preset.key})),...configuration.configurations.filter(row=>row.preset===null&&!row.parentPreset).map(row=>({contextKey:row.key,providerOnly:true}))];
+  const reads = inspectionReads();
   const snapshots=[];
-  for(const request of requests)snapshots.push(await inspectContext(home,dshHome,project,{...options,...request},configuration));
-  if(!snapshots.length)snapshots.push(await inspectContext(home,dshHome,project,{...options,contextKey:null},configuration));
+  for(const request of requests)snapshots.push(await inspectContext(home,dshHome,project,{...options,...request},configuration,reads));
+  if(!snapshots.length)snapshots.push(await inspectContext(home,dshHome,project,{...options,contextKey:null},configuration,reads));
   const skills=new Map(),roots=new Map(),contexts=[],policies=new Map();
   for(const snapshot of snapshots){
     const preset=snapshot.presets.find(row=>row.key===snapshot.presetKey);

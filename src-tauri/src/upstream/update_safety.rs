@@ -1,9 +1,5 @@
 //! Content baselines supplement original CLI locks; they never replace installation records.
 use super::*;
-use sha2::{Digest, Sha256};
-fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
 fn location(engine: &Engine) -> PathBuf {
     engine.home.join(".skills-space/update-baselines.json")
 }
@@ -32,7 +28,7 @@ fn signatures(inventory: &Inventory, name: &str) -> Option<BTreeMap<String, Stri
         .skills
         .iter()
         .filter(|s| s.name == name && s.source_type.as_deref() != Some("local-sync"))
-        .map(|s| Some((s.path.clone(), hash(&tree_signature(Path::new(&s.path))?))))
+        .map(|s| Some((s.path.clone(), digest_hex(tree_digest(Path::new(&s.path))?))))
         .collect()
 }
 pub(super) fn remember(
@@ -71,25 +67,48 @@ pub(super) fn remember(
     )
 }
 pub(super) fn state(engine: &Engine, target: &Target, name: &str, inventory: &Inventory) -> String {
-    let result = (|| -> Result<String, String> {
-        let data = read(engine)?;
-        let lock = engine.lock(target)?;
-        let id = key(target, name)?;
-        let record = &data["records"][id];
-        if record.is_null() || record["lock"] != lock["skills"][name] {
-            return Ok("unverified".into());
-        }
-        let observed = signatures(inventory, name).ok_or("Cannot inspect installed tree.")?;
-        Ok(
-            if serde_json::to_value(observed).map_err(|e| e.to_string())? == record["paths"] {
-                "clean"
-            } else {
-                "modified"
-            }
-            .into(),
-        )
-    })();
-    result.unwrap_or_else(|_| "unverified".into())
+    states(engine, target, std::iter::once(name), inventory)
+        .remove(name)
+        .unwrap_or_else(|| "unverified".into())
+}
+
+pub(super) fn states<'a>(
+    engine: &Engine,
+    target: &Target,
+    names: impl IntoIterator<Item = &'a str>,
+    inventory: &Inventory,
+) -> BTreeMap<String, String> {
+    let inputs = read(engine).and_then(|data| Ok((data, engine.lock(target)?)));
+    names
+        .into_iter()
+        .map(|name| {
+            let state = match &inputs {
+                Ok((data, lock)) => state_from_records(data, lock, target, name, inventory),
+                Err(_) => None,
+            };
+            (name.to_owned(), state.unwrap_or("unverified").to_owned())
+        })
+        .collect()
+}
+
+fn state_from_records(
+    data: &serde_json::Value,
+    lock: &serde_json::Value,
+    target: &Target,
+    name: &str,
+    inventory: &Inventory,
+) -> Option<&'static str> {
+    let id = key(target, name).ok()?;
+    let record = &data["records"][id];
+    if record.is_null() || record["lock"] != lock["skills"][name] {
+        return None;
+    }
+    let observed = signatures(inventory, name)?;
+    Some(if serde_json::to_value(observed).ok()? == record["paths"] {
+        "clean"
+    } else {
+        "modified"
+    })
 }
 
 #[cfg(test)]

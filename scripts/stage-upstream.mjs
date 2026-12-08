@@ -34,6 +34,7 @@ copyFileSync(resolve("scripts/workshop-sarvam.mjs"), `${destination}/workshop-sa
 copyFileSync(resolve("scripts/run-upstream-use.mjs"), `${destination}/run-upstream-use.mjs`);
 copyFileSync(resolve("scripts/inspect-upstream-source.mjs"), `${destination}/inspect-upstream-source.mjs`);
 copyFileSync(resolve("scripts/inspect-skill-documents.mjs"), `${destination}/inspect-skill-documents.mjs`);
+copyFileSync(resolve("scripts/helper-worker.mjs"), `${destination}/helper-worker.mjs`);
 copyFileSync(resolve("scripts/inspect-dsh-skills.mjs"), `${destination}/inspect-dsh-skills.mjs`);
 cpSync(resolve("scripts/dsh-skill-policy"), `${destination}/dsh-skill-policy`, {recursive:true,filter:path=>!path.endsWith(".test.mjs")});
 copyFileSync(resolve("scripts/dsh-policy.mjs"), `${destination}/dsh-policy.mjs`);

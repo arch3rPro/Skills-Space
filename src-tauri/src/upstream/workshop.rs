@@ -25,6 +25,9 @@ fn request(app: &AppHandle, action: &str, input: Value) -> Result<(Engine, Value
     Ok((engine, Value::Object(value)))
 }
 fn call(engine: &Engine, request: &Value) -> Result<Value, String> {
+    if matches!(request["action"].as_str(), Some("builtins" | "builtin-detail" | "list" | "read" | "detail" | "document")) {
+        return worker::call(engine, "workshop", json!([request]), None);
+    }
     call_helper(engine, "workshop.mjs", &[], request)
 }
 fn call_helper<T: serde::Serialize, R: serde::de::DeserializeOwned>(engine: &Engine, script: &str, args: &[&str], request: &T) -> Result<R, String> {

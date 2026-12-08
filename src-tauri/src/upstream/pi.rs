@@ -120,25 +120,9 @@ fn agent_directory(engine: &Engine) -> Result<PathBuf, String> {
 pub(super) fn inspect(engine: &Engine, target: &Target) -> Result<Snapshot, String> {
     let directory = target.directory(&engine.home)?;
     let agent = agent_directory(engine)?;
-    let mut command = engine.command(&engine.node, &engine.home);
-    command
-        .arg(engine.resources.join("inspect-pi-skills.mjs"))
-        .arg(&engine.home)
-        .arg(agent);
-    command.arg(if target.scope == "project" {
-        directory.to_string_lossy().into_owned()
-    } else {
-        String::new()
-    });
-    command.arg("--management");
-    let output = run_process_with_timeout(&mut command, Duration::from_secs(20))?;
-    if !output.success {
-        return Err(format!(
-            "Cannot inspect Pi skill settings. {}",
-            output.stderr
-        ));
-    }
-    serde_json::from_str(&output.stdout).map_err(|_| "Unsupported Pi settings response.".into())
+    let project = (target.scope == "project").then_some(directory);
+    worker::call(engine, "pi", serde_json::json!([engine.home, agent, project, true]), None)
+        .map_err(|error| format!("Cannot inspect Pi skill settings. {error}"))
 }
 
 fn settings(path: &Path) -> Result<serde_json::Value, String> {

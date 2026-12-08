@@ -3345,7 +3345,9 @@ name = "skills-space"
 version = "0.2.0"
 dependencies = [
  "dunce",
+ "libc",
  "objc2-app-kit",
+ "plist",
  "quick-xml",
  "reqwest 0.12.28",
  "serde",

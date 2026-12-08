@@ -53,7 +53,8 @@ fn helper_command(engine: &Engine, directory: &Path) -> Command {
             };
             let executable = bundle.join("Contents/MacOS/DeepSeek Harness");
             if detection::executable(&executable)
-                && bundle.join("Contents/Resources/app.asar").is_file()
+                && (bundle.join("Contents/Resources/app.asar").is_file()
+                    || bundle.join("Contents/Resources/app/dsh/package.json").is_file())
             {
                 let mut command = engine.command(&executable, directory);
                 command
@@ -88,16 +89,10 @@ pub struct SkillState {
     pub document_revision: String,
 }
 
-pub(super) fn agent(engine: &Engine, target: &Target) -> Result<Agent, String> {
+pub(super) fn agent(engine: &Engine, target: &Target, detection: &detection::Detection<'_>) -> Result<Agent, String> {
     let path = target.directory(&engine.home)?.join(".agents/skills");
     let configured = harness_home(engine).is_dir();
-    let (installation_status, installation_evidence) = detection::inspect_agent(
-        ID,
-        "DeepSeek Harness",
-        &engine.home,
-        engine.isolated,
-        configured,
-    );
+    let (installation_status, installation_evidence) = detection.inspect(ID, "DeepSeek Harness", configured);
     Ok(Agent {
         id: ID.into(),
         name: "DeepSeek Harness".into(),
@@ -122,28 +117,15 @@ pub(super) fn inspect_context(
     context_key: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     let directory = target.directory(&engine.home)?;
-    let mut command = helper_command(engine, &engine.home);
-    command
-        .arg(engine.resources.join("inspect-dsh-skills.mjs"))
-        .arg(&engine.home)
-        .arg(harness_home(engine))
-        .arg(if target.scope == "project" {
-            directory.to_string_lossy().into_owned()
-        } else {
-            String::new()
-        });
+    let project = (target.scope == "project").then_some(directory);
     let mut options = serde_json::json!({"contextKey":context_key});
     if engine.isolated {
         options["runtimeVersion"] = "0.2.0-rc.2".into();
     }
-    command
-        .arg("inspect")
-        .arg(serde_json::to_string(&options).map_err(|e| e.to_string())?);
-    let output = run_process_with_timeout(&mut command, Duration::from_secs(20))?;
-    if !output.success {
-        return Err("DSH skill inspection failed. No configuration was changed.".into());
-    }
-    serde_json::from_str(&output.stdout).map_err(|_| "Unsupported DSH inspection response.".into())
+    worker::call(engine, "dsh", serde_json::json!([
+        engine.home, harness_home(engine), project, options
+    ]), Some(helper_command(engine, &engine.home)))
+        .map_err(|_| "DSH skill inspection failed. No configuration was changed.".into())
 }
 
 pub(super) fn validate_target(engine: &Engine, operation: &Operation) -> Result<(), String> {

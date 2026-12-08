@@ -53,8 +53,15 @@ fn inspected(
     target: &Target,
     path: &str,
     expected: &str,
+    fresh: bool,
 ) -> Result<(PathBuf, Vec<u8>, SourceSnapshot, String), String> {
-    let inventory = engine.inventory(target)?;
+    let inventory = if fresh {
+        engine.inventory(target)?
+    } else if let Some(inventory) = inventory_cache::standard_document(engine, target, None, path) {
+        inventory
+    } else {
+        engine.inventory_context(target, None)?
+    };
     let skill = inventory
         .skills
         .iter()
@@ -72,7 +79,7 @@ fn inspected(
         .find_map(|key| entry[*key].as_str())
         .ok_or("No installed source version was recorded.")?
         .to_owned();
-    let source = source_snapshot(engine, target, &skill.name, &mut SourceCache::default())?;
+    let source = source_snapshot_from_entry(engine, target, &skill.name, entry, &mut SourceCache::default())?;
     if !source.hashes.contains(&version) {
         return Err("The recorded source version is unavailable; the latest version cannot represent local edits.".into());
     }
@@ -84,7 +91,7 @@ pub(super) fn compare(
     path: &str,
     expected: &str,
 ) -> Result<SkillDiff, String> {
-    let (_, local, source, version) = inspected(engine, target, path, expected)?;
+    let (_, local, source, version) = inspected(engine, target, path, expected, false)?;
     let original = files(
         source
             .signature
@@ -206,7 +213,7 @@ pub struct RestoreFile {
 }
 pub(super) fn restore(engine: &Engine, request: &RestoreFile) -> Result<String, String> {
     let (root, before, source, version) =
-        inspected(engine, &request.target, &request.path, &request.revision)?;
+        inspected(engine, &request.target, &request.path, &request.revision, true)?;
     if version != request.version {
         return Err("Source version changed. Review the diff again.".into());
     }
