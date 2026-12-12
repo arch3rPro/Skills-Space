@@ -676,13 +676,18 @@ const args=process.argv.slice(2),cwd=process.cwd(),evaluating=path.basename(path
 const root=evaluating?path.dirname(path.dirname(cwd)):cwd;
 let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>input+=chunk);process.stdin.on('end',()=>{
 const example=input.startsWith('Read ./skill/SKILL.md');
-const resource=example?'':fs.readFileSync(path.join(cwd,'.skills-space/INSTRUCTIONS.md'),'utf8');
-const role=example?'example':evaluating?'evaluator':resource.includes('skill-optimizer')?'optimizer':'creator';
+const comparison=input.startsWith('Read comparison.json');
+const resource=example||comparison?'':fs.readFileSync(path.join(cwd,'.skills-space/INSTRUCTIONS.md'),'utf8');
+const role=comparison?'comparison':example?'example':evaluating?'evaluator':resource.includes('skill-optimizer')?'optimizer':'creator';
 const mode=fs.existsSync(path.join(root,'.assessment-mode'))?fs.readFileSync(path.join(root,'.assessment-mode'),'utf8'):'normal';
 const session=role==='creator'?'creator-original-session':role==='optimizer'?'optimizer-separate-session':'evaluation-'+path.basename(cwd);
 fs.appendFileSync(path.join(root,'.assessment-calls'),JSON.stringify({args,cwd,input,role,session})+'\n');
 const emit=value=>process.stdout.write(JSON.stringify(value)+'\n');emit({type:'thread.started',thread_id:session});
-if(example){
+if(comparison){
+const evidence=JSON.parse(fs.readFileSync('comparison.json','utf8'));
+const summary={headline:'The answer changed',explanation:'Compare the observed lengths.',originalQuote:evidence.original,revisedQuote:evidence.revised,limitation:''};
+emit({type:'item.completed',item:{type:'agent_message',text:JSON.stringify(summary)}});
+}else if(example){
 if(mode==='fail'){emit({type:'turn.failed',error:{message:'Example provider unavailable'}});return;}
 emit({type:'item.completed',item:{type:'agent_message',text:'Observed '+fs.readFileSync('skill/SKILL.md','utf8').length}});
 }else if(evaluating){
@@ -832,6 +837,9 @@ emit({type:'item.completed',item:{type:'agent_message',text}});
   assert.equal(compared.evaluationFinding,exampleReview.result.issues[0].title);
   assert.equal(compared.baselineExample.id,exampleReview.example.id);
   assert.equal(compared.lastTrial.input,exampleInput);assert.equal(compared.lastTrial.sourceHash,compared.candidateHash);
+  assert.equal(compared.lastTrial.referenceTime,exampleReview.example.referenceTime);
+  assert.equal(compared.lastTrial.comparison.originalQuote,exampleReview.example.output);
+  assert.equal(compared.lastTrial.comparison.revisedQuote,compared.lastTrial.output);
   assert.equal(compared.lastTrial.agent,exampleReview.agent);assert(compared.lastTrial.output);
   const trialCalls=(await readFile(join(compared.directory,'.assessment-calls'),'utf8')).trim().split('\n').map(JSON.parse).filter(call=>call.role==='example');
   assert.deepEqual(compared.lastTrial.model,exampleRequest.model);
@@ -875,6 +883,31 @@ emit({type:'item.completed',item:{type:'agent_message',text}});
 
 
 // One shared source is reviewed by four original protocol adapters without changing its creator.
+test('an optimization round uses its selected Agent and model independently of the creator',async t=>{
+  const context=await isolated(t),cli=await fakeAgents(context);
+  const oldPath=process.env.PATH;process.env.PATH=context.bin;t.after(()=>{process.env.PATH=oldPath;});
+  const draft=await createDraft(context.base,{...userInput('codex'),model:{id:'creation-model',label:'Creation'}});
+  const directory=join(draft.directory,'skill','test-skill');
+  await mkdir(directory);
+  await writeFile(join(directory,'SKILL.md'),'---\nname: test-skill\ndescription: Test skill.\n---\n# Test Skill\n');
+  const request={base:context.base,home:context.home,cli};
+  const model={provider:'custom',id:'revision-model',label:'Revision'};
+  const id=await command({...request,id:draft.id,action:'optimization-start',agent:'pi',model});
+  const turn={...request,id,kind:'chat',skill:'optimizer',message:'Clarify the instructions.'};
+  await command({...turn,action:'validate'});
+  await command({...turn,action:'run'});
+  const round=await readDraft(context.base,id);
+  assert.equal(round.agent,'pi');
+  assert.equal(round.run.phase,'complete',round.run.error);
+  assert.deepEqual(round.modelChoices.pi,model);
+  const args=JSON.parse((await readFile(join(round.directory,'.agent-arguments'),'utf8')).trim().split('\n')[0]);
+  assert.equal(args[args.indexOf('--provider')+1],model.provider);
+  assert.equal(args[args.indexOf('--model')+1],model.id);
+  const original=await readDraft(context.base,draft.id);
+  assert.equal(original.agent,'codex');
+  assert.deepEqual(original.modelChoices,draft.modelChoices);
+});
+
 test('evaluation Agent selection permits read-only reads and preserves the creation session', {skip:process.platform==='win32',timeout:15000},async t=>{
   const context=await isolated(t),cli=await fakeAgents(context),oldPath=process.env.PATH;
   process.env.PATH=context.bin;t.after(()=>{process.env.PATH=oldPath;});

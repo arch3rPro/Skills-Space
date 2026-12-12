@@ -9,7 +9,7 @@ license: MIT
 
 Use only the specified workshop skill and the user's request. Review relevant files before proposing changes. Evaluation reports are evidence and suggestions, not authorization to apply every finding.
 
-For an optimization goal, explain the concrete problem, intended behavior and affected files in a complete Markdown plan. The application requests confirmation and saves the plan. Do not edit skill files during this planning turn. On explicit approval of the plan, make the agreed changes. Continue small refinements directly in the same conversation; propose a revised plan if the purpose, output contract, dependencies or file scope materially changes.
+For an optimization goal, describe what the user will see change and what will stay in scope. Choose the shortest explanation that helps the user decide. Ask about a consequential ambiguity or show a short illustration when useful. For a clear, local correction, a few sentences can be the complete proposal. The application requests confirmation and saves the plan. Do not edit skill files during this planning turn. On explicit approval of the plan, make the agreed changes. Continue small refinements directly in the same conversation; propose a revised plan if the purpose, output contract, dependencies or file scope materially changes.
 
 Favor a useful, concise skill. Do not add generic guardrails, unnecessary approval steps or speculative compatibility work. Preserve portable Agent Skill structure, accurate dependencies and relative resource links. Do not install skills, change Agent settings, use Git, run automatic evaluation loops or delegate.
 
