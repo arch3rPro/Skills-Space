@@ -1243,44 +1243,34 @@ pub(super) fn removal_plan(
     }
     Ok(Some(plans))
 }
-// Reuse explicit original-CLI installation targets when an unrestricted update would widen the operation.
-pub(super) fn update_args(engine: &Engine, op: &Operation) -> Result<Option<Vec<String>>, String> {
-    if op.action != "update" || op.skills.len() != 1 {
-        return Ok(None);
-    }
-    let relations = read(engine).map(|data| data.records).unwrap_or_default();
-    let inventory = engine.inventory(&op.target)?;
-    let name = &op.skills[0];
-    let associated = relations.iter().any(|r| {
-        r.name == *name
-            && inventory
-                .skills
-                .iter()
-                .any(|s| s.name == *name && Path::new(&s.path) == Path::new(&r.source))
-    });
-    if !associated
-        && inventory
-            .agents
-            .iter()
-            .any(|agent| agent.detected && agent.id != dsh::ID)
-    {
-        return Ok(None);
-    }
-    let originals: Vec<_> = inventory
-        .skills
-        .iter()
-        .filter(|s| s.name == *name && s.source_type.as_deref() != Some("local-sync"))
+// Upstream automatically adds shared readers and every detected Agent (or
+// all Agents when none are detected). Only batch when this is the same set
+// of physical targets for every skill. Eve needs its recorded subagents.
+pub(super) fn automatic_targets_match(inventory: &Inventory, names: &[String]) -> bool {
+    let detected: Vec<_> = inventory.agents.iter()
+        .filter(|agent| agent.detected && agent.id != dsh::ID)
         .collect();
-    let lock = engine.lock(&op.target)?;
-    let entry = &lock["skills"][name];
-    let source = entry["sourceUrl"]
-        .as_str()
-        .or_else(|| entry["source"].as_str())
+    !detected.is_empty() && detected.iter().all(|agent| agent.shared_directory)
+        && names.iter().all(|name| {
+            let mut entries = inventory.skills.iter().filter(|s| &s.name == name && s.cli_managed).peekable();
+            entries.peek().is_some() && entries.all(|s| s.shared && s.cli_agents.iter().all(|id|
+                inventory.agents.iter().any(|a| &a.id == id && a.shared_directory)))
+        })
+}
+
+pub(super) fn update_args(
+    engine: &Engine,
+    op: &Operation,
+    inventory: &Inventory,
+    entry: &serde_json::Value,
+) -> Result<Vec<String>, String> {
+    let relations = read(engine).map(|data| data.records).unwrap_or_default();
+    let name = &op.skills[0];
+    let originals: Vec<_> = inventory.skills.iter()
+        .filter(|s| s.name == *name && s.cli_managed && s.source_type.as_deref() != Some("local-sync"))
+        .collect();
+    let source = originals.iter().find_map(|skill| skill.install_source.clone())
         .ok_or("Original update source is missing.")?;
-    let source = match entry["ref"].as_str() {
-        Some(reference) => format!("{source}#{reference}"),
-        None => source.to_owned(),
-    };
     let mut agents: Vec<_> = originals
         .iter()
         .flat_map(|s| s.cli_agents.iter())
@@ -1289,7 +1279,13 @@ pub(super) fn update_args(engine: &Engine, op: &Operation) -> Result<Option<Vec<
                 .iter()
                 .any(|r| r.target == op.target && r.name == *name && r.agents.contains(id))
         })
-        .cloned()
+        .map(|id| {
+            if inventory.agents.iter().any(|a| &a.id == id && a.shared_directory) {
+                "universal".to_owned()
+            } else {
+                id.clone()
+            }
+        })
         .collect();
     agents.sort();
     agents.dedup();
@@ -1300,7 +1296,7 @@ pub(super) fn update_args(engine: &Engine, op: &Operation) -> Result<Option<Vec<
     add.action = "add".into();
     add.source = Some(source);
     add.agents = agents;
-    add.copy = entry["installMode"] == "copy" || op.copy;
+    add.copy = entry["installMode"] == "copy";
     if add.agents.iter().any(|id| id == "eve") {
         add.eve_subagents = entry["subagents"]
             .as_array()
@@ -1311,7 +1307,13 @@ pub(super) fn update_args(engine: &Engine, op: &Operation) -> Result<Option<Vec<
             .collect();
     }
     add.include_internal = false;
-    operation_args(engine, &add).map(Some)
+    let original = entry["skillName"].as_str().unwrap_or(name);
+    add.skills = vec![original.to_string()];
+    let mut args = operation_args_with_agents(engine, &add, Some(&inventory.agents))?;
+    if original != name {
+        args.extend(["--rename".into(), name.clone()]);
+    }
+    Ok(args)
 }
 pub(super) fn has_relations(engine: &Engine, names: &[String]) -> Result<bool, String> {
     Ok(read(engine).is_ok_and(|data| data.records.iter().any(|r| names.contains(&r.name))))

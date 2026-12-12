@@ -6,6 +6,15 @@ pub(super) fn inspect(
     url: &str,
     internal: bool,
 ) -> Result<Inspection, String> {
+    inspect_with_alias(engine, source, url, internal, None)
+}
+pub(super) fn inspect_with_alias(
+    engine: &Engine,
+    source: &str,
+    url: &str,
+    internal: bool,
+    alias: Option<(&str, &str)>,
+) -> Result<Inspection, String> {
     let temp = TemporaryDirectory::new()?;
     let output = run_process(
         engine
@@ -30,7 +39,18 @@ pub(super) fn inspect(
     }
     let mut inspection = inspect_with_options(engine, &root.to_string_lossy(), internal)?;
     inspection.source = source.into();
+    if let Some((original, _)) = alias {
+        inspection.skills.retain(|s| s.name == original);
+    }
     for skill in &mut inspection.skills {
+        if let Some((_, name)) = alias {
+            let (signature, hash) = renamed_document(
+                engine, &root.join(&skill.path), name, skill.signature.as_deref(),
+            )?;
+            skill.signature = Some(signature);
+            skill.fingerprint = Some(hash);
+            skill.name = name.into();
+        }
         skill.download_url = Some(url.into());
         skill.selection_fingerprint = Some(
             serde_json::to_string(&(&skill.selection_fingerprint, url))

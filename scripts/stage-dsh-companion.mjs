@@ -6,8 +6,12 @@ import { upstreamChunk } from './upstream-readonly.mjs';
 
 const require = createRequire(import.meta.url);
 const packageRoot = dirname(require.resolve('skills/package.json'));
+const manifest = JSON.parse(readFileSync(new URL('../packages/dsh-skills-space/package.json', import.meta.url), 'utf8'));
+if (JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version !== manifest.dependencies.skills)
+  throw Error('Desktop and companion must stage the same upstream skills package.');
 const agents = readUpstreamAgents(readFileSync(join(packageRoot, upstreamChunk), 'utf8'));
 const destination = new URL('../packages/dsh-skills-space/dist/', import.meta.url);
+copyFileSync(new URL('./install-reviewed-git.mjs', import.meta.url), new URL('install-reviewed-git.mjs', destination));
 copyFileSync(new URL('./inspect-upstream-discovery.mjs', import.meta.url), new URL('discover.mjs', destination));
 copyFileSync(new URL('./inspect-upstream-source.mjs', import.meta.url), new URL('source.mjs', destination));
 copyFileSync(new URL('./inspect-upstream-provider.mjs', import.meta.url), new URL('provider.mjs', destination));

@@ -356,9 +356,16 @@ fn entry_snapshot(
         .as_str()
         .or_else(|| entry["source"].as_str())
         .ok_or("Source is unknown.")?;
+    if entry["sourceType"] == "well-known" {
+        let mut snapshot = provider::snapshot(engine, target, name)?;
+        // Restoration compares the project content hash, updates compare the index digest.
+        snapshot.hashes.reverse();
+        return Ok(snapshot);
+    }
     if entry["sourceType"] == "download" {
         let url = entry["sourceUrl"].as_str().ok_or("Missing download URL.")?;
-        let preview = downloads::inspect(engine, url, url, false)?;
+        let alias = entry["skillName"].as_str().map(|original| (original, name));
+        let preview = downloads::inspect_with_alias(engine, url, url, false, alias)?;
         let skill = preview
             .skills
             .into_iter()
@@ -407,12 +414,17 @@ fn entry_snapshot(
         } else {
             contained_path(&fs::canonicalize(&root).map_err(|e| e.to_string())?, folder)?
         };
+        let original = entry["skillName"].as_str().unwrap_or(name);
         let preview = inspect(engine, &path.to_string_lossy())?;
         let skill = preview
             .skills
             .into_iter()
-            .find(|s| s.name == name)
+            .find(|s| s.name == original)
             .ok_or("Recorded local skill is missing, hidden or renamed.")?;
+        if original != name {
+            let (signature, hash) = renamed_document(engine, &path.join(&skill.path), name, skill.signature.as_deref())?;
+            return Ok(SourceSnapshot { internal: false, signature: Some(signature), hashes: vec![hash] });
+        }
         return Ok(SourceSnapshot {
             internal: false,
             signature: Some(
@@ -425,7 +437,7 @@ fn entry_snapshot(
                 .ok_or("Local source exceeds verification limits.")?],
         });
     }
-    source_snapshot_from_entry(engine, target, name, entry, cache)
+    source_snapshot_from_entry(engine, target, name, installed_source(entry)?.as_ref(), cache)
 }
 #[cfg(test)]
 fn prepare(engine: &Engine, target: &Target) -> Result<Prepared, String> {
@@ -508,7 +520,7 @@ fn prepare_cached(
                 .or_insert_with(|| parsed_git_location(&parsed_source(engine, source)?));
             if let Ok(location) = location {
                 let mut location = location.clone();
-                location.reference = entry["ref"]
+                location.reference = installed_source(entry)?["ref"]
                     .as_str()
                     .map(str::to_owned)
                     .or(location.reference);
@@ -770,6 +782,45 @@ fn reviewed(
     Ok(prepared)
 }
 
+// 1.10.1's install command appends #SHA to file URLs as literal path text.
+// Restore these records via the original package's ref option without rewriting
+// the lock. The ordinary whole-lock command then skips verified tracked content.
+fn restore_file_commits(
+    engine: &Engine,
+    plan: &RestorePlan,
+    lock: &serde_json::Value,
+) -> Result<(), String> {
+    let project = plan.target.directory(&engine.home)?;
+    for item in &plan.items {
+        let entry = &lock["skills"][&item.skill];
+        let Some(commit) = entry["commit"].as_str() else { continue };
+        let Some(url) = entry["sourceUrl"].as_str().or_else(|| entry["source"].as_str()) else { continue };
+        if item.source_type != "git" || !url.starts_with("file://") { continue; }
+        let expected = item.source_hash.as_deref().ok_or("Missing locked file source hash.")?;
+        if entry["computedHash"] != expected || !is_commit(commit) {
+            return Err("Locked Git content differs from the recorded commit.".into());
+        }
+        if engine.documents(std::slice::from_ref(&item.path))?.get(&item.path)
+            .and_then(|d| d.hash.as_deref()) == Some(expected) {
+            continue;
+        }
+        let original = entry["skillName"].as_str().unwrap_or(&item.skill);
+        let mut request = serde_json::json!({
+            "restore": true, "scope": "project", "source": url, "commit": commit,
+            "skills": [original], "skillPath": entry["skillPath"]
+        });
+        if original != item.skill {
+            request["rename"] = serde_json::json!({(original): item.skill});
+        }
+        let result = run_process(engine.command(&engine.node, &project)
+            .arg(engine.resources.join("install-reviewed-git.mjs")).arg(request.to_string()))?;
+        if !result.success {
+            return Err(format!("Could not restore {} at its installed commit: {}", item.skill, result.stderr));
+        }
+    }
+    Ok(())
+}
+
 fn restore(engine: &Engine, confirmed: &RestorePlan) -> Result<RestoreResult, String> {
     let _guard = MUTATION
         .try_lock()
@@ -796,7 +847,8 @@ fn restore(engine: &Engine, confirmed: &RestorePlan) -> Result<RestoreResult, St
         "--no-cleanup".into(),
         "--no-remote".into(),
     ];
-    let output = engine.cli(&args, &confirmed.target);
+    let output = restore_file_commits(engine, confirmed, &before_lock)
+        .and_then(|()| engine.cli(&args, &confirmed.target));
     let (success, logs) = match output {
         Ok(o) => (o.success, format!("{}\n{}", o.stdout, o.stderr)),
         Err(e) => (false, e),
@@ -891,7 +943,11 @@ fn restore(engine: &Engine, confirmed: &RestorePlan) -> Result<RestoreResult, St
             };
             let entry = after_lock.as_ref().map(|l| &l["skills"][&item.skill]);
             let lock_matches = entry.is_some_and(|e| {
+                let old = &before_lock["skills"][&item.skill];
                 e["sourceType"] == item.source_type
+                    && (old["commit"].is_null() || e["commit"] == old["commit"])
+                    && e["skillName"] == old["skillName"]
+                    && e["ref"] == old["ref"]
                     && e["computedHash"].as_str() == item.source_hash.as_deref()
                     && (item.source_type != "node_modules" || e["source"] == item.source)
             });
@@ -1378,6 +1434,193 @@ mod tests {
             assert!(!project.join(".agents").exists());
         }
     }
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "Requires the unpacked companion candidate with its pinned runtime"]
+    fn desktop_restore_companion_update_and_desktop_removal_share_project_lock() {
+        let fixture = TemporaryDirectory::new().unwrap();
+        let home = fixture.0.join("home");
+        let project = fixture.0.join("project");
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        let engine = engine(&home);
+        let target = target(&project);
+        let repo = fixture.0.join("source.git");
+        let folder = repo.join("catalog/team/deep/extra/paths/tracked");
+        source(&folder, "tracked", "Version A");
+        fs::write(repo.join("skills.sh.json"), r#"{"paths":["./catalog/team/deep/extra/paths"]}"#).unwrap();
+        git(&engine, &repo, &["init", "-q", "-b", "main"]);
+        commit(&engine, &repo);
+        let url = "https://skills-fixture.invalid/team/source.git";
+        let local = crate::upstream::tests::file_url(&repo);
+        fs::write(home.join(".gitconfig"), format!("[url \"{local}\"]\n    insteadOf = {url}\n")).unwrap();
+        let source_url = format!("{url}#main");
+        let inspection = inspect(&engine, &source_url).unwrap();
+        let mut op = crate::upstream::tests::addition(Path::new(&source_url), target.clone(), true);
+        op.agents = vec!["universal".into()];
+        op.skills = vec!["tracked".into()];
+        op.source_hashes = Some(inspection.skills.into_iter()
+            .map(|s| (s.name, s.selection_fingerprint)).collect());
+        let installed = apply(&engine, &op).unwrap();
+        assert_eq!(installed.items[0].status, "complete", "{}", installed.logs);
+        let path = project.join(".agents/skills/tracked");
+        let a = fs::read(path.join("SKILL.md")).unwrap();
+        let lock_path = project.join("skills-lock.json");
+        let original_lock = fs::read(&lock_path).unwrap();
+        fs::remove_dir_all(&path).unwrap();
+        source(&folder, "tracked", "Version B");
+        commit(&engine, &repo);
+        let mut missing = engine.lock(&target).unwrap();
+        missing["skills"]["tracked"]["commit"] = "0".repeat(40).into();
+        fs::write(&lock_path, serde_json::to_vec(&missing).unwrap()).unwrap();
+        let unavailable = prepare(&engine, &target).unwrap().plan;
+        assert!(unavailable.items[0].issue.is_some());
+        assert!(restore(&engine, &unavailable).is_err());
+        assert!(!path.exists());
+        assert_eq!(engine.lock(&target).unwrap(), missing);
+        fs::write(&lock_path, &original_lock).unwrap();
+        let plan = prepare(&engine, &target).unwrap().plan;
+        let restored = restore(&engine, &plan).unwrap();
+        assert_eq!(restored.items[0].status, "complete", "{}", restored.logs);
+        assert_eq!(fs::read(&lock_path).unwrap(), original_lock);
+        assert_eq!(fs::read(path.join("SKILL.md")).unwrap(), a);
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        let module = std::env::var("SKILLS_SPACE_TEST_COMPANION").unwrap();
+        let checked = run_process(engine.command(&engine.node, &project).args([
+            "--input-type=module", "--eval", r#"
+                import assert from "node:assert/strict";
+                import { pathToFileURL } from "node:url";
+                import { execFileSync } from "node:child_process";
+                import { writeFile } from "node:fs/promises";
+                const [module, remote, local] = process.argv.slice(1);
+                const {managedEntries, managedLifecycle} = await import(pathToFileURL(module));
+                const cwd = process.cwd(), target = {path:cwd}, signal = AbortSignal.timeout(30000);
+                const git = execFileSync('sh', ['-c','command -v git'], { encoding:'utf8' }).trim();
+                await writeFile('git', '#!/bin/sh\nexport GIT_ALLOW_PROTOCOL=file\nexec "' + git +
+                  '" -c "url.' + local + '.insteadOf=' + remote + '" "$@"\n', {mode:0o700});
+                process.env.PATH = cwd + ':' + process.env.PATH;
+                const lifecycle = managedLifecycle((_path, write) => write());
+                const old = (await managedEntries(cwd)).tracked;
+                assert.equal(old.ref, 'main');
+                const [check] = await lifecycle.checkUpdates(target, ['tracked'], signal);
+                assert.equal(check.status, 'available');
+                assert.equal(check.localState, 'clean');
+                const review = await lifecycle.reviewUpdate(target, 'tracked', signal);
+                assert.deepEqual(await lifecycle.update(review.token, target), {updated:['tracked'],failed:false});
+                const current = (await managedEntries(cwd)).tracked;
+                assert.equal(current.ref, 'main');
+                assert.notEqual(current.commit, old.commit);
+            "#, &module, url, &local,
+        ])).unwrap();
+        assert!(checked.success, "{}", checked.stderr);
+        assert_eq!(fs::read(path.join("SKILL.md")).unwrap(), fs::read(folder.join("SKILL.md")).unwrap());
+        assert_eq!(check_updates(&engine, &target).unwrap()[0].status, "current");
+        assert!(!project.join(".claude/skills/tracked").exists());
+        let other = project.join(".hermes/skills/tracked");
+        source(&other, "tracked", "Independent");
+        let untouched = fs::read(other.join("SKILL.md")).unwrap();
+        op.action = "remove".into();
+        op.source = None;
+        op.source_hashes = None;
+        let result = apply(&engine, &op).unwrap();
+        assert_eq!(result.items[0].status, "complete", "{}", result.logs);
+        assert!(!path.exists());
+        assert!(engine.lock(&target).unwrap()["skills"]["tracked"].is_null());
+        assert_eq!(fs::read(other.join("SKILL.md")).unwrap(), untouched);
+    }
+
+    #[test]
+    fn global_lock_migration_is_read_only_until_the_original_cli_writes() {
+        let fixture = TemporaryDirectory::new().unwrap();
+        let home = fixture.0.join("home");
+        fs::create_dir_all(home.join(".agents")).unwrap();
+        let engine = engine(&home);
+        let scope = crate::upstream::tests::global();
+        let lock = engine.lock_path(&scope).unwrap();
+        let legacy = br#"{"version":2,"skills":{"legacy":{"source":"owner/repo","sourceType":"github","contentHash":"old"}}}"#;
+        fs::write(&lock, legacy).unwrap();
+        let migrated = engine.lock(&scope).unwrap();
+        assert_eq!(migrated["version"], 3);
+        assert_eq!(migrated["skills"]["legacy"]["skillFolderHash"], "");
+        assert!(migrated["skills"]["legacy"]["contentHash"].is_null());
+        assert_eq!(fs::read(&lock).unwrap(), legacy);
+        let folder = fixture.0.join("incoming");
+        source(&folder, "fixture-skill", "new");
+        let mut op = crate::upstream::tests::addition(&folder, scope.clone(), true);
+        op.agents = vec!["universal".into()];
+        let added = apply(&engine, &op).unwrap();
+        assert_eq!(added.items[0].status, "complete", "{}", added.logs);
+        let actual: serde_json::Value = serde_json::from_slice(&fs::read(&lock).unwrap()).unwrap();
+        assert_eq!(actual["version"], 3);
+        assert_eq!(actual["skills"]["legacy"], migrated["skills"]["legacy"]);
+        fs::write(&lock, b"{").unwrap();
+        assert!(apply(&engine, &op).is_err());
+        assert_eq!(fs::read(&lock).unwrap(), b"{");
+    }
+
+    #[test]
+    fn git_alias_restore_update_and_remove_stay_in_the_installed_directory() {
+        let fixture = TemporaryDirectory::new().unwrap();
+        let home = fixture.0.join("home");
+        let project = fixture.0.join("project");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        let engine = engine(&home);
+        let t = target(&project);
+        let repo = fixture.0.join("source.git");
+        let source_dir = repo.join("skills/original");
+        source(&source_dir, "original", "Version A");
+        git(&engine, &repo, &["init", "-q", "-b", "main"]);
+        commit(&engine, &repo);
+        let url = "https://skills-fixture.invalid/owner/renamed.git";
+        fs::write(
+            home.join(".gitconfig"),
+            format!("[url \"{}\"]\n    insteadOf = {url}\n", crate::upstream::tests::file_url(&repo)),
+        ).unwrap();
+        let args = ["add", &format!("{url}#main"), "--agent", "universal", "--skill", "original",
+            "--rename", "alternate", "--copy", "--yes"].map(str::to_owned);
+        let result = engine.cli(&args, &t).unwrap();
+        assert!(result.success, "{} {}", result.stdout, result.stderr);
+        let folder = project.join(".agents/skills/alternate");
+        let read = || fs::read_to_string(folder.join("SKILL.md")).unwrap();
+        let original = read();
+        assert!(original.contains("name: alternate"));
+        let locked = engine.lock(&t).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        source(&source_dir, "original", "Version B");
+        commit(&engine, &repo);
+        let plan = prepare(&engine, &t).unwrap().plan;
+        assert_eq!(plan.items[0].issue, None);
+        let restored = restore(&engine, &plan).unwrap();
+        assert_eq!(restored.items[0].status, "complete", "{}", restored.logs);
+        assert_eq!(read(), original);
+        assert_eq!(engine.lock(&t).unwrap(), locked);
+        assert_eq!(check_updates(&engine, &t).unwrap()[0].status, "available");
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        let mut op = crate::upstream::tests::addition(Path::new(url), t.clone(), false);
+        op.skills = vec!["alternate".into()];
+        op.source = None;
+        op.agents.clear();
+        op.action = "update".into();
+        let updated = apply(&engine, &op).unwrap();
+        assert_eq!(updated.items[0].status, "complete", "{}", updated.logs);
+        assert!(read().contains("Version B"));
+        let new_lock = engine.lock(&t).unwrap();
+        let entry = &new_lock["skills"]["alternate"];
+        assert_eq!(entry["ref"], "main");
+        assert_eq!(entry["skillName"], "original");
+        assert_ne!(entry["commit"], locked["skills"]["alternate"]["commit"]);
+        assert!(!project.join(".agents/skills/original").exists());
+        assert!(!project.join(".claude/skills/alternate").exists());
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        op.agents = vec!["universal".into()];
+        op.action = "remove".into();
+        let removed = apply(&engine, &op).unwrap();
+        assert_eq!(removed.items[0].status, "complete", "{}", removed.logs);
+        assert!(!folder.exists());
+        assert!(engine.lock(&t).unwrap()["skills"]["alternate"].is_null());
+    }
+
     #[test]
     fn real_git_restore_refreshes_shared_content_and_lock_preserving_independent_copy() {
         let fixture = TemporaryDirectory::new().unwrap();
@@ -1404,18 +1647,19 @@ mod tests {
         assert!(plan.items[0]
             .affected_agents
             .contains(&"claude-code".into()));
-        assert_ne!(plan.items[0].source_hash, plan.items[0].recorded_hash);
+        assert_eq!(plan.items[0].source_hash, plan.items[0].recorded_hash);
         let result = restore(&engine, &plan).unwrap();
         assert_eq!(
             result.items[0].status, "complete",
             "{} {:?}",
             result.logs, result.warnings
         );
-        assert!(result.items[0].lock_changed);
+        assert!(!result.items[0].lock_changed);
+        assert_eq!(check_updates(&engine, &t).unwrap()[0].status, "available");
         assert!(
             fs::read_to_string(project.join(".agents/skills/restore-skill/SKILL.md"))
                 .unwrap()
-                .contains("Version 2")
+                .contains("Version 1")
         );
         assert_eq!(fs::read(copy).unwrap(), copy_before);
         assert!(project

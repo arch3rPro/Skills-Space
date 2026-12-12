@@ -1853,11 +1853,10 @@ fn real_upstream_git_lifecycle_checks_updates_and_removes_in_both_scopes() {
         );
         fs::write(source_dir.join("version.txt"), "two").unwrap();
         git_commit(&engine, &repository, "update content");
-        assert!(
-            document_diff::compare(&engine, &target, root, &local_revision())
-                .unwrap_err()
-                .contains("recorded source version")
-        );
+        // The branch has moved, but Diff still compares against the installed commit.
+        assert!(before_lock["skills"]["fixture-skill"]["commit"].is_string());
+        assert!(document_diff::compare(&engine, &target, root, &local_revision())
+            .unwrap().files.is_empty());
         let check = check_updates(&engine, &target).unwrap();
         assert_eq!(check[0].status, "available", "{}", check[0].message);
         assert!(check[0].latest_revision.is_some());
@@ -2634,6 +2633,23 @@ fn confirmed_batch_updates_submit_once_including_modified_peers_in_both_scopes()
         let repeated = apply(&engine, &update).unwrap();
         assert_eq!(repeated.items[0].status, "complete", "{}", repeated.logs);
         assert_eq!(fs::read_to_string(&trace).unwrap().lines().count(), 2);
+
+        // A new Agent must not receive any of the reviewed batch.
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        let root = target.directory(&home).unwrap();
+        for name in &names[..2] {
+            fs::write(repo.join("skills").join(name).join("version.txt"), "three").unwrap();
+        }
+        git_commit(&engine, &repo, "third version");
+        fs::write(path("batch-protected"), "local only").unwrap();
+        update.skills = names[..3].iter().map(|s| s.to_string()).collect();
+        let scoped = apply(&engine, &update).unwrap();
+        assert!(scoped.items.iter().all(|i| i.status == "complete"), "{}", scoped.logs);
+        for name in &names[..2] {
+            assert_eq!(fs::read_to_string(path(name)).unwrap(), "three");
+        }
+        assert_eq!(fs::read_to_string(path("batch-protected")).unwrap(), "local only");
+        assert!(!root.join(".claude/skills").exists());
     }
 }
 

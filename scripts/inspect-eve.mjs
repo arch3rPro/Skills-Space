@@ -5,7 +5,7 @@ import { parse, stringify } from "./skills/node_modules/yaml/dist/index.js";
 import { readUpstream } from "./upstream-readonly.mjs";
 const { block } = await readUpstream();
 const functions = block("function parseFrontmatter(raw) {", "function isContainedIn(")
-  + block("function stripIgnoredEveFrontmatter(raw) {", "function isWithinRoot(");
+  + block("function stripIgnoredEveFrontmatter(raw) {", "async function symlinkVerdict(");
 const input = JSON.parse(process.argv[3]);
 if (!Array.isArray(input) || input.length > 2000) throw new Error("Eve inspection exceeds limits.");
 if (process.argv[2] === "transform") {

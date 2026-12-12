@@ -32,7 +32,7 @@ for (const name of ["marketplace.json", "plugin.json"]) {
   }
 }
 const original = runInNewContext(block("function isContainedIn(", "const SKILLS_SH_CONFIG_FILE =") + "\n({getPluginSkillPaths,getPluginGroupings})", {
-  dirname, join, normalize, resolve, sep,
+  dirname, join, normalize, resolve, sep, realpath,
   readFile: async (file) => {
     if (!contents.has(file)) throw new Error("No manifest.");
     return contents.get(file);

@@ -1,6 +1,6 @@
 // Original read-only discovery, conflict resolution and dry-run cleanup contracts.
 import {readFile,readdir,realpath,stat,lstat,readlink,glob} from 'node:fs/promises';
-import {existsSync} from 'node:fs';
+import {existsSync,lstatSync} from 'node:fs';
 import {basename,dirname,isAbsolute,join,normalize,posix,relative,resolve,sep} from 'node:path';
 import {homedir} from 'node:os';
 import {createHash} from 'node:crypto';
@@ -26,13 +26,15 @@ async function boundedDirs(...args){const list=await readdir(...args);if((entrie
 async function* boundedGlob(patterns,opts){for await(const file of glob(patterns,opts)){if(++entries>5000||relative(cwd,resolve(cwd,file)).startsWith('..'))limit();yield file;}}
 const definitions=JSON.parse(await readFile(new URL('./agents.json',import.meta.url),'utf8'));
 const agents=Object.fromEntries(definitions.map(a=>[a.id,{...a,skillsDir:a.projectPath}]));let contract;
-const functions = upstream.source() + upstream.metadata() + upstream.discovery()
-  + block('const NPM_PREFIX =', 'async function promptForAgentChoice(', cli)
+const functions = upstream.source() + upstream.metadata() + upstream.discovery() + upstream.hashes()
+  + block('function shortenPath(', 'function formatList(', cli)
+  + block('const NPM_PREFIX =', 'async function pruneStaleSkills(', cli)
+  + block('async function blockedReason(', 'async function promptForAgentChoice(', cli)
   + block('function isFromRequest(', 'async function runSync(', cli)
   + block('function getLockSource(', 'function getProjectLockSourceUrl(')
   + block('function getProjectLockSource(parsed)', 'function projectLockEntry(');
-contract=runInNewContext(functions+'\n({discoverNodeModuleSkills,discoverSkills,matchesSkill,sanitizeName,resolveConflicts,pruneStaleSkills,foreignDestination,isFromRequest,isRemoteInstalled,getProjectLockSource,readLocalLock,filterRemoteRequests,remoteAllowsSkill,requestsLockedSkill,blockedReason,parseSkillMd})',{
- URL,basename,dirname,isAbsolute,join,normalize,posix,relative,resolve,sep,homedir,createHash,parse,agents,diagnostics,isDiagnostic,
+contract=runInNewContext(functions+'\n({discoverNodeModuleSkills,discoverSkills,matchesSkill,sanitizeName,resolveConflicts,findStaleSkills,isUnmanagedRepoDir,foreignDestination,isFromRequest,isRemoteInstalled,getProjectLockSource,readLocalLock,filterRemoteRequests,remoteAllowsSkill,requestsLockedSkill,blockedReason,parseSkillMd})',{
+ Buffer,URL,lstatSync,basename,dirname,isAbsolute,join,normalize,posix,relative,resolve,sep,homedir,createHash,parse,agents,diagnostics,isDiagnostic,
  readLocalLock:directory=>readProjectLock(directory,boundedRead,diagnostics),warn(){},
  readFile:boundedRead,readdir:boundedDirs,realpath,stat,lstat,readlink,existsSync,glob:boundedGlob,
  getCanonicalSkillsDir:()=>join(cwd,'.agents/skills'),getCanonicalPath:name=>join(cwd,'.agents/skills',contract.sanitizeName(name)),getInstallPath:(name,id)=>join(cwd,agents[id].projectPath,contract.sanitizeName(name)),
@@ -62,8 +64,20 @@ else {
  }
  result.stale=[];
  if(options.cleanup){
-  const names=await contract.pruneStaleSkills(cwd,new Set(result.skills.map(s=>contract.sanitizeName(s.name))),(e,name)=>!options.remote||remote.some(r=>contract.requestsLockedSkill(r,name,e)&&contract.remoteAllowsSkill(r,name,options)),lock,true);
-  for(const name of names){const key=Object.keys(lock.skills).find(k=>contract.sanitizeName(k)===name);const canonical=join(cwd,'.agents/skills',name);const paths=new Set([canonical,...definitions.map(a=>join(cwd,a.projectPath,name))]);const remove=[],retain=[];for(const path of paths){if(!await lstat(path).catch(()=>null))continue;(await contract.foreignDestination(path,canonical,key?lock.skills[key]:undefined,cwd)?retain:remove).push(path);}result.stale.push({name,key:key??null,remove,retain});}
+  const names=await contract.findStaleSkills(cwd,new Set(result.skills.map(s=>contract.sanitizeName(s.name))),(e,name)=>!options.remote||remote.some(r=>contract.requestsLockedSkill(r,name,e)&&contract.remoteAllowsSkill(r,name,options)),lock);
+  for (const { name, lockKey: key } of names) {
+    const canonical = join(cwd,'.agents/skills',name);
+    const paths = new Set([canonical, ...definitions.map(a => join(cwd,a.projectPath,name))]);
+    const entry = key ? lock.skills[key] : undefined;
+    const remove = [], retain = [];
+    for (const path of paths) {
+      if (!await lstat(path).catch(() => null)) continue;
+      const keep = await contract.foreignDestination(path,canonical,entry,cwd)
+        || path !== canonical && await contract.isUnmanagedRepoDir(path,cwd,entry);
+      (keep ? retain : remove).push(path);
+    }
+    result.stale.push({name, key: key ?? null, remove, retain});
+  }
  }
 }
 if(rejected)throw new Error('Invalid package manifest or unsupported credential-bearing/query source.');

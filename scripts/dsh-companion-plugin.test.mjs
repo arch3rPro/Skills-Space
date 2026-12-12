@@ -138,7 +138,7 @@ function lifecycleFixture(t, source, packed = false, isolatedSource = false) {
     else {
       mkdirSync(join(installed, "dist"));
       for (const name of ["managed.mjs", "marketplace.mjs"]) writeFileSync(join(installed, name), readFileSync(new URL(`../packages/dsh-skills-space/${name}`, import.meta.url)));
-      for (const [source, name] of [["inspect-upstream-discovery.mjs", "discover.mjs"], ["inspect-upstream-source.mjs", "source.mjs"], ["inspect-upstream-provider.mjs", "provider.mjs"], ["prepare-upstream-download.mjs", "download.mjs"], ["upstream-readonly.mjs", "upstream-readonly.mjs"], ["dsh-skill-version.mjs", "dsh-skill-version.mjs"]]) writeFileSync(join(installed, "dist", name), readFileSync(new URL(source, import.meta.url)));
+      for (const [source, name] of [["install-reviewed-git.mjs", "install-reviewed-git.mjs"], ["inspect-upstream-discovery.mjs", "discover.mjs"], ["inspect-upstream-source.mjs", "source.mjs"], ["inspect-upstream-provider.mjs", "provider.mjs"], ["prepare-upstream-download.mjs", "download.mjs"], ["upstream-readonly.mjs", "upstream-readonly.mjs"], ["dsh-skill-version.mjs", "dsh-skill-version.mjs"]]) writeFileSync(join(installed, "dist", name), readFileSync(new URL(source, import.meta.url)));
       writeFileSync(join(installed, "dist", "agents.json"), JSON.stringify(readUpstreamAgents(readFileSync(join(dirname(cliPackage), upstreamChunk), "utf8"))));
     }
     mkdirSync(join(installed, "node_modules"));
@@ -250,6 +250,9 @@ test("the final archive matches current Host, Client and freshly derived helper 
   for (const name of ["host.mjs", "managed.mjs", "marketplace.mjs", "policy.mjs", "cordis.patch.yml", "icon.svg", "locale/zh.json", "locale/en.json", "dist/client.js"]) {
     assert.deepEqual(read(name), readFileSync(new URL(`../packages/dsh-skills-space/${name}`, import.meta.url)), `Archive contains stale ${name}`);
   }
+  assert.deepEqual(read("dist/install-reviewed-git.mjs"), readFileSync(new URL("./install-reviewed-git.mjs", import.meta.url)));
+  assert.deepEqual(read("dist/provider.mjs"), readFileSync(new URL("./inspect-upstream-provider.mjs", import.meta.url)));
+  assert.deepEqual(read("dist/download.mjs"), readFileSync(new URL("./prepare-upstream-download.mjs", import.meta.url)));
   assert.deepEqual(read("dist/discover.mjs"), readFileSync(new URL("./inspect-upstream-discovery.mjs", import.meta.url)));
   assert.deepEqual(read("dist/source.mjs"), readFileSync(new URL("./inspect-upstream-source.mjs", import.meta.url)));
   assert.deepEqual(read("dist/upstream-readonly.mjs"), readFileSync(new URL("./upstream-readonly.mjs", import.meta.url)));
@@ -262,7 +265,7 @@ test("the final archive matches current Host, Client and freshly derived helper 
   const manifest = JSON.parse(read("package.json"));
   const sourceManifest = JSON.parse(readFileSync(new URL("../packages/dsh-skills-space/package.json", import.meta.url)));
   assert.deepEqual({ ...manifest, scripts: { ...manifest.scripts, prepack: sourceManifest.scripts.prepack } }, sourceManifest);
-  assert.equal(manifest.dependencies.skills, "1.8.1");
+  assert.equal(manifest.dependencies.skills, "1.10.1");
   assert.equal(manifest.engines.dsh, ">=0.2.2-rc.1 <0.2.3-0");
   assert.equal(manifest.scripts.postinstall, undefined);
 });
@@ -739,6 +742,89 @@ test("HTTPS Git URL and explicit ref are pinned before the original CLI installs
   `, Boolean(archive), true);
 });
 
+test("reviewed Git updates track the branch, retain explicit pins and aliases, and reject a moved preview", {
+  skip: process.platform === "win32" && "Uses an isolated POSIX Git transport",
+}, t => {
+  lifecycleFixture(t, String.raw`
+    import assert from "node:assert/strict";
+    import { execFileSync } from "node:child_process";
+    import { mkdir, readFile, writeFile } from "node:fs/promises";
+    import { dirname, join } from "node:path";
+    import { pathToFileURL } from "node:url";
+    const [root, module, cliPackage] = process.argv.slice(1);
+    const { managedLifecycle, managedEntries } = await import(module);
+    const lifecycle = managedLifecycle((_path, write) => write());
+    const repo = join(root, "source.git"), project = join(root, "project"), pin = join(root, "pinned");
+    const name = "tracked", url = "https://skills-fixture.invalid/team/source.git";
+    const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+    const folder = join(repo, "catalog/team/deep/extra/paths", name);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(repo, "skills.sh.json"), JSON.stringify({ paths: ["./catalog/team/deep/extra/paths"] }));
+    await Promise.all([project, pin, join(root, "home/.codex")].map(dir => mkdir(dir)));
+    git("init", "-q", "-b", "main");
+    async function commit(body) {
+      await writeFile(join(folder, "SKILL.md"), "---\nname: tracked\ndescription: Original\n---\n" + body + "\n");
+      git("add", ".");
+      git("-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "-c", "commit.gpgSign=false", "commit", "-qm", body);
+      return git("rev-parse", "HEAD");
+    }
+    const a = await commit("A");
+    const executable = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    await writeFile(join(root, "git"), '#!/bin/sh\nexport GIT_ALLOW_PROTOCOL=file\nexec "' + executable + '" -c "url.' +
+      pathToFileURL(repo).href + '.insteadOf=' + url + '" "$@"\n', { mode: 0o700 });
+    process.env.PATH = root + ":" + process.env.PATH;
+    const signal = AbortSignal.timeout(30000), target = { path: project };
+    for (const [path, ref] of [[project, "main"], [pin, a]]) {
+      const preview = await lifecycle.preview(url + "#" + ref, { path }, signal);
+      assert.deepEqual(await lifecycle.install(preview.token, [name], { path }), { installed: [name], failed: false });
+      const entry = (await managedEntries(path))[name];
+      assert.equal(entry.commit, a);
+      assert.equal(entry.ref, ref);
+    }
+    const cli = join(dirname(cliPackage), "bin/cli.mjs");
+    execFileSync(process.execPath, [cli, "add", url + "#main", "--agent", "universal", "--skill", name,
+      "--rename", "alternate", "--yes", "--copy", "--full-depth"], { cwd: project });
+    const moved = await lifecycle.preview(url + "#main", {}, signal);
+    const b = await commit("B");
+    assert.equal((await lifecycle.install(moved.token, [name], {})).failed, true);
+    assert.deepEqual(await managedEntries(), {});
+    assert.equal((await lifecycle.checkUpdates({ path: pin }, [name], signal))[0].status, "current");
+    await mkdir(join(root, "home/.claude"));
+    for (const key of [name, "alternate"]) {
+      const [check] = await lifecycle.checkUpdates(target, [key], signal);
+      assert.equal(check.status, "available");
+      assert.equal(check.localState, "clean");
+      const preview = await lifecycle.reviewUpdate(target, key, signal);
+      assert.deepEqual(await lifecycle.update(preview.token, target), { updated: [key], failed: false });
+      const record = (await managedEntries(project))[key];
+      assert.equal(record.ref, "main");
+      assert.equal(record.commit, b);
+      assert.equal(record.skillName ?? key, name);
+      const content = await readFile(join(project, ".agents/skills", key, "SKILL.md"), "utf8");
+      assert.ok(content.includes("name: " + key + "\n") && content.endsWith("B\n"));
+      await assert.rejects(readFile(join(project, ".claude/skills", key, "SKILL.md")), { code: "ENOENT" });
+    }
+    const global = { path: null };
+    const globalPlan = await lifecycle.preview(url + "#main", global, signal);
+    assert.deepEqual(await lifecycle.install(globalPlan.token, [name], global), { installed: [name], failed: false });
+    await commit("C");
+    assert.equal((await lifecycle.checkUpdates(target, [name], signal))[0].status, "available");
+    const reviewed = await lifecycle.reviewUpdate(global, name, signal);
+    assert.deepEqual(await lifecycle.update(reviewed.token, global), { updated: [name], failed: false });
+    const path = join(root, "home/.agents/skills", name, "SKILL.md");
+    assert.ok((await readFile(path, "utf8")).endsWith("C\n"));
+    const other = join(root, "home/.gemini/config/skills", name, "SKILL.md");
+    await mkdir(dirname(other), { recursive: true });
+    await writeFile(other, "independent");
+    const removal = await lifecycle.reviewRemoval(global, [{ id: name, name, path }]);
+    const removed = await lifecycle.remove(global, removal);
+    assert.deepEqual(removed, { removed: [name], failed: false });
+    assert.equal(await readFile(other, "utf8"), "independent");
+    assert.equal((await managedEntries(project))[name].commit, b);
+    assert.equal((await managedEntries(pin))[name].commit, a);
+  `, Boolean(archive), true);
+});
+
 test("managed updates verify the recorded revision and affect only the selected project", t => {
   lifecycleFixture(t, `
     import assert from "node:assert/strict";
@@ -802,8 +888,10 @@ test("website index and direct skill download preview through the pinned provide
     import assert from "node:assert/strict";
     import { createServer } from "node:http";
     import { mkdir, readFile, writeFile } from "node:fs/promises";
-    import { join } from "node:path";
-    const [root, module] = process.argv.slice(1);
+    import { execFile } from "node:child_process";
+    import { promisify } from "node:util";
+    import { dirname, join } from "node:path";
+    const [root, module, cliPackage] = process.argv.slice(1);
     const { managedLifecycle, managedEntries } = await import(module);
     const lifecycle = managedLifecycle((_path, write) => write());
     const project = join(root, "project"); await mkdir(project);
@@ -827,7 +915,8 @@ test("website index and direct skill download preview through the pinned provide
       assert.deepEqual(await lifecycle.install(direct.token, ["download-fixture"], target), { installed: ["download-fixture"], failed: false, collection: "native" });
       assert.equal(await readFile(join(project, ".agents/skills/download-fixture/SKILL.md"), "utf8"), skill("download-fixture"));
       indexed = true;
-      const website = await lifecycle.preview(origin, target, signal);
+      await assert.rejects(lifecycle.preview(origin + "#@missing", target, signal), { message: "source" });
+      const website = await lifecycle.preview(origin + "#@website-fixture", target, signal);
       assert.deepEqual(website.skills.map(row => row.name), ["website-fixture"]);
       websiteBody += "Changed before install\\n";
       await assert.rejects(lifecycle.install(website.token, ["website-fixture"], target), { message: "preview-expired" });
@@ -836,11 +925,18 @@ test("website index and direct skill download preview through the pinned provide
       const refreshed = await lifecycle.preview(origin, target, signal);
       assert.deepEqual(await lifecycle.install(refreshed.token, ["website-fixture"], target), { installed: ["website-fixture"], failed: false });
       assert.ok(Object.hasOwn(await managedEntries(project), "website-fixture"));
+      const cli = join(dirname(cliPackage), "bin/cli.mjs");
+      await promisify(execFile)(process.execPath, [cli, "add", origin, "--skill", "website-fixture", "--rename", "web-alias",
+        "--agent", "universal", "--yes", "--copy"], { cwd: project, timeout: 30000 });
       websiteBody += "Version two\\n";
       const update = await lifecycle.reviewUpdate(target, "website-fixture", signal);
       assert.equal(update.changed, true);
       assert.deepEqual(await lifecycle.update(update.token, target), { updated: ["website-fixture"], failed: false });
       assert.equal(await readFile(join(project, ".agents/skills/website-fixture/SKILL.md"), "utf8"), websiteBody);
+      const alias = await lifecycle.reviewUpdate(target, "web-alias", signal);
+      assert.deepEqual(await lifecycle.update(alias.token, target), { updated: ["web-alias"], failed: false });
+      assert.equal(await readFile(join(project, ".agents/skills/web-alias/SKILL.md"), "utf8"),
+        websiteBody.replace("website-fixture", "web-alias"));
       assert.equal((await lifecycle.diffStatus(target, "website-fixture")).modified, false);
       await writeFile(join(project, ".agents/skills/website-fixture/SKILL.md"), websiteBody + "Local edit\\n");
       const status = await lifecycle.diffStatus(target, "website-fixture");

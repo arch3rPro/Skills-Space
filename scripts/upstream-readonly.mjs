@@ -1,12 +1,13 @@
 // Keep the original release untouched. Helpers evaluate only the upstream
 // functions they need, with their existing filesystem and network boundaries.
-import { readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { readFile, readdir, realpath, stat, lstat } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
-export const upstreamChunk = 'dist/_chunks/remove.mjs';
+export const upstreamChunk = 'dist/_chunks/list-state.mjs';
 
 export async function readUpstream(packagePath = fileURLToPath(new URL('./skills/package.json', import.meta.url))) {
   const root = dirname(packagePath);
@@ -22,12 +23,16 @@ export async function readUpstream(packagePath = fileURLToPath(new URL('./skills
     return entry.slice(first, last);
   };
   return {
-    block, cli, diagnostics: api.diagnostics, isDiagnostic: api.isDiagnostic,
-    source: () => block('const DEFAULT_GITHUB_HOST =', 'const DEFAULT_CLONE_TIMEOUT_MS =')
+    block, cli, packagePath, diagnostics: api.diagnostics, isDiagnostic: api.isDiagnostic,
+    source: () => block('const DEFAULT_GITHUB_HOST =', 'const cloneRoots =')
       + block('function isCommitSha(ref)', 'function isMissingRefError(')
-      + block('function getOwnerRepo(', 'const CSI_RE ='),
-    metadata: () => block('const CSI_RE =', 'const silentOutput =') + block('function parseFrontmatter(raw)', 'const EXCLUDE_FILES ='),
+      + block('function getOwnerRepo(', 'const silentOutput ='),
+    metadata: () => block('function parseFrontmatter(raw)', 'function isContainedIn('),
+    hashes: () => block('const cloneRoots =', 'const DEFAULT_CLONE_TIMEOUT_MS =')
+      + block('const EXCLUDE_FILES =', 'const AGENTS_DIR$1 ='),
     discovery: () => block('const LEGACY_AGENT_PROJECT_SKILL_DIRS =', 'async function detectInstalledAgents(')
+      + block('function isContainedIn(', 'const BINARY_EXTENSIONS =')
+      + block('const LOCAL_LOCK_FILE =', 'function getInstalledSkillDir(')
       + block('const SKIP_DIRS =', 'function isPathSafe$1('),
   };
 }
@@ -53,13 +58,21 @@ export async function readProjectLock(directory, read, diagnostics) {
 
 export function skillFolderHashes(upstream) {
   const hashers = runInNewContext(
-      upstream.block('const EXCLUDE_FILES =', 'const AGENTS_DIR$1 =')
+      upstream.metadata() + upstream.hashes()
       + upstream.block('async function computeLegacySkillFolderHash(', 'async function getLockedSkillState(')
-      + '\n({computeSkillFolderHash,computeLegacySkillFolderHash});',
-      { Buffer, createHash, join, relative, sep, stat, realpath, readdir, readFile },
+      + '\n({computeSkillFolderHash,computeLegacySkillFolderHash,setFrontmatterName,collectSkillFolderFiles,hashSkillFiles});',
+      { Buffer, createHash, stringify: createRequire(upstream.packagePath)('yaml').stringify, dirname, join, relative, sep, stat, lstat, realpath, readdir, readFile },
       { timeout: 1000 },
   );
-  return async (directory) => {
+  return async (directory, installName) => {
+    if (installName) {
+      const files = await hashers.collectSkillFolderFiles(directory);
+      const document = files.find(file => file.path === 'SKILL.md');
+      if (!document) throw Error('Missing source SKILL.md');
+      const content = hashers.setFrontmatterName(document.content.toString(), installName);
+      document.content = Buffer.from(content);
+      return { content, hash: hashers.hashSkillFiles(files) };
+    }
     const hash = await hashers.computeSkillFolderHash(directory);
     const legacyHash = await hashers.computeLegacySkillFolderHash(directory).catch(() => null);
     return { hash, legacyHash };

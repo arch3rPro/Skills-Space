@@ -21,13 +21,22 @@ pub(super) fn inspect(
     url: &str,
     include_internal: bool,
 ) -> Result<Inspection, String> {
+    inspect_with_alias(engine, source, url, include_internal, None)
+}
+fn inspect_with_alias(
+    engine: &Engine,
+    source: &str,
+    url: &str,
+    include_internal: bool,
+    alias: Option<(&str, &str)>,
+) -> Result<Inspection, String> {
     validate_url(url)?;
-    let output = run_process(
-        engine
-            .command(&engine.node, &engine.home)
-            .arg(engine.resources.join("inspect-upstream-provider.mjs"))
-            .arg(url),
-    )?;
+    let mut command = engine.command(&engine.node, &engine.home);
+    command.arg(engine.resources.join("inspect-upstream-provider.mjs")).arg(url);
+    if let Some((original, name)) = alias {
+        command.args(["--alias", original, name]);
+    }
+    let output = run_process(&mut command)?;
     if !output.success {
         return Err(format!(
             "Cannot preview downloadable skills: {}",
@@ -159,7 +168,8 @@ pub(super) fn snapshot(
     let lock = engine.lock(target)?;
     let entry = &lock["skills"][name];
     let source = reinstall_source(entry).ok_or("No reliable discovery URL was recorded.")?;
-    let inspection = inspect(engine, &source, &source, true)?;
+    let alias = entry["skillName"].as_str().map(|original| (original, name));
+    let inspection = inspect_with_alias(engine, &source, &source, true, alias)?;
     let skill = inspection
         .skills
         .into_iter()
@@ -171,9 +181,10 @@ pub(super) fn snapshot(
     Ok(SourceSnapshot {
         internal: skill.internal,
         signature: skill.signature,
-        hashes: vec![skill
-            .download_digest
-            .ok_or("Missing original provider digest.")?],
+        hashes: vec![
+            skill.download_digest.ok_or("Missing original provider digest.")?,
+            skill.fingerprint.ok_or("Missing provider content hash.")?,
+        ],
     })
 }
 pub(super) fn removed(
@@ -182,6 +193,7 @@ pub(super) fn removed(
     name: &str,
 ) -> Result<bool, String> {
     let source = reinstall_source(entry).ok_or("No reliable discovery URL.")?;
+    let name = entry["skillName"].as_str().unwrap_or(name);
     let output = run_process(
         engine
             .command(&engine.node, &engine.home)

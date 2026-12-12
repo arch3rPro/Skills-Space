@@ -55,7 +55,7 @@ try {
     upstream.metadata() + upstream.discovery() + '\n({discoverSkills,filterSkills});', {
       basename, dirname, isAbsolute, join, normalize, posix, relative, resolve, sep, parse,
       agents: agents.map(({ projectPath }) => ({ skillsDir: projectPath })),
-      diagnostics, isDiagnostic, readFile,
+      diagnostics, isDiagnostic, readFile, realpath: bounded(checked),
       readLocalLock: directory => readProjectLock(directory, readFile, diagnostics),
       process: {env: {}, cwd: () => root},
       warn: warning => { if (warnings.length < 200) warnings.push(warning.message); },

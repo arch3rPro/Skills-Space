@@ -14,9 +14,9 @@ const { parse } = packageRequire('yaml');
 const tar = packageRequire('tar');
 const { block, diagnostics, isDiagnostic } = await readUpstream(packagePath);
 const functions = block('function parseFrontmatter(raw)', 'function isContainedIn(')
-  + block('const ZIP_LOCAL_FILE_HEADER =', 'const DISCOVERY_SCHEMA_V2 =')
+  + block('const ZIP_LOCAL_FILE_HEADER =', 'const DEFAULT_DOWNLOAD_MAX_BYTES =')
   + block('const DEFAULT_DOWNLOAD_MAX_BYTES =', 'async function getSingleTopLevelDirectory(')
-  + block('async function downloadSource(', 'const DEFAULT_FETCH_CONCURRENCY =');
+  + block('async function downloadSource(', 'const NOTION_API_VERSION =');
 // This original function has a built-in dynamic import; execute it in the host
 // context with only its path dependency, while the downloader uses a bounded VM.
 const getSingleTopLevelDirectory=new Function('join$1',block('async function getSingleTopLevelDirectory(','async function downloadSource(')+'\nreturn getSingleTopLevelDirectory;')(join);

@@ -76,7 +76,7 @@ pub(super) fn bundled_version(app: &AppHandle) -> Result<String, String> {
         .ok_or("Bundled CLI version is missing.".into())
 }
 
-const VERSION: &str = "1.8.1";
+const VERSION: &str = "1.10.1";
 
 fn resource_directory(app: &AppHandle) -> Result<PathBuf, String> {
     let bundled = app
@@ -471,7 +471,7 @@ impl Engine {
         // update opts into upstream's internal discovery; ambient flags never broaden writes.
         if args
             .first()
-            .is_some_and(|arg| arg == "list" || arg == "update" && internal_update)
+            .is_some_and(|arg| arg == "list" || internal_update && matches!(arg.as_str(), "add" | "update"))
         {
             command.env("INSTALL_INTERNAL_SKILLS", "1");
         } else {
@@ -1121,18 +1121,32 @@ impl Engine {
         Ok(path)
     }
     fn lock(&self, target: &Target) -> Result<serde_json::Value, String> {
-        match fs::read(self.lock_path(target)?) {
+        let path = self.lock_path(target)?;
+        if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
+            return Err("Expected a regular skills lock file.".into());
+        }
+        match fs::read(path) {
             Ok(bytes) => {
-                let value: serde_json::Value = serde_json::from_slice(&bytes)
+                let mut value: serde_json::Value = serde_json::from_slice(&bytes)
                     .map_err(|e| format!("Cannot inspect lockfile: {e}"))?;
-                if value.get("version").is_some_and(|version| {
-                    if target.scope == "global" {
-                        version != 3
-                    } else {
-                        !matches!(version.as_u64(), Some(1 | 2))
-                    }
-                }) {
+                let version = value["version"].as_u64().ok_or("Invalid skills lock version.")?;
+                let global = target.scope == "global";
+                if !matches!(version, 1 | 2) && !(global && version == 3) {
                     return Err("Unsupported upstream lock schema version. Update checking was not started.".into());
+                }
+                let entries = value["skills"].as_object_mut().ok_or("Invalid skills lock.")?;
+                for record in entries.values_mut() {
+                    let fields = record.as_object_mut().ok_or("Invalid skill record.")?;
+                    // Upstream migrates global records in memory, and writes on mutation only.
+                    if global && version < 3 {
+                        fields.remove("contentHash");
+                        if !fields.get("skillFolderHash").is_some_and(|v| v.is_string()) {
+                            fields.insert("skillFolderHash".into(), "".into());
+                        }
+                    }
+                }
+                if global {
+                    value["version"] = 3.into();
                 }
                 Ok(value)
             }
@@ -1298,9 +1312,7 @@ fn parsed_source(engine: &Engine, source: &str) -> Result<ParsedSource, String> 
     }
     let parsed: ParsedSource =
         serde_json::from_str(&output.stdout).map_err(|_| "Unsupported source parser response.")?;
-    if parsed.skill_filter.as_ref().is_some_and(|s| {
-        s.is_empty() || s == "*" || s.starts_with('-') || s.chars().any(char::is_control)
-    }) {
+    if parsed.skill_filter.as_ref().is_some_and(|s| !explicit_skill_name(s)) {
         return Err(
             "Choose an explicit skill filter; wildcards are unavailable in source preview.".into(),
         );
@@ -1372,6 +1384,18 @@ fn clone_repository(engine: &Engine, location: &GitSource) -> Result<TemporaryDi
     command.args(["-c", "core.hooksPath=/dev/null", "clone", "--depth", "1"]);
     if engine.progress.is_some() {
         command.arg("--progress");
+    }
+    let pinned = location.reference.as_deref().filter(|s| is_commit(s));
+    if let Some(commit) = pinned {
+        let repo = temp.0.join("repo");
+        fs::create_dir(&repo).map_err(|e| e.to_string())?;
+        inspection_session::git(engine, &repo, &["init", "--quiet"])?;
+        inspection_session::git(engine, &repo, &["fetch", "--depth", "1", "--no-tags", "--", &location.url, commit])?;
+        inspection_session::git(engine, &repo, &["checkout", "--detach", "FETCH_HEAD"])?;
+        if !inspection_session::git(engine, &repo, &["rev-parse", "HEAD"])?.trim().eq_ignore_ascii_case(commit) {
+            return Err("Could not verify the requested Git commit.".into());
+        }
+        return Ok(temp);
     }
     if let Some(reference) = &location.reference {
         command.arg("--branch").arg(reference);
@@ -1534,7 +1558,15 @@ fn inspect_with_options(
         return downloads::inspect(engine, source, &parsed.url, include_internal);
     }
     if parsed.source_type == "well-known" {
-        return provider::inspect(engine, source, &parsed.url, include_internal);
+        let mut inspection = provider::inspect(engine, source, &parsed.url, include_internal)?;
+        if let Some(filter) = parsed.skill_filter {
+            inspection.skills.retain(|s| s.name.eq_ignore_ascii_case(&filter));
+            if inspection.skills.len() != 1 {
+                return Err("Website skill selector did not match one skill.".into());
+            }
+            inspection.skill_filter = Some(filter);
+        }
+        return Ok(inspection);
     }
     let local = Path::new(parsed.local_path.as_deref().unwrap_or(source));
     let temp;
@@ -1668,18 +1700,22 @@ pub struct Operation {
     #[serde(default)]
     removal_source: Option<String>,
 }
+// Match the pinned CLI's isSkillGlob. Bulk selectors bypass reviewed names.
+fn explicit_skill_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.contains(['*', '?', '[', ']', '{', '}'])
+        && !["!(", "+(", "@("].iter().any(|pattern| name.contains(pattern))
+        && !name.chars().any(char::is_control)
+}
+
 fn operation_args(engine: &Engine, operation: &Operation) -> Result<Vec<String>, String> {
     operation_args_with_agents(engine, operation, None)
 }
 fn operation_args_with_agents(engine: &Engine, operation: &Operation, agents: Option<&[Agent]>) -> Result<Vec<String>, String> {
     operation.target.directory(&engine.home)?;
     if operation.skills.is_empty()
-        || operation.skills.iter().any(|name| {
-            name.is_empty()
-                || name.starts_with('-')
-                || name == "*"
-                || name.chars().any(char::is_control)
-        })
+        || operation.skills.iter().any(|name| !explicit_skill_name(name))
     {
         return Err("Choose explicit skill names.".into());
     }
@@ -2439,13 +2475,9 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
             .skills
             .retain(|name| update_snapshots.get(name).is_some_and(Result::is_ok));
     }
-    // With no detected Agent, upstream update installs to every supported Agent.
-    // Keep the existing confirmed installations as the targets in that case.
-    let update_has_detected_agent = operation.action == "update"
-        && initial.agents.iter().any(|agent| agent.detected && agent.id != dsh::ID);
     let batch = if operation.action == "add"
         || operation.action == "update"
-            && update_has_detected_agent
+            && skill_sync::automatic_targets_match(&initial, &batch_operation.skills)
             && !batch_operation.skills.is_empty()
             && !skill_sync::has_relations(engine, &operation.skills)?
     {
@@ -2624,11 +2656,21 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
         let output = match &batch {
             Some(batch) => batch.output.clone(),
             None => {
-                let args = match skill_sync::update_args(engine, &single)? {
-                    Some(args) => args,
-                    None => operation_args_with_agents(engine, &single, Some(&before.agents))?,
-                };
-                engine.cli_with_internal(&args, &single.target, snapshot.as_ref().is_some_and(|snapshot| snapshot.internal))
+                if let Some(snapshot) = &snapshot {
+                    let entry = &before_lock["skills"][name];
+                    // Explicit add always writes. Preserve local edits on an unchanged source.
+                    if entry[revision_key(&single.target, entry)].as_str()
+                        .is_some_and(|hash| snapshot.hashes.iter().any(|candidate| candidate == hash))
+                    {
+                        Ok(ProcessResult { success: true, stdout: String::new(), stderr: String::new() })
+                    } else {
+                        skill_sync::update_args(engine, &single, &before, entry)
+                            .and_then(|args| engine.cli_with_internal(&args, &single.target, snapshot.internal))
+                    }
+                } else {
+                    let args = operation_args_with_agents(engine, &single, Some(&before.agents))?;
+                    engine.cli(&args, &single.target)
+                }
             }
         };
         let observed = batch.as_ref().map(|batch| batch.observed.clone())
@@ -2787,15 +2829,19 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                             }),
                             "update" => snapshot.as_ref().is_some_and(|snapshot| {
                                 let lock = after_lock.as_ref().ok();
-                                let hash_key =
-                                    if before_lock["skills"][name]["sourceType"] == "well-known" {
-                                        "wellKnownDigest"
-                                    } else if operation.target.scope == "global" {
-                                        "skillFolderHash"
-                                    } else {
-                                        "computedHash"
-                                    };
+                                let old = &before_lock["skills"][name];
+                                let hash_key = revision_key(&operation.target, old);
                                 targets_preserved
+                                    && records.iter().all(|current| before.skills.iter().any(|previous|
+                                        previous.name == *name && previous.path == current.path
+                                        && current.cli_agents.iter().all(|id| previous.cli_agents.contains(id))))
+                                    && lock.is_some_and(|lock| {
+                                        let updated = &lock["skills"][name];
+                                        updated["skillName"] == old["skillName"]
+                                            && updated["ref"] == old["ref"]
+                                            && (old["skillPath"].is_null() || updated["skillPath"] == old["skillPath"])
+                                            && (old["commit"].is_null() || updated["commit"].as_str().is_some_and(is_commit))
+                                    })
                                     && (!has_eve
                                         || snapshot.signature.as_ref().is_none_or(|signature| {
                                             eve::update_matches(
@@ -3089,6 +3135,21 @@ impl SourceCache {
         Ok(checkout)
     }
 }
+fn is_commit(value: &str) -> bool {
+    value.len() == 40 && value.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+// Only restoration and local Diff use a commit. Update discovery follows ref.
+fn installed_source(entry: &serde_json::Value) -> Result<std::borrow::Cow<'_, serde_json::Value>, String> {
+    if entry["commit"].is_null() {
+        return Ok(std::borrow::Cow::Borrowed(entry));
+    }
+    let commit = entry["commit"].as_str().filter(|s| is_commit(s)).ok_or("Invalid recorded Git commit.")?;
+    let mut pinned = entry.clone();
+    pinned["ref"] = commit.into();
+    Ok(std::borrow::Cow::Owned(pinned))
+}
+
 fn source_document(
     engine: &Engine,
     entry: &serde_json::Value,
@@ -3111,6 +3172,9 @@ fn source_document(
         .as_ref()
         .map_err(Clone::clone)?;
     let mut location = location.clone();
+    if entry["ref"].as_str().is_some_and(|r| r.is_empty() || r.starts_with('-') || r.chars().any(char::is_control)) {
+        return Err("Invalid locked Git reference.".into());
+    }
     location.reference = entry["ref"]
         .as_str()
         .map(str::to_owned)
@@ -3140,6 +3204,35 @@ fn prefetch_source_documents<'a>(
     }
 }
 
+// The upstream formatter rewrites only the top-level SKILL.md of an alias.
+fn renamed_document(engine: &Engine, folder: &Path, name: &str, signature: Option<&[u8]>) -> Result<(Vec<u8>, String), String> {
+    if restoration::folder_name(name) != name || name.is_empty() {
+        return Err("Invalid installed skill alias.".into());
+    }
+    let mut files = document_diff::files(signature.ok_or("Cannot verify the renamed skill.")?)?;
+    let result = run_process(engine.command(&engine.node, &engine.home)
+        .arg(engine.resources.join("inspect-skill-documents.mjs"))
+        .arg("--renamed").arg(folder).arg(name))?;
+    if !result.success {
+        return Err("Cannot verify the renamed skill document.".into());
+    }
+    #[derive(Deserialize)]
+    struct Renamed { content: String, hash: String }
+    let renamed: Renamed = serde_json::from_str(&result.stdout).map_err(|e| e.to_string())?;
+    *files.get_mut("SKILL.md").ok_or("Missing renamed skill document.")? = renamed.content.into_bytes();
+    // Match visit_signature's directory traversal order (by component).
+    let mut files: Vec<_> = files.into_iter().collect();
+    files.sort_by(|a, b| Path::new(&a.0).cmp(Path::new(&b.0)));
+    let mut result = Vec::new();
+    for (name, bytes) in files {
+        for field in [name.as_bytes(), bytes.as_slice()] {
+            result.extend_from_slice(&(field.len() as u64).to_le_bytes());
+            result.extend_from_slice(field);
+        }
+    }
+    Ok((result, renamed.hash))
+}
+
 fn source_snapshot_from_entry(
     engine: &Engine,
     target: &Target,
@@ -3161,7 +3254,8 @@ fn source_snapshot_from_entry(
     };
     let metadata = metadata
         .ok_or("Source document could not be inspected.")?;
-    if metadata.name.as_deref() != Some(name) {
+    let source_name = entry["skillName"].as_str().unwrap_or(name);
+    if metadata.name.as_deref() != Some(source_name) {
         return Err("The recorded source skill was removed or renamed. Inspect the source before reinstalling.".into());
     }
     let mut hashes = vec![metadata
@@ -3170,6 +3264,14 @@ fn source_snapshot_from_entry(
         .ok_or("Source exceeds verification limits.")?];
     if let Some(legacy) = &metadata.legacy_hash {
         hashes.push(legacy.clone());
+    }
+    let mut signature = source_install_signature(&folder);
+    if source_name != name {
+        let (renamed, hash) = renamed_document(engine, &folder, name, signature.as_deref())?;
+        signature = Some(renamed);
+        if target.scope == "project" {
+            hashes = vec![hash];
+        }
     }
     if target.scope == "global" && entry["sourceType"] == "github" {
         let relative = folder
@@ -3208,7 +3310,7 @@ fn source_snapshot_from_entry(
     }
     Ok(SourceSnapshot {
         internal: metadata.internal,
-        signature: source_install_signature(&folder),
+        signature,
         hashes,
     })
 }
@@ -3233,6 +3335,15 @@ fn can_check_skill_source(inventory: &Inventory, skill: &Skill) -> bool {
             .all(|record| record.source == skill.source && record.updateable)
 }
 
+fn revision_key(target: &Target, entry: &serde_json::Value) -> &'static str {
+    if entry["sourceType"] == "well-known" {
+        "wellKnownDigest"
+    } else if target.scope == "global" {
+        "skillFolderHash"
+    } else {
+        "computedHash"
+    }
+}
 fn check_skill_update(
     engine: &Engine,
     target: &Target,
@@ -3247,13 +3358,7 @@ fn check_skill_update(
         }
     }
     let entry = &lock["skills"][&skill.name];
-    let current_revision = entry[if entry["sourceType"] == "well-known" {
-        "wellKnownDigest"
-    } else if target.scope == "global" {
-        "skillFolderHash"
-    } else {
-        "computedHash"
-    }]
+    let current_revision = entry[revision_key(target, entry)]
     .as_str()
     .map(str::to_owned);
     let mut latest_revision = None;

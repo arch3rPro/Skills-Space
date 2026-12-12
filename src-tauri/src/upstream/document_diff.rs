@@ -79,7 +79,7 @@ fn inspected(
         .find_map(|key| entry[*key].as_str())
         .ok_or("No installed source version was recorded.")?
         .to_owned();
-    let source = source_snapshot_from_entry(engine, target, &skill.name, entry, &mut SourceCache::default())?;
+    let source = source_snapshot_from_entry(engine, target, &skill.name, installed_source(entry)?.as_ref(), &mut SourceCache::default())?;
     if !source.hashes.contains(&version) {
         return Err("The recorded source version is unavailable; the latest version cannot represent local edits.".into());
     }

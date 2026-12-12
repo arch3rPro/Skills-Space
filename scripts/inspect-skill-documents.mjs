@@ -125,7 +125,10 @@ export async function inspectDocuments(paths, metadataOnly = false, memoize = fa
 
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] === "--hash-file") {
+  if (process.argv[2] === "--renamed") {
+    const { hashes } = await loadParsers();
+    console.log(JSON.stringify(await hashes(process.argv[3], process.argv[4])));
+  } else if (process.argv[2] === "--hash-file") {
     console.log(await hashFile(process.argv[3]));
   } else {
     const metadataOnly = process.argv.includes("--metadata-only");

@@ -7,14 +7,15 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const packagePath = process.argv[6] || fileURLToPath(new URL("./skills/package.json", import.meta.url));
-const { parse } = createRequire(packagePath)("yaml");
+const { parse, stringify } = createRequire(packagePath)("yaml");
 
 try {
 const { block, cli, diagnostics, isDiagnostic, metadata } = await readUpstream(packagePath);
 const functions = metadata()
   + block("function isRecord$1(", "async function hasSkillMd(")
   + block("const EXCLUDE_FILES =", "async function computeSkillFolderHash(")
-  + block("const ZIP_LOCAL_FILE_HEADER =", "const DISCOVERY_SCHEMA_V2 =")
+  + block("const ZIP_LOCAL_FILE_HEADER =", "const DEFAULT_DOWNLOAD_MAX_BYTES =")
+  + block("function getSkillsShPackPath(", "const SKILLS_SH_CONFIG_FILE =")
   + block("const DISCOVERY_SCHEMA_V2 =", "const wellKnownProvider =");
 function safeUrl(input) {
   const u=new URL(input);
@@ -54,8 +55,8 @@ async function boundedFetch(input,options={}) {
     throw new Error("Too many download redirects.");
   } catch(error) { failures.push(`${String(error)}${error.cause?.code ? ` (${error.cause.code})` : ""}`);throw error; }
 }
-const contract=runInNewContext(functions+block("async function checkWellKnownForUpdates(baseUrl, items) {","function printNewSkills(", cli)+"\nconst wellKnownProvider=new WellKnownProvider(); ({provider:wellKnownProvider,digest:computeWellKnownSkillDigest,hash:hashSkillFiles,excluded:isExcludedPath,internal:isInternalSkill,check:checkWellKnownForUpdates});",{
-  URL,AbortSignal,Buffer,TextDecoder,Uint8Array,parse,crc32,diagnostics,isDiagnostic,createHash,fetch:boundedFetch,createHash$1:createHash,
+const contract=runInNewContext(functions+block("function sourceNameOf(item)","function printNewSkills(", cli)+"\nconst wellKnownProvider=new WellKnownProvider(); ({provider:wellKnownProvider,setFrontmatterName,digest:computeWellKnownSkillDigest,hash:hashSkillFiles,excluded:isExcludedPath,internal:isInternalSkill,check:checkWellKnownForUpdates});",{
+  URL,AbortSignal,Buffer,TextEncoder,TextDecoder,Uint8Array,parse,stringify,crc32,diagnostics,isDiagnostic,createHash,fetch:boundedFetch,createHash$1:createHash,
   gunzipSync:(bytes)=>gunzipSync(bytes,{maxOutputLength:1024*1024}),
   inflateRawSync:(bytes)=>inflateRawSync(bytes,{maxOutputLength:1024*1024}),
 },{timeout:1000});
@@ -108,6 +109,8 @@ if(process.argv[3]==="--document") {
   if(!selected?.length) throw new Error((candidates.length ? "An index was found, but no complete skill download could be verified. Check the files, digest and document format. " : "No complete well-known skill index was found. Standalone download URLs require an upstream-supported index. ") + failures.slice(0,8).join("; "));
   let total=0,fileTotal=0;const names=new Set();const result=[];
   for(const skill of selected) {
+    const alias = process.argv[3] === "--alias" && skill.installName === process.argv[4] ? process.argv[5] : null;
+    if(process.argv[3] === "--alias" && !alias) continue;
     if(skill.name!==skill.installName) throw new Error("Index installation name differs from document name; this identity requires further GUI support.");
     if(names.has(skill.installName.toLowerCase())) throw new Error("Duplicate provider installation names.");
     names.add(skill.installName.toLowerCase());
@@ -115,7 +118,9 @@ if(process.argv[3]==="--document") {
     for(const [path,content] of skill.files) {
       if(provider.normalizeArchivePath(path)!==path||path.split("/").some(p=>[".git","node_modules"].includes(p))||normalized.has(path.toLowerCase())) throw new Error("Unsafe or ambiguous download file path.");
       normalized.add(path.toLowerCase());
-      const bytes=typeof content==="string"?Buffer.from(content):Buffer.from(content);
+      const bytes=alias && path === "SKILL.md"
+        ? Buffer.from(contract.setFrontmatterName(Buffer.from(content).toString(), alias))
+        : Buffer.from(content);
       total+=bytes.length;
       if(++fileTotal>2000) throw new Error("Provider file count exceeds limits.");
       if(total>512*1024||files.length>=200) throw new Error("Provider content exceeds preview limits.");
@@ -128,7 +133,7 @@ if(process.argv[3]==="--document") {
     for(const [path,bytes] of [...files].sort((a,b)=>a[0].localeCompare(b[0]))) hash.update(path).update(bytes);
     const selectionHash=hash.digest("hex");
     const fingerprint=contract.hash(files.filter(([path])=>!contract.excluded(path)).map(([path,content])=>({path,content})));
-    result.push({sourceIdentifier:provider.getSourceIdentifier(source),name:skill.installName,description:skill.description,content:skill.content,
+    result.push({sourceIdentifier:provider.getSourceIdentifier(source),name:alias ?? skill.installName,description:skill.description,content:alias ? contract.setFrontmatterName(skill.content,alias) : skill.content,
       internal:contract.internal(skill.metadata),sourceUrl:skill.sourceUrl,fingerprint,digest:contract.digest(skill),
       selectionFingerprint:JSON.stringify([selectionHash,skill.sourceUrl,skill.indexEntry]),
       files:files.map(([path,bytes])=>[path,bytes.toString("hex")])});

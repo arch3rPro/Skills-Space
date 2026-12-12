@@ -75,7 +75,7 @@ pub(super) fn release(engine: &Engine, id: &str) -> Result<(), String> {
     }
     Ok(())
 }
-fn git(engine: &Engine, root: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn git(engine: &Engine, root: &Path, args: &[&str]) -> Result<String, String> {
     let result = run_process_with_progress(
         engine
             .command(Path::new("git"), root)
@@ -100,6 +100,13 @@ pub(super) fn refresh(
     engine.report_installation("checking", 0, 0);
     // Resolve exact branch/tag names, with the same branch-before-tag preference as clone --branch.
     let reference = location.reference.as_deref();
+    if let Some(commit) = reference.filter(|r| is_commit(r)) {
+        return if git(engine, checkout, &["rev-parse", "HEAD"])?.trim().eq_ignore_ascii_case(commit) {
+            Ok(())
+        } else {
+            Err("Checked out commit changed. Inspect the source again.".into())
+        };
+    }
     let patterns = reference
         .map(|r| {
             vec![
