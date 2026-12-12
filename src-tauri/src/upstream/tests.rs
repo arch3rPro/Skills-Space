@@ -271,6 +271,7 @@ pub(super) fn addition(source: &Path, target: Target, copy: bool) -> Operation {
         skills: vec!["fixture-skill".into()],
         agents: vec!["codex".into(), "claude-code".into()],
         copy,
+        update_selection: None,
         source_hashes: None,
         include_internal: false,
         removals: None,
@@ -498,6 +499,7 @@ fn real_explicit_internal_selection_installs_only_selected_skills_in_both_scopes
         let remove = Operation {
             action: "remove".into(),
             include_internal: false,
+            update_selection: None,
             source_hashes: None,
             ..operation
         };
@@ -1388,6 +1390,7 @@ fn same_name_agent_installations_keep_distinct_identity_and_block_name_mutation(
         skills: vec!["same-name".into()],
         agents: vec!["codex".into()],
         copy: false,
+        update_selection: None,
         source_hashes: None,
         include_internal: false,
         removals: None,
@@ -1992,6 +1995,7 @@ fn real_https_git_source_lifecycle() {
         skills: vec![name.clone()],
         agents: vec!["codex".into()],
         copy: false,
+        update_selection: None,
         source_hashes: None,
         include_internal: false,
         removals: None,
@@ -2126,12 +2130,23 @@ fn unavailable_source_is_retried_only_on_a_new_check() {
     .is_ok());
 }
 
+pub(super) fn reviewed_update(status: &UpdateStatus, paths: Vec<String>) -> BTreeMap<String, update_scope::Selection> {
+    assert_eq!(status.status, "available", "{}", status.message);
+    BTreeMap::from([(status.skill.clone(), update_scope::Selection {
+        installation: status.installation.clone().unwrap(),
+        targets: status.targets.clone().unwrap(),
+        paths,
+        latest_revision: status.latest_revision.clone().unwrap(),
+        latest_commit: status.latest_commit.clone(),
+    })])
+}
+
 #[test]
 fn independent_sources_keep_update_results_ordered_and_read_only() {
     let fixture = TemporaryDirectory::new().unwrap();
     let home = fixture.0.join("home");
     fs::create_dir_all(home.join(".codex")).unwrap();
-    let engine = engine(&home);
+    let mut engine = engine(&home);
     let names = ["a-current", "z-updated"];
     let mut config = String::new();
     for name in names {
@@ -2147,7 +2162,7 @@ fn independent_sources_keep_update_results_ordered_and_read_only() {
             .success
         );
         git_commit(&engine, &repo, "initial");
-        let url = format!("https://skills-fixture.invalid/{name}/repo.git");
+        let url = format!("https://{name}.invalid/team/repo.git");
         config.push_str(&format!(
             "[url \"{}\"]\n    insteadOf = {url}\n",
             crate::upstream::tests::file_url(&repo)
@@ -2178,6 +2193,64 @@ fn independent_sources_keep_update_results_ordered_and_read_only() {
     );
     assert_eq!(engine.lock(&global()).unwrap(), before_lock);
     assert!(!home.join(".agents/skills/z-updated/version.txt").exists());
+
+    let trace = fixture.0.join("selected.log");
+    engine.test_trace = Some(trace.clone());
+    let scope = global();
+    let inventory = engine.inventory(&scope).unwrap();
+    let skill = inventory.skills.iter().find(|s| s.name == "z-updated").unwrap();
+    let ids = BTreeSet::from([skill.update_origin.as_ref().unwrap().id.clone()]);
+    assert!(check_selected_updates(&engine, &scope, Some(&BTreeSet::new())).unwrap().is_empty());
+    let checked = check_selected_updates(&engine, &scope, Some(&ids)).unwrap();
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0].skill, skill.name);
+    let log = fs::read_to_string(&trace).unwrap();
+    assert!(log.contains("z-updated.invalid/team/repo.git"));
+    assert!(!log.contains("a-current.invalid/team/repo.git"));
+    assert_eq!(engine.lock(&scope).unwrap(), before_lock);
+    let mut op = addition(&updated, scope.clone(), false);
+    op.action = "update".into();
+    op.skills = vec![skill.name.clone()];
+    op.agents.clear();
+    op.source = None;
+    op.update_selection = Some(reviewed_update(&checked[0], vec![skill.path.clone()]));
+    let lock_path = engine.lock_path(&scope).unwrap();
+    let lock_bytes = fs::read(&lock_path).unwrap();
+    let mut switched = before_lock.clone();
+    switched["skills"][&skill.name]["sourceUrl"] = "https://a-current.invalid/team/repo.git".into();
+    fs::write(&lock_path, serde_json::to_vec(&switched).unwrap()).unwrap();
+    assert!(check_selected_updates(&engine, &scope, Some(&ids)).is_err());
+    assert!(apply(&engine, &op).is_err());
+    fs::write(&lock_path, lock_bytes).unwrap();
+    let path = Path::new(&skill.path);
+    fs::write(path.join("local-edit.txt"), "after preview").unwrap();
+    assert!(apply(&engine, &op).is_err());
+    assert!(!path.join("version.txt").exists());
+    fs::remove_file(path.join("local-edit.txt")).unwrap();
+
+    // The source moved after confirmation. Reject that version even though the skill name still matches.
+    fs::write(updated.join("skills/z-updated/version.txt"), "newer").unwrap();
+    git_commit(&engine, &updated, "changed after preview");
+    let stale = apply(&engine, &op).unwrap();
+    assert_eq!(stale.items[0].status, "failed");
+    assert!(!path.join("version.txt").exists());
+    assert_eq!(engine.lock(&scope).unwrap(), before_lock);
+
+    let copy = home.join(".claude/skills/z-updated");
+    fs::create_dir_all(&copy).unwrap();
+    fs::copy(path.join("SKILL.md"), copy.join("SKILL.md")).unwrap();
+    assert!(apply(&engine, &op).is_err());
+    let checked = check_selected_updates(&engine, &scope, Some(&ids)).unwrap();
+    op.update_selection = Some(reviewed_update(&checked[0], vec![skill.path.clone()]));
+    let independent = tree_digest(&copy);
+    let other = tree_digest(&home.join(".agents/skills/a-current"));
+    let result = apply(&engine, &op).unwrap();
+    assert_eq!(result.items[0].status, "complete", "{}", result.logs);
+    assert_eq!(fs::read_to_string(path.join("version.txt")).unwrap(), "newer");
+    assert_eq!(tree_digest(&copy), independent);
+    assert_eq!(tree_digest(&home.join(".agents/skills/a-current")), other);
+    assert_eq!(engine.lock(&scope).unwrap()["skills"]["a-current"], before_lock["skills"]["a-current"]);
+    assert!(!fs::read_to_string(trace).unwrap().contains("a-current.invalid/team/repo.git"));
 }
 
 #[test]
@@ -2649,6 +2722,34 @@ fn confirmed_batch_updates_submit_once_including_modified_peers_in_both_scopes()
             assert_eq!(fs::read_to_string(path(name)).unwrap(), "three");
         }
         assert_eq!(fs::read_to_string(path("batch-protected")).unwrap(), "local only");
+        assert!(!root.join(".claude/skills").exists());
+
+        // All four skills now have updates in the selected repository. Confirm only two.
+        for name in names {
+            fs::write(repo.join("skills").join(name).join("version.txt"), "four").unwrap();
+        }
+        git_commit(&engine, &repo, "all changed");
+        let installed = engine.inventory(&target).unwrap();
+        let ids = installed.skills.iter().map(|s| s.update_origin.as_ref().unwrap().id.clone()).collect();
+        let checked = check_selected_updates(&engine, &target, Some(&ids)).unwrap();
+        assert_eq!(checked.iter().filter(|s| s.status == "available").count(), 4);
+        let before = engine.lock(&target).unwrap();
+        update.skills = vec!["batch-a".into(), "batch-b".into()];
+        update.update_selection = Some(checked.iter().filter(|s| update.skills.contains(&s.skill))
+            .flat_map(|s| reviewed_update(s, vec![path(&s.skill).parent().unwrap().to_string_lossy().into_owned()])).collect());
+        let result = apply(&engine, &update).unwrap();
+        assert_eq!(result.items.len(), 2);
+        assert!(result.items.iter().all(|i| i.status == "complete"), "{} {:?}", result.logs,
+            result.items.iter().map(|i| &i.message).collect::<Vec<_>>());
+        let after = engine.lock(&target).unwrap();
+        for name in &names[..2] {
+            assert_eq!(fs::read_to_string(path(name)).unwrap(), "four");
+        }
+        for name in &names[2..] {
+            assert_eq!(before["skills"][*name], after["skills"][*name]);
+        }
+        assert_eq!(fs::read_to_string(path("batch-protected")).unwrap(), "local only");
+        assert_eq!(fs::read_to_string(path("untouched")).unwrap(), "one");
         assert!(!root.join(".claude/skills").exists());
     }
 }

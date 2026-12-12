@@ -238,6 +238,7 @@ pub(super) fn augment_observed(
             // A new row was not recognized by the CLI inventory; keep its lifecycle read-only.
             state.cli_addressable = false;
             inventory.skills.push(Skill {
+                update_origin: None,
                 source_type: None,
                 plugin_name: None,
                 name: name.into(),

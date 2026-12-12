@@ -107,6 +107,7 @@ pub(super) fn augment_observed(
             skill.hermes_state = Some(state);
         } else {
             inventory.skills.push(Skill {
+                update_origin: None,
                 name: state.name.clone(),
                 path: state.path.clone(),
                 description: state.description.clone(),

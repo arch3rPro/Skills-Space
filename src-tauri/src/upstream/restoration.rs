@@ -13,6 +13,7 @@ pub struct RestorePath {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RestoreItem {
+    commit: Option<String>,
     skill: String,
     source: String,
     source_type: String,
@@ -345,6 +346,51 @@ fn display_source(value: &str) -> String {
         value.into()
     }
 }
+pub(super) fn local_snapshot(
+    engine: &Engine, target: &Target, name: &str, entry: &serde_json::Value,
+) -> Result<SourceSnapshot, String> {
+    let source = entry["sourceUrl"].as_str().or_else(|| entry["source"].as_str()).ok_or("Unknown local source.")?;
+    if entry["ref"].as_str().is_some() {
+        return Err("A local source with a Git ref cannot be reliably restored.".into());
+    }
+    let project = target.directory(&engine.home)?;
+    let root = if Path::new(source).is_absolute() {
+        PathBuf::from(source)
+    } else {
+        project.join(source)
+    };
+    let folder = entry["skillPath"]
+        .as_str()
+        .map(|s| {
+            s.strip_suffix("/SKILL.md")
+                .or_else(|| s.strip_suffix("SKILL.md"))
+                .unwrap_or(s)
+                .trim_end_matches('/')
+        })
+        .unwrap_or("");
+    let path = if folder.is_empty() || source.ends_with(".git") {
+        fs::canonicalize(&root).map_err(|e| e.to_string())?
+    } else {
+        contained_path(&fs::canonicalize(&root).map_err(|e| e.to_string())?, folder)?
+    };
+    let original = entry["skillName"].as_str().unwrap_or(name);
+    let preview = inspect(engine, &path.to_string_lossy())?;
+    let skill = preview
+        .skills
+        .into_iter()
+        .find(|s| s.name == original)
+        .ok_or("Recorded local skill is missing, hidden or renamed.")?;
+    if original != name {
+        let (signature, hash) = renamed_document(engine, &path.join(&skill.path), name, skill.signature.as_deref())?;
+        return Ok(SourceSnapshot { commit: None, internal: false, signature: Some(signature), hashes: vec![hash] });
+    }
+    Ok(SourceSnapshot {
+        commit: None,
+        internal: false,
+        signature: Some(skill.signature.ok_or("Local source exceeds verification limits.")?),
+        hashes: vec![skill.fingerprint.ok_or("Local source exceeds verification limits.")?],
+    })
+}
 fn entry_snapshot(
     engine: &Engine,
     target: &Target,
@@ -372,6 +418,7 @@ fn entry_snapshot(
             .find(|skill| skill.name == name)
             .ok_or("Recorded download skill is missing or renamed.")?;
         return Ok(SourceSnapshot {
+            commit: None,
             internal: skill.internal,
             signature: skill.signature,
             hashes: vec![skill
@@ -389,53 +436,6 @@ fn entry_snapshot(
             "Generic Git/GitLab lock entry is missing sourceUrl; upstream cannot restore it."
                 .into(),
         );
-    }
-    if entry["sourceType"] == "local" {
-        if entry["ref"].as_str().is_some() {
-            return Err("A local source with a Git ref cannot be reliably restored.".into());
-        }
-        let project = target.directory(&engine.home)?;
-        let root = if Path::new(source).is_absolute() {
-            PathBuf::from(source)
-        } else {
-            project.join(source)
-        };
-        let folder = entry["skillPath"]
-            .as_str()
-            .map(|s| {
-                s.strip_suffix("/SKILL.md")
-                    .or_else(|| s.strip_suffix("SKILL.md"))
-                    .unwrap_or(s)
-                    .trim_end_matches('/')
-            })
-            .unwrap_or("");
-        let path = if folder.is_empty() || source.ends_with(".git") {
-            fs::canonicalize(&root).map_err(|e| e.to_string())?
-        } else {
-            contained_path(&fs::canonicalize(&root).map_err(|e| e.to_string())?, folder)?
-        };
-        let original = entry["skillName"].as_str().unwrap_or(name);
-        let preview = inspect(engine, &path.to_string_lossy())?;
-        let skill = preview
-            .skills
-            .into_iter()
-            .find(|s| s.name == original)
-            .ok_or("Recorded local skill is missing, hidden or renamed.")?;
-        if original != name {
-            let (signature, hash) = renamed_document(engine, &path.join(&skill.path), name, skill.signature.as_deref())?;
-            return Ok(SourceSnapshot { internal: false, signature: Some(signature), hashes: vec![hash] });
-        }
-        return Ok(SourceSnapshot {
-            internal: false,
-            signature: Some(
-                skill
-                    .signature
-                    .ok_or("Local source exceeds verification limits.")?,
-            ),
-            hashes: vec![skill
-                .fingerprint
-                .ok_or("Local source exceeds verification limits.")?],
-        });
     }
     source_snapshot_from_entry(engine, target, name, installed_source(entry)?.as_ref(), cache)
 }
@@ -502,22 +502,11 @@ fn prepare_cached(
             && !e["subagents"].is_array()
             && !e["pluginName"].is_string()
     }) {
-        if let Some(source) = entry["sourceUrl"]
-            .as_str()
-            .or_else(|| entry["source"].as_str())
-        {
-            if matches!(entry["sourceType"].as_str(), Some("git" | "gitlab"))
-                && entry["sourceUrl"].as_str().is_none()
-                && !source.contains(':')
-                && !source.starts_with('.')
-                && !source.starts_with('/')
-            {
-                continue;
-            }
+        if let Some(source) = update_scope::git_address(entry) {
             let location = cache
                 .locations
-                .entry(source.into())
-                .or_insert_with(|| parsed_git_location(&parsed_source(engine, source)?));
+                .entry(source.clone())
+                .or_insert_with(|| parsed_git_location(&parsed_source(engine, &source)?));
             if let Ok(location) = location {
                 let mut location = location.clone();
                 location.reference = installed_source(entry)?["ref"]
@@ -587,6 +576,7 @@ fn prepare_cached(
             }
         }
         items.push(RestoreItem {
+            commit: expected.get(name).and_then(|snapshot| snapshot.commit.clone()),
             skill: name.into(),
             source: display_source(entry["source"].as_str().unwrap_or("unknown")),
             source_type: entry["sourceType"].as_str().unwrap_or("unknown").into(),
@@ -633,6 +623,7 @@ fn prepare_cached(
             let action = "restore";
             let snapshot = source_install_signature(&path)
                 .map(|signature| SourceSnapshot {
+                    commit: None,
                     internal: false,
                     signature: Some(signature),
                     hashes: vec![hash],
@@ -762,6 +753,7 @@ fn reviewed(
                 .find(|i| i.0 == item.skill)
                 .ok_or("Dependency skill is missing.")?;
             SourceSnapshot {
+                commit: None,
                 internal: false,
                 signature: source_install_signature(path),
                 hashes: vec![hash.clone()],
@@ -1381,6 +1373,22 @@ mod tests {
             fs::read(source_path.join("SKILL.md")).unwrap(),
             fs::read(project.join(".agents/skills/local-skill/SKILL.md")).unwrap()
         );
+        let skill = &inventory.skills[0];
+        let ids = BTreeSet::from([skill.update_origin.as_ref().unwrap().id.clone()]);
+        let old = check_selected_updates(&engine, &t, Some(&ids)).unwrap();
+        assert_eq!(old[0].status, "current", "{}", old[0].message);
+        fs::write(source_path.join("version.txt"), "second").unwrap();
+        let change = check_selected_updates(&engine, &t, Some(&ids)).unwrap();
+        let mut op = crate::upstream::tests::addition(&source_path, t.clone(), false);
+        op.source = None;
+        op.action = "update".into();
+        op.skills = vec![skill.name.clone()];
+        op.agents.clear();
+        op.update_selection = Some(crate::upstream::tests::reviewed_update(&change[0], vec![skill.path.clone()]));
+        let result = apply(&engine, &op).unwrap();
+        assert_eq!(result.items[0].status, "complete", "{} {}", result.items[0].message, result.logs);
+        assert_eq!(fs::read_to_string(project.join(".agents/skills/local-skill/version.txt")).unwrap(), "second");
+        assert_eq!(engine.lock(&t).unwrap()["skills"]["local-skill"]["source"], portable);
     }
     #[test]
     fn real_restore_preserves_eve_content_without_standard_name_metadata() {
@@ -1591,14 +1599,18 @@ mod tests {
         commit(&engine, &repo);
         let plan = prepare(&engine, &t).unwrap().plan;
         assert_eq!(plan.items[0].issue, None);
+        assert_eq!(plan.items[0].commit.as_deref(), locked["skills"]["alternate"]["commit"].as_str());
         let restored = restore(&engine, &plan).unwrap();
         assert_eq!(restored.items[0].status, "complete", "{}", restored.logs);
         assert_eq!(read(), original);
         assert_eq!(engine.lock(&t).unwrap(), locked);
-        assert_eq!(check_updates(&engine, &t).unwrap()[0].status, "available");
+        let checks = check_updates(&engine, &t).unwrap();
+        assert_eq!(checks[0].status, "available");
+        assert_ne!(checks[0].latest_commit, plan.items[0].commit);
         fs::create_dir_all(home.join(".claude")).unwrap();
         let mut op = crate::upstream::tests::addition(Path::new(url), t.clone(), false);
         op.skills = vec!["alternate".into()];
+        op.update_selection = Some(crate::upstream::tests::reviewed_update(&checks[0], vec![plan.items[0].path.clone()]));
         op.source = None;
         op.agents.clear();
         op.action = "update".into();
@@ -1615,6 +1627,7 @@ mod tests {
         fs::create_dir_all(home.join(".codex")).unwrap();
         op.agents = vec!["universal".into()];
         op.action = "remove".into();
+        op.update_selection = None;
         let removed = apply(&engine, &op).unwrap();
         assert_eq!(removed.items[0].status, "complete", "{}", removed.logs);
         assert!(!folder.exists());

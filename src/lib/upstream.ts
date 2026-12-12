@@ -1,10 +1,11 @@
+import type { UpdateChange, UpdateOrigin, UpdateSelection } from "./skill-updates";
 import type { CodexSkillState, CodexSnapshot } from "./codex";
 import type { HermesSkillState, HermesSettings } from "./hermes";
 import type { DshSkillState, DshSnapshot } from "./dsh";
 import type { PiSkillState, PiSettings } from "./pi";
 export type Target = { host: "local"; scope: "global" | "project"; projectPath: string | null };
 export type Agent = { id: string; name: string; path: string; directoryExists: boolean; detected: boolean; installationStatus: "confirmed" | "configurationOnly" | "notFound"; installationEvidence: string | null; sharedDirectory: boolean; additionalPaths: string[]; subagents?: string[] };
-export type InstalledSkill = { codexState?: CodexSkillState | null; hermesState?: HermesSkillState | null; dshState?: DshSkillState | null; shared?: boolean; name: string; path: string; agents: string[]; source: string | null; sourceUrl: string | null; description: string; issue?: string | null; updateable?: boolean; installSource?: string | null; sourceType?: string | null; pluginName?: string | null; eveLocations?: string[]; cliManaged?: boolean; cliAgents?: string[]; hermesOrigin?: "builtin" | "external" | "local" | null; piState?: PiSkillState | null };
+export type InstalledSkill = { updateOrigin?: UpdateOrigin | null; codexState?: CodexSkillState | null; hermesState?: HermesSkillState | null; dshState?: DshSkillState | null; shared?: boolean; name: string; path: string; agents: string[]; source: string | null; sourceUrl: string | null; description: string; issue?: string | null; updateable?: boolean; installSource?: string | null; sourceType?: string | null; pluginName?: string | null; eveLocations?: string[]; cliManaged?: boolean; cliAgents?: string[]; hermesOrigin?: "builtin" | "external" | "local" | null; piState?: PiSkillState | null };
 export type Inventory = { version: string; agents: Agent[]; skills: InstalledSkill[]; warnings: string[]; dsh?: DshSnapshot | null; codex?: CodexSnapshot | null; pi?: PiSettings | null; hermes?: HermesSettings | null };
 export type Inspection = { sessionId?: string; source: string; provider: boolean; skillFilter: string | null; skills: Array<{ name: string; path: string; description: string; content: string; internal: boolean; downloadUrl: string | null; fileCount: number | null; pluginName: string | null; selectionFingerprint: string | null; fingerprint: string | null }>; warnings: string[] };
 export type SyncOrigin = { target: Target; path: string; name: string };
@@ -13,9 +14,9 @@ export type SkillSyncReview = { inspection: Inspection; sourceRevision: string |
 export type RemovalPath = { path: string; kind: "shared" | "link" | "copy"; agents: string[]; selected: boolean; linkTarget: string | null };
 export type RemovalPlan = { skill: string; agents: string[]; paths: RemovalPath[]; shared: boolean; cleanupPossible: boolean; lockPresent: boolean };
 export type RemovalReport = { paths: Array<Omit<RemovalPath, "linkTarget"> & { outcome: "removed" | "retained" | "broken" | "changed" | "unknown" }>; lock: "removed" | "retained" | "absent" | "changed" | "unknown"; unrelatedPreserved: boolean };
-export type Operation = { dshContextKey?: string | null; syncOrigin?: SyncOrigin; inspectionSession?: string; target: Target; action: "add" | "remove" | "update"; source: string | null; skills: string[]; agents: string[]; copy: boolean; includeInternal?: boolean; eveSubagents?: string[]; sourceHashes?: Record<string, string | null>; removals?: RemovalPlan[]; removalSource?: string | null };
+export type Operation = { updateSelection?: Record<string, UpdateSelection>; dshContextKey?: string | null; syncOrigin?: SyncOrigin; inspectionSession?: string; target: Target; action: "add" | "remove" | "update"; source: string | null; skills: string[]; agents: string[]; copy: boolean; includeInternal?: boolean; eveSubagents?: string[]; sourceHashes?: Record<string, string | null>; removals?: RemovalPlan[]; removalSource?: string | null };
 export type OperationResult = { items: Array<{ destination?: string | null; agents?: string[]; skill: string; status: "complete" | "failed" | "uncertain"; message: string; evePaths?: Array<{ path: string; kind: string; contentMatches: boolean }> | null; removal?: RemovalReport | null }>; inventory: Inventory | null; logs: string };
-export type UpdateStatus = { currentRevision?: string | null; latestRevision?: string | null; localState?: "clean"|"modified"|"unverified"; skill: string; status: "available" | "current" | "unknown" | "removed"; message: string };
+export type UpdateStatus = UpdateChange & { sourceScoped?: boolean; installation?: string | null; targets?: string | null; skill: string; status: "available" | "current" | "unknown" | "removed"; message: string };
 export type Project = { path: string; name: string; icon: string };
 export type InstallMode = "symlink" | "copy";
 export type Preferences = { workshopDirectory?:string|null;workshopHistoryPaths?:string[]; storePageSize?: number; dshContexts?:Record<string,string|null>; installMode: InstallMode; colorTheme: string; fontFamily: string; fontSize: number; theme: string; language: string; projects: Project[]; collapsedSections: string[]; hiddenAgents: string[]; visibleAgents: string[]; agentOrder: string[] };
@@ -145,7 +146,8 @@ export function canUpdate(skills: InstalledSkill[], names: string[]): boolean {
     const originals = all.filter(skill => skill.cliManaged && skill.sourceType !== "local-sync");
     const copies = all.filter(skill => skill.sourceType === "local-sync");
     const records = originals.length ? originals : copies.length ? copies : all;
-    return records.length > 0 && records.every((skill) => skill.updateable && !!skill.source && skill.source === records[0].source);
+    return records.length > 0 && records.every((skill) => skill.updateable && !!skill.source && skill.source === records[0].source
+      && skill.updateOrigin?.id === records[0].updateOrigin?.id && skill.sourceUrl === records[0].sourceUrl);
   });
 }
 
@@ -171,7 +173,7 @@ export type CreationPlan = { directory: string; name: string | null; skillName: 
 export type CreationResult = { plan: CreationPlan; status: "complete" | "failed" | "uncertain"; message: string; content: string | null; fileState?: "missing" | "unreadable" | "invalid" | "valid" | "unverified"; logs: string };
 
 export type RestorePath = { path: string; kind: "missing" | "directory" | "link" | "other" | "unknown"; hash: string | null; linkTarget: string | null };
-export type RestoreItem = { skill: string; source: string; sourceType: string; path: string; sourceHash: string | null; recordedHash: string | null; action: "restore" | "skip"; additional: boolean; affectedAgents: string[]; before: RestorePath; issue: string | null };
+export type RestoreItem = { skill: string; commit?: string | null; source: string; sourceType: string; path: string; sourceHash: string | null; recordedHash: string | null; action: "restore" | "skip"; additional: boolean; affectedAgents: string[]; before: RestorePath; issue: string | null };
 export type RestorePlan = { target: Target; lockPath: string; lockHash: string; agents: string[]; items: RestoreItem[]; observed: RestorePath[]; warnings: string[] };
 export type RestoreResult = { plan: RestorePlan; items: Array<{ skill: string; path: string; status: "complete" | "failed" | "uncertain"; changed: boolean; afterKind: RestorePath["kind"]; contentMatches: boolean; contentState?: "matching" | "missing" | "different" | "unreadable" | "unverified"; lockMatches: boolean; lockState?: "matching" | "missing" | "different" | "unreadable"; lockChanged: boolean }>; inventory: Inventory | null; warnings: string[]; logs: string };
 

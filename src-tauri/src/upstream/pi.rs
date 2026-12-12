@@ -642,6 +642,7 @@ pub(super) fn augment_observed(
             skill.pi_state = Some(state);
         } else {
             inventory.skills.push(Skill {
+                update_origin: None,
                 source_type: None,
                 plugin_name: None,
                 name: state.name.clone(),
@@ -1403,6 +1404,7 @@ mod tests {
             source: None,
             copy: false,
             include_internal: false,
+            update_selection: None,
             source_hashes: None,
             removals: None,
             removal_source: None,

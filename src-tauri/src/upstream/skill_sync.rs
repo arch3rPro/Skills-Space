@@ -979,6 +979,7 @@ pub(super) fn augment(engine: &Engine, target: &Target, inventory: &mut Inventor
                 continue;
             }
             s.cli_managed = false;
+            s.update_origin = None;
             s.source = Some(r.source.clone());
             s.source_url = r.original_source.clone();
             s.install_source = Some(r.source.clone());
@@ -1056,6 +1057,9 @@ pub(super) fn status(engine: &Engine, target: &Target, name: &str) -> Option<Upd
         }
     }
     Some(UpdateStatus {
+        installation: None,
+        targets: None,
+        latest_commit: None,
         skill: name.into(),
         status: status.into(),
         local_state: local.into(),
@@ -1263,6 +1267,7 @@ pub(super) fn update_args(
     op: &Operation,
     inventory: &Inventory,
     entry: &serde_json::Value,
+    reviewed: Option<(BTreeSet<String>, bool)>,
 ) -> Result<Vec<String>, String> {
     let relations = read(engine).map(|data| data.records).unwrap_or_default();
     let name = &op.skills[0];
@@ -1289,6 +1294,10 @@ pub(super) fn update_args(
         .collect();
     agents.sort();
     agents.dedup();
+    let (agents, copy) = match reviewed {
+        Some((targets, copy)) => (targets.into_iter().collect(), copy),
+        None => (agents, entry["installMode"] == "copy"),
+    };
     if agents.is_empty() {
         return Err("Original update targets could not be resolved.".into());
     }
@@ -1296,7 +1305,7 @@ pub(super) fn update_args(
     add.action = "add".into();
     add.source = Some(source);
     add.agents = agents;
-    add.copy = entry["installMode"] == "copy";
+    add.copy = copy;
     if add.agents.iter().any(|id| id == "eve") {
         add.eve_subagents = entry["subagents"]
             .as_array()

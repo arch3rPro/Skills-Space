@@ -19,7 +19,8 @@ import { useCodexManagement } from "@/hooks/use-codex-management";
 import { installedCodexPluginCount, codexSkillDisplayName, codexSkillToggleHint, reconcileCodexInventory, codexOrigin, codexToggleSelection, mergeCodexStates } from "@/lib/codex";
 import { PiPackageUpdateDialog } from "@/components/pi-package-update-dialog";
 import { piActionSkills, piPackageBlocker, type PiPackageResult } from "@/lib/pi";
-import { shortSkillVersion } from "@/lib/skill-document";
+import { UpdateMetadata, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
+import { desktopUpdateChecks, matchesUpdate, selectedUpdates, updateSourceKey, updateSourceOptions } from "@/lib/skill-updates";
 import { Hint } from "@/components/hint";
 import { ClipboardCheckIcon, ListStartIcon, ZapIcon, ScaleIcon } from "lucide-react";
 import { SkillBatchToggleControls } from "@/components/skill-batch-toggle-controls";
@@ -337,7 +338,6 @@ function App() {
   const [documentLocalState, setDocumentLocalState] = useState<string | null>(null);
   const [sourceDirectory, setSourceDirectory] = useState<string | null>(null);
   const [updates, setUpdates] = useState<UpdateStatus[]>([]);
-  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [checkingPackage, setCheckingPackage] = useState(false);
   const updatesBySkill = useMemo(() => new Map(updates.map(item => [item.skill, item])), [updates]);
   const request = useRef(0);
@@ -380,7 +380,7 @@ function App() {
   const dshNativeInventory=useMemo(()=>inventory?{...inventory,skills:dshDiscoveredSkills(inventory)}:null,[inventory]);
   const dshVisibleRows=useMemo(()=>dshAgentView?filterDshSkills(visibleSkills(dshNativeInventory,deferredQuery,'deepseek-harness'),dshFileFilter,dshPresetFilter):[],[dshAgentView,dshNativeInventory,deferredQuery,dshFileFilter,dshPresetFilter]);
   const nativeSourceSkills=useMemo(()=>dshAgentView?visibleSkills(dshNativeInventory,"",filter):visibleSkills(inventory,"",filter).filter(skill=>skillCollection(skill,page==="agents"?selectedAgent:undefined)==="agent"),[inventory,filter,page,selectedAgent,dshAgentView,dshNativeInventory]);
-  // Filtering changes visibility only. The current Agent page supplies the action context.
+  // The Agent page supplies the action context. A source filter narrows the checked installations.
   const activeSkillAgent = (page === "agents" ? selectedAgent : "") || null;
   const piNativeBatch = activeSkillAgent === "pi";
   const dshNativeBatch = activeSkillAgent === "deepseek-harness";
@@ -397,21 +397,33 @@ function App() {
     }
     return [{value:"all",label:t("全部来源","All sources")},...[...choices.values()].sort((a,b)=>a.label.localeCompare(b.label))];
   },[sourceRows,zh,activeSkillAgent]);
-  const effectiveSourceFilter=page!=="installed"&&sourceOptions.some(option=>option.value===sourceFilter)?sourceFilter:"all";
-  const showStatusFilter=sourceRows.some(skill=>managedSkillEnabled(skill,activeSkillAgent)!==null||piNativeBatch&&!!skill.piState||hermesNative&&!!skill.hermesState||codexNative&&!!skill.codexState);
+  const installationSources = useMemo(() => updateSourceOptions(sourceRows.map(skill => skill.updateOrigin), home), [sourceRows, home]);
+  const activeSource = [...sourceOptions, ...installationSources].find(option => option.value === sourceFilter);
+  const effectiveSourceFilter = activeSource?.value ?? "all";
+  const bySource = effectiveSourceFilter !== "all";
+  const matchesSource = useCallback((skill: InstalledSkill) => effectiveSourceFilter === "all" ||
+    (effectiveSourceFilter.startsWith("origin:") ? updateSourceKey(skill.updateOrigin) : skillSourceFilterKey(skill, activeSkillAgent)) === effectiveSourceFilter,
+  [effectiveSourceFilter, activeSkillAgent]);
+  const checkIds = useMemo(() => bySource ? [...new Set(sourceRows.flatMap(skill =>
+    matchesSource(skill) && skill.updateable && skill.updateOrigin && skillCollection(skill, activeSkillAgent ?? undefined) === "managed"
+      ? [skill.updateOrigin.id] : []))] : undefined, [bySource, sourceRows, matchesSource, activeSkillAgent]);
+  const { checking: checkingUpdates, check: runCheck } = useUpdateCheck(JSON.stringify([
+    queryKey(), effectiveSourceFilter, dshFileFilter, dshPresetFilter, busy, loading, !!pending,
+  ]));
+  const showStatusFilter=page!=="installed"&&sourceRows.some(skill=>managedSkillEnabled(skill,activeSkillAgent)!==null||piNativeBatch&&!!skill.piState||hermesNative&&!!skill.hermesState||codexNative&&!!skill.codexState);
   const statusOptions=[{value:"all",label:t("全部状态","All states")},{value:"enabled",label:t("已启用","Enabled")},{value:"disabled",label:t("已停用","Disabled")},...(piNativeBatch?[{value:"auto",label:t("自动选择","Automatic selection")},{value:"manual",label:t("手动调用","Manual invocation")}]:[]),...(hermesNative?[{value:"preload",label:t("会话预加载","Session preload")},{value:"ondemand",label:t("按需加载","Load on demand")}]:[]),...(codexNative&&sourceRows.some(skill=>skill.codexState?.runtimeScope==="unloaded")?[{value:"unloaded",label:t("未列入 Codex 技能列表","Not listed by Codex")}]:[]),...(codexNative&&sourceRows.some(skill=>skill.codexState?.enabled===null&&skill.codexState.runtimeScope!=="unloaded")?[{value:"unknown",label:t("启停状态待确认","Enablement unconfirmed")}]:[])];
   const effectiveStatusFilter=page!=="installed"&&showStatusFilter&&statusOptions.some(option=>option.value===statusFilter)?statusFilter:"all";
   const rows=useMemo(() => (dshAgentView?dshVisibleRows:filteredRows).filter(skill=>{
-    if(effectiveSourceFilter!=="all"&&skillSourceFilterKey(skill,activeSkillAgent)!==effectiveSourceFilter)return false;
+    if(!matchesSource(skill))return false;
     if(effectiveStatusFilter==="all")return true;
     if(effectiveStatusFilter==="auto"||effectiveStatusFilter==="manual")return !!skill.piState&&(effectiveStatusFilter==="manual"?skill.piState.manualOnly:!skill.piState.manualOnly);
     if(effectiveStatusFilter==="preload"||effectiveStatusFilter==="ondemand")return !!skill.hermesState&&skill.hermesState.enabled&&(effectiveStatusFilter==="preload"?skill.hermesState.autoLoad:!skill.hermesState.autoLoad);
     if(effectiveStatusFilter==="unloaded"||effectiveStatusFilter==="unknown")return !!skill.codexState&&(effectiveStatusFilter==="unloaded"?skill.codexState.runtimeScope==="unloaded":skill.codexState.enabled===null&&skill.codexState.runtimeScope!=="unloaded");
     return managedSkillEnabled(skill,activeSkillAgent)===(effectiveStatusFilter==="enabled");
-  }), [dshAgentView, dshVisibleRows, filteredRows, effectiveSourceFilter, effectiveStatusFilter, activeSkillAgent]);
+  }), [dshAgentView, dshVisibleRows, filteredRows, matchesSource, effectiveStatusFilter, activeSkillAgent]);
   useEffect(()=>{setPiPackagePage(null);setPiPackageSummary({count:piPackageCache.peek(target)?.packages.length??null,loading:!piPackageCache.peek(target),packages:piPackageCache.peek(target)?.packages});setPiPackageTab(false);setCodexMarkets(false);setCodexAdding(false);setCodexDirectoryDetail(null);setCodexDirectoryView({tab:"public",section:null});setCodexPluginPage(null);setCodexReturnDetail(null);setCodexPluginTab(false);},[target,activeSkillAgent]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
-  const selectedRecords = useMemo(() => allRows.filter(skill => selectedSet.has(skill.path)), [allRows, selectedSet]);
+  const selectedRecords = useMemo(() => sourceRows.filter(skill => matchesSource(skill) && selectedSet.has(skill.path)), [sourceRows, selectedSet, matchesSource]);
   const selectedDshSkills=dshNativeBatch?selectedRecords.filter(skill=>!!skill.dshState):[];
   const selectedHermesSkills=hermesNative?selectedRecords.filter(skill=>!!skill.hermesState):[];
   const piBatchSkills=piNativeBatch?selectedRecords.filter(skill=>!!skill.piState):[];
@@ -431,7 +443,8 @@ function App() {
   const confirmedPluginDirectory=pluginDirectories.find(item=>item.path===pluginDirectory&&item.directory===item.path);
   const selectedCodexSkills = codexNative ? selectedRecords.filter(skill=>!!skill.codexState) : [];
   const selectedManagedNames=[...new Set(selectedRecords.filter(skill=>skillCollection(skill,activeSkillAgent??undefined)==="managed").map(skill=>skill.name))];
-  const updatableManagedNames=availableUpdateSkills(inventory?.skills??[],selectedManagedNames,updates);
+  const updatableManagedNames = availableUpdateSkills(inventory?.skills ?? [], selectedManagedNames, updates)
+    .filter(name => selectedRecords.some(skill => skill.updateable && matchesUpdate(skill, updatesBySkill.get(name), bySource)));
   const removableManagedSkills=selectedRecords.filter(skill=>skillCollection(skill,activeSkillAgent??undefined)==="managed"&&canRemove(inventory?.skills??[],[skill.name],removalTargetAgents(skill,filter)));
   const removableManagedNames=[...new Set(removableManagedSkills.map(skill=>skill.name))];
   const removalAgents=filter?[filter]:[...new Set(removableManagedSkills.flatMap(skill=>removalTargetAgents(skill,filter)))];
@@ -946,7 +959,9 @@ function App() {
       if (next.inventory && next.items.length && next.items.every(item => item.status === "complete")) notifySuccess(operation.action === "remove" ? t("卸载完成", "Uninstalled") : operation.action === "update" ? t("更新完成", "Updated") : t("安装完成", "Installed"));
       else notifyError(t("部分操作未完成，请查看结果", "Some operations are incomplete. Review the results."), zh);
       if (wizard) setWizard((current) => current ? { ...current, step: 4 } : null);
-      setUpdates([]); setSelected([]);
+      setUpdates(previous => operation.updateSelection
+        ? previous.filter(update => !operation.skills.includes(update.skill)) : []);
+      setSelected([]);
       const key = inventoryKey(operation.target);
       const changedScope = key !== inventoryKey(target);
       if (next.inventory) {
@@ -964,13 +979,14 @@ function App() {
       } else if (changedScope) setTarget(operation.target);
       else await refresh(operation.target);
     } catch (reason) {
+      setPending(null);
       await refresh(target);
       const feedback=operation.action==="add"?t("安装未完成，请重新检查后重试。","Installation did not finish. Check again and retry."):operation.action==="update"?t("更新未完成，请重新检查更新。","Update did not finish. Check for updates again."):t("卸载未完成，请重新确认。","Uninstall did not finish. Review it again.");
       if (wizard) { setWizardError(String(reason),feedback); if (operation.action === "add") setWizard(current => current ? { ...current, step: current.syncSkill ? 2 : 0, inspection: null, syncReview: undefined } : null); } else setError(String(reason),feedback);
     }
     finally { if (onProgress) stopInstallationProgress(); setBusy(false); }
   }
-  async function prepare(action: "remove" | "update", skills: string[], agents: string[], nextTarget: Target = target) {
+  async function prepare(action: "remove" | "update", skills: string[], agents: string[], nextTarget: Target = target, records = selectedRecords) {
     if (action === "update") {
       skills = availableUpdateSkills(inventory?.skills ?? [], skills, updates);
       if (!skills.length) return;
@@ -981,6 +997,20 @@ function App() {
       return records.length>0 && records.every(skill=>skill.sourceType==="local-sync");
     })) agents=[filter];
     const operation: Operation = { target: { ...nextTarget }, action, source: null, skills: [...new Set(skills)], agents, copy: false };
+    if (action === "update") {
+      const selected = records.filter(record => skills.includes(record.name) && matchesSource(record));
+      const reviewed = selectedUpdates(selected, updates);
+      const partial = inventory?.skills.some(skill => skill.cliManaged && Object.prototype.hasOwnProperty.call(reviewed, skill.name)
+        && !reviewed[skill.name].paths.includes(skill.path));
+      const scopedCheck = skills.some(name => updatesBySkill.get(name)?.sourceScoped);
+      if (bySource || scopedCheck || partial || selected.some(record => record.sourceType === "local")) {
+        if (operation.skills.some(name => !Object.prototype.hasOwnProperty.call(reviewed, name))) {
+          setError(t("所选安装记录已变化，请重新检查更新。", "Selected installations changed. Check for updates again."));
+          return;
+        }
+        operation.updateSelection = reviewed;
+      }
+    }
     if (action === "remove") {
       setBusy(true); setError("");
       try {
@@ -1026,15 +1056,23 @@ function App() {
     catch (reason) { if (id === documentRequest.current) {setDocumentLoading(false);setDocumentReadState("error");setError(String(reason),t("技能详情读取失败，请重新打开详情。","Could not read skill details. Open them again."));} }
   }
   async function checkUpdates() {
-    if (checkingUpdates || busy || loading) return;
+    if (checkingUpdates || busy || loading || checkIds?.length === 0) return;
     const id = request.current;
-    setCheckingUpdates(true); setError(""); setUpdates([]);
-    try {
-      const next = await invoke<UpdateStatus[]>("upstream_check_updates", { target });
-      if (id === request.current) { const count = next.filter(item => item.status === "available").length; setUpdates(next); notifySuccess(count ? t(`${count} 项技能可更新。`, `${count} skills have updates.`) : t("更新检查完成，技能已是最新。", "Update check complete. Skills are up to date.")); }
-    }
-    catch (reason) { if (id === request.current) setError(String(reason),t("技能更新检查失败，请再次检查更新。","Skill update check failed. Check for updates again.")); }
-    finally { setCheckingUpdates(false); }
+    setError("");
+    await runCheck(async current => {
+      try {
+        const next = await invoke<UpdateStatus[]>("upstream_check_updates", { target, installations: checkIds });
+        if (!current() || id !== request.current) return;
+        setUpdates(previous => desktopUpdateChecks(previous, next, checkIds));
+        const count = next.filter(item => item.status === "available").length;
+        const unknown = next.filter(item => item.status === "unknown" && (bySource || item.installation)).length;
+        const summary = count ? t(count + " 项技能可更新。", count + " skills have updates.") : t("更新检查完成。", "Update check complete.");
+        if (unknown) notifyError(summary + t(unknown + " 项未能检查，请重试。", " " + unknown + " could not be checked. Retry."), zh);
+        else notifySuccess(summary);
+      } catch (reason) {
+        if (current() && id === request.current) setError(String(reason),t("检查失败，请刷新列表后重试。","Check failed. Refresh the list and retry."));
+      }
+    });
   }
   function diffKey(skill: InstalledSkill, version: string | null, revision: string | null) {
     return JSON.stringify([target,skill.path,version,revision]);
@@ -1100,11 +1138,23 @@ function App() {
     } else if (lastOperation.action === "update") {
       setBusy(true);
       try {
-        const [current, checked] = await Promise.all([loadInventory(lastOperation.target), invoke<UpdateStatus[]>("upstream_check_updates", { target: lastOperation.target })]);
+        const previous = lastOperation.updateSelection;
+        const installations = previous && skills.map(name => previous[name].installation);
+        const [current, checked] = await Promise.all([loadInventory(lastOperation.target), invoke<UpdateStatus[]>("upstream_check_updates", { target: lastOperation.target, installations })]);
         const actionable = availableUpdateSkills(current.skills, skills, checked);
-        setUpdates(checked);
+        setUpdates(old => desktopUpdateChecks(old, checked, installations));
         if (target.scope === lastOperation.target.scope && target.projectPath === lastOperation.target.projectPath) setInventory(current);
-        if (actionable.length) {
+        if (previous) {
+          const records = current.skills.filter(skill => actionable.includes(skill.name) && previous[skill.name].paths.includes(skill.path));
+          const reviewed = selectedUpdates(records, checked);
+          if (!actionable.length || actionable.some(name => !Object.prototype.hasOwnProperty.call(reviewed, name)
+            || reviewed[name].paths.length !== previous[name].paths.length)) {
+            setError(t("没有可重试的原安装位置，请刷新并重新检查更新。", "No original targets are available to retry. Refresh and check again."));
+            return;
+          }
+          setResult(null);
+          setPending({ ...lastOperation, skills: actionable, updateSelection: reviewed });
+        } else if (actionable.length) {
           const failedCopies=result.items.filter(item=>item.status!=="complete"&&!!item.destination&&actionable.includes(item.skill));
           const onlyAssociated=actionable.every(name=>failedCopies.some(item=>item.skill===name)||result.items.some(item=>item.skill===name&&item.status==="complete"));
           const associatedAgents=onlyAssociated?[...new Set(failedCopies.length?failedCopies.flatMap(item=>item.agents??[]):current.skills.filter(skill=>actionable.includes(skill.name)&&skill.sourceType==="local-sync").flatMap(skill=>skill.agents))]:lastOperation.agents;
@@ -1194,7 +1244,8 @@ function App() {
     const displayName = codexNative && native ? codexSkillDisplayName(skill) : skill.name;
     const selectionKey = skill.path;
     const selectable = !builtIn && canSelectSkill(skill);
-    const update = builtIn ? undefined : updatesBySkill.get(skill.name);
+    const checkedUpdate = updatesBySkill.get(skill.name);
+    const update = !builtIn && matchesUpdate(skill, checkedUpdate, bySource) ? checkedUpdate : undefined;
     const updateable = !builtIn && !native && canUpdate(inventory?.skills ?? [], [skill.name]);
     const sourceLabel = builtIn ? builtIn.publisher : skillSourceLabel(skill,zh,activeSkillAgent??undefined);
     const skillAgents = detectedSkillAgents(skill, catalog);
@@ -1222,7 +1273,7 @@ function App() {
         {cardAgentState.codex && cardAgentState.codex.enabled !== null && <Hint stable text={codexSkillToggleHint(cardAgentState.codex,codex.snapshot?.plugins??[],zh)} disabled={busy||!codex.snapshot||!!codex.snapshot.unavailableReason||!cardAgentState.codex.canToggle}><Switch checked={cardAgentState.codex.enabled===true} disabled={busy||!codex.snapshot||!!codex.snapshot.unavailableReason||!cardAgentState.codex.canToggle} aria-label={`${t("启用技能","Enable skill")} ${displayName}`} onCheckedChange={enabled=>cardActions.current.toggleCodex([skill],enabled)}/></Hint>}
         {activeSkillAgent === "pi" && skill.piState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!skill.piState.canToggle?0:undefined}><Switch checked={skill.piState.enabled} disabled={busy || !piSettings || !skill.piState.canToggle} aria-label={`${skill.piState.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")} ${displayName}`} onCheckedChange={enabled => void cardActions.current.togglePiSkill(skill, enabled)} /></span></TooltipTrigger><TooltipContent>{piStateReason(skill.piState, zh)}</TooltipContent></Tooltip>}</>} description={<button type="button" className="block w-full min-w-0 cursor-pointer whitespace-normal text-left" onClick={() => void cardActions.current.openDetail(skill)} aria-label={`${t("查看技能", "View skill")} ${displayName}`}><OverflowText className="min-h-10 line-clamp-2 leading-5" text={skill.description || t("暂无描述", "No description")} /></button>} />
       <InventoryCardFooter inert={bulkSelectionMode} metadata={<span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">{builtIn ? <PackageIcon aria-hidden="true" className="size-3.5 shrink-0" /> : dshNativeBatch&&native?<FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0"/>:<SourceIcon skill={skill} agent={activeSkillAgent??undefined} />}<span className="truncate">{sourceLabel}</span></span>}>
-          {(builtIn ? builtin.checks.some(item => item.id === builtIn.id && item.candidate) : update?.status === "available" && updateable) && <Hint stable text={t("可更新", "Update available")} disabled={busy || !!builtIn && builtinActionBusy}><Button size="icon-sm" variant="ghost" disabled={busy || !!builtIn && builtinActionBusy} aria-label={`${t("更新", "Update")} ${displayName}`} onClick={() => builtIn ? cardActions.current.reviewBuiltin(builtIn.id) : void cardActions.current.prepare("update", [skill.name], [])}><CircleArrowUpIcon aria-hidden="true" className="text-skill-update" /></Button></Hint>}
+          {(builtIn ? builtin.checks.some(item => item.id === builtIn.id && item.candidate) : update?.status === "available" && updateable) && <Hint stable text={t("可更新", "Update available")} disabled={busy || !!builtIn && builtinActionBusy}><Button size="icon-sm" variant="ghost" disabled={busy || !!builtIn && builtinActionBusy} aria-label={`${t("更新", "Update")} ${displayName}`} onClick={() => builtIn ? cardActions.current.reviewBuiltin(builtIn.id) : void cardActions.current.prepare("update", [skill.name], [], undefined, [skill])}><CircleArrowUpIcon aria-hidden="true" className="text-skill-update" /></Button></Hint>}
           {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="inline-flex" tabIndex={!cardHermesState.canPreload?0:undefined}><Button variant="ghost" size="icon-sm" data-preserve-appearance={cardHermesState.canPreload} disabled={busy||!hermesSettings||!cardHermesState.canPreload} aria-pressed={cardHermesState.autoLoad} aria-label={`${cardHermesState.autoLoad?t("会话预加载","Session preload"):t("按需加载","Load on demand")} ${displayName}`} onClick={()=>cardActions.current.changeHermes(skill,"preload",!cardHermesState.autoLoad)}>{cardHermesState.autoLoad?<ZapIcon aria-hidden="true"/>:<ClockIcon aria-hidden="true"/>}</Button></span></TooltipTrigger><TooltipContent tone="surface">{cardHermesState.canPreload?(cardHermesState.autoLoad?t("会话预加载","Session preload"):t("按需加载","Load on demand")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
           {activeSkillAgent === "pi" && skill.piState && <PiInvocationToggle state={skill.piState} disabled={busy || !piSettings} readOnly={!canSetPiInvocation(skill)} zh={zh} onChange={manualOnly=>void cardActions.current.changePiInvocation(skill,manualOnly)} />}
           {cardAgentState.codex&&<SkillInvocationStatus automatic={cardAgentState.codex.allowImplicitInvocation} zh={zh}/>}
@@ -1233,7 +1284,7 @@ function App() {
           {native && canAgentSkillAction(skill,activeSkillAgent,"pi-trash") && <Hint stable text={t("卸载", "Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={true} disabled={busy} aria-label={`${t("卸载", "Uninstall")} ${displayName}`} onClick={()=>void cardActions.current.preparePiRemoval(skill)}><Trash2Icon aria-hidden="true" /></Button></Hint>}
 </InventoryCardFooter>
     </InventoryCard>;
-  }, [activeSkillAgent, ambiguous, builtin.checks, builtinActionBusy, bulkSelectionMode, busy,
+  }, [activeSkillAgent, ambiguous, builtin.checks, builtinActionBusy, bulkSelectionMode, busy, bySource,
     canSelectSkill, canSetPiInvocation, catalog, codex.snapshot, codexNative, dshNativeBatch, filter,
     hermesSettings, inventory, isVisible, nativeSourceSkills, page, piSettings, t, target.scope, updatesBySkill, zh]);
 
@@ -1278,7 +1329,14 @@ function App() {
       {detail && reviewWorkspace?.open && reviewWorkspace.identity===detail.path ? <SkillWorkshop key={reviewWorkspace.id} reviewId={reviewWorkspace.id}
         zh={zh} home={home} visibleAgentIds={shownAgents.map(agent=>agent.id)} session={reviewWorkspace.session} onInstall={startInstall}
         onWorkbenchChange={setWorkshopWorkbench} onExitReview={()=>setReviewWorkspace({...reviewWorkspace,open:false})}/> : detail ? <SkillDetail>
-        <SkillDetailHeader title={activeSkillAgent==="codex" && isNativeSkillForAgent(detail,"codex") ? codexSkillDisplayName(detail) : detail.name} description={detail.description} backDisabled={busy && !!detailAgentState?.dsh} backLabel={codexPluginPage||activeSkillAgent==="pi"&&piPackagePage?t("返回插件页面","Back to plugin"):t("返回技能列表", "Back to skills")} onBack={() => { documentRequest.current++;documentIdentity.current=null; setDetail(null); }} actions={builtinDetail ? (builtinUpdateAvailable(builtinDetail) && <Hint text={t("可更新", "Update available")}><Button variant="outline" disabled={builtinActionBusy} onClick={() => builtin.setReview(builtinDetail.id)}><CircleArrowUpIcon data-icon="inline-start" />{t("更新", "Update")}</Button></Hint>) : <>{canAgentSkillAction(detail,activeSkillAgent,"dsh-trash")&&<Hint text={t("卸载","Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" disabled={busy} aria-label={`${t("卸载","Uninstall")} ${detail.name}`} onClick={()=>void prepareDshRemoval(detail)}><Trash2Icon aria-hidden="true"/></Button></Hint>}{canAgentSkillAction(detail,activeSkillAgent,"pi-trash") && <Hint text={t("卸载", "Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" disabled={busy} aria-label={`${t("卸载", "Uninstall")} ${detail.name}`} onClick={()=>void preparePiRemoval(detail)}><Trash2Icon aria-hidden="true" /></Button></Hint>}<ActionMenu fitContent label={t("更多技能操作", "More skill actions")} disabled={busy} groups={[[...(detailAgentState?.codex?.pluginId ? [{label:t("管理所属插件","Manage owning plugin"),run:()=>openCodexPlugin(detailAgentState.codex!.pluginId!),icon:<PackageIcon aria-hidden="true"/>}] : []),...(showSkillAuthoringActions ? [{label:t("技能测试", "Test skill"),run:() => startUse(detail.path,detail.name),icon:<TerminalIcon aria-hidden="true" />}] : [])],...(detail.piState && activeSkillAgent==="pi"?[[
+        <SkillDetailHeader title={activeSkillAgent==="codex" && isNativeSkillForAgent(detail,"codex") ? codexSkillDisplayName(detail) : detail.name} description={detail.description} backDisabled={busy && !!detailAgentState?.dsh} backLabel={codexPluginPage||activeSkillAgent==="pi"&&piPackagePage?t("返回插件页面","Back to plugin"):t("返回技能列表", "Back to skills")} onBack={() => { documentRequest.current++;documentIdentity.current=null; setDetail(null); }} actions={builtinDetail ? (builtinUpdateAvailable(builtinDetail) && <Hint text={t("可更新", "Update available")}><Button variant="outline" disabled={builtinActionBusy} onClick={() => builtin.setReview(builtinDetail.id)}><CircleArrowUpIcon data-icon="inline-start" />{t("更新", "Update")}</Button></Hint>) : <>
+          {detail.updateOrigin && detail.updateable && skillCollection(detail,activeSkillAgent??undefined)==="managed"
+            && updatesBySkill.get(detail.name)?.installation === detail.updateOrigin.id
+            && availableUpdateSkills(inventory?.skills ?? [], [detail.name], updates).length > 0 &&
+            <Button variant="outline" size="sm" disabled={busy || loading} onClick={() => void prepare("update", [detail.name], [], target, [detail])}>
+              <CircleArrowUpIcon data-icon="inline-start" className="text-skill-update" aria-hidden="true"/>{t("更新技能","Update skill")}
+            </Button>}
+          {canAgentSkillAction(detail,activeSkillAgent,"dsh-trash")&&<Hint text={t("卸载","Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" disabled={busy} aria-label={`${t("卸载","Uninstall")} ${detail.name}`} onClick={()=>void prepareDshRemoval(detail)}><Trash2Icon aria-hidden="true"/></Button></Hint>}{canAgentSkillAction(detail,activeSkillAgent,"pi-trash") && <Hint text={t("卸载", "Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" disabled={busy} aria-label={`${t("卸载", "Uninstall")} ${detail.name}`} onClick={()=>void preparePiRemoval(detail)}><Trash2Icon aria-hidden="true" /></Button></Hint>}<ActionMenu fitContent label={t("更多技能操作", "More skill actions")} disabled={busy} groups={[[...(detailAgentState?.codex?.pluginId ? [{label:t("管理所属插件","Manage owning plugin"),run:()=>openCodexPlugin(detailAgentState.codex!.pluginId!),icon:<PackageIcon aria-hidden="true"/>}] : []),...(showSkillAuthoringActions ? [{label:t("技能测试", "Test skill"),run:() => startUse(detail.path,detail.name),icon:<TerminalIcon aria-hidden="true" />}] : [])],...(detail.piState && activeSkillAgent==="pi"?[[
         ...(isNativeSkillForAgent(detail,"pi") && detail.piState.packageSource?[{label:t("扩展管理","Manage extension"),icon:<PackageIcon aria-hidden="true"/>,run:()=>void openPiSkillPackage(detail)}]:[]),
         {label:t("恢复默认","Restore source invocation default"),icon:<RefreshCwIcon aria-hidden="true"/>,disabled:!canSetPiInvocation(detail)||!detail.piState?.canRestoreDefault,run:()=>void changePiInvocation(detail,false,"default")},
         ...(detail.piState.canRecoverInvocation?[{label:t("重试配置恢复","Retry configuration recovery"),icon:<RefreshCwIcon aria-hidden="true"/>,disabled:!canSetPiInvocation(detail)||!detail.piState?.canRecoverInvocation,run:()=>void changePiInvocation(detail,false,"recover")}]:[])
@@ -1288,6 +1346,7 @@ function App() {
             {detailAgentState.codex.pluginId && <SkillVersionMetadata label={t("插件版本", "Plugin version")} value={documentPluginVersion} state={documentReadState} zh={zh} />}
             <SkillVersionMetadata fingerprint label={t("内容指纹", "Content fingerprint")} value={documentRevision} fullValue={documentRevision && `SHA-256 · ${documentRevision}`} state={documentReadState} zh={zh} emptyLabel={t("无法计算", "Unavailable")} />
           </> : <SkillVersionMetadata label={t("版本", "Version")} value={documentVersion} fullValue={builtinDetail?.revision ?? documentVersion} state={documentReadState} zh={zh} />}
+          <UpdateMetadata origin={detail.updateOrigin} zh={zh} />
           <SkillMetadataField label={t("技能位置", "Skill location")}>
             {detailPaths.length > 1 ? <SkillDirectoryMenu label={t("安装目录", "Installation folders")} directories={detailPaths.map(item => ({
               path: item.path,
@@ -1328,18 +1387,20 @@ function App() {
         {builtinView ? <InventoryToolbar><div className="toolbar-filters flex min-w-0 flex-1 items-center gap-2"><InventoryToolbarSearch label={t("搜索内置技能", "Search built-in skills")} placeholder={t("搜索…", "Search…")} value={builtinFilters.query} onChange={query=>patchBuiltinFilters({query})} /><InventoryToolbarRefresh label={t("刷新", "Refresh")} busy={builtin.loading} disabled={busy || builtin.loading || builtin.updating} onClick={()=>void builtin.load()} /></div><div className="toolbar-actions ml-auto flex shrink-0 items-center gap-2"><InventoryToolbarCheckUpdates label={t("检查更新", "Check updates")} checking={builtin.checking} disabled={busy || builtin.checking || builtin.loading || builtin.updating || builtin.failed} onClick={()=>void builtin.check()} /></div></InventoryToolbar> :         <InventoryToolbar>
           <div className="toolbar-filters flex min-w-0 flex-1 items-center gap-2">
             <InventoryToolbarSearch label={t("搜索已安装技能", "Search installed skills")} placeholder={t("搜索…", "Search…")} value={query} onChange={setQuery} />
-            {page === "installed" ? <Choice className="filter-trigger" label={t("筛选智能体", "Filter by Agent")} value={agentFilter||"all"} disabled={busy||loading} options={[{value:"all",label:t("所有智能体","All Agents")},...shownAgents.map(agent=>({value:agent.id,label:agent.name,agentId:agent.id}))]} onChange={value=>{setAgentFilter(value==="all"?"":value);setSelected([]);}} /> : <DropdownMenu><DropdownMenuTrigger asChild><InventoryToolbarFilterTrigger label={t("筛选", "Filter")} ariaLabel={t("筛选技能", "Filter skills")} count={inventoryFilterCount} disabled={busy||loading} /></DropdownMenuTrigger>
+            {page === "installed" ? <Choice className="filter-trigger" label={t("筛选智能体", "Filter by Agent")} value={agentFilter||"all"} disabled={busy||loading} options={[{value:"all",label:t("所有智能体","All Agents")},...shownAgents.map(agent=>({value:agent.id,label:agent.name,agentId:agent.id}))]} onChange={value=>{setAgentFilter(value==="all"?"":value);setSelected([]);}} /> : null}
+            <DropdownMenu><DropdownMenuTrigger asChild><InventoryToolbarFilterTrigger label={page==="installed"?t("来源","Source"):t("筛选", "Filter")} ariaLabel={t("筛选技能", "Filter skills")} count={inventoryFilterCount} disabled={busy||loading} /></DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-max min-w-56 max-w-[min(22rem,calc(100vw-2rem))]">
 
-                <DropdownMenuLabel>{t("来源", "Source")}</DropdownMenuLabel><DropdownMenuRadioGroup value={effectiveSourceFilter} onValueChange={value=>{setSourceFilter(value);setSelected([]);}}>{sourceOptions.map(option=><DropdownMenuRadioItem key={option.value} value={option.value}><span className="truncate">{option.label}</span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup>
+                <UpdateSourceChoices types={sourceOptions} sources={installationSources} value={effectiveSourceFilter} zh={zh}
+                  onChange={value => { setSourceFilter(value); setSelected([]); }} />
                 {showStatusFilter&&<><DropdownMenuSeparator/><DropdownMenuLabel>{t("状态", "Status")}</DropdownMenuLabel><DropdownMenuRadioGroup value={effectiveStatusFilter} onValueChange={value=>{setStatusFilter(value);setSelected([]);}}>{statusOptions.map(option=><DropdownMenuRadioItem key={option.value} value={option.value}>{option.label}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></>}
                 {dshContextOptions&&<><DropdownMenuSeparator/><DropdownMenuLabel>{t("配置文件", "Configuration")}</DropdownMenuLabel><DropdownMenuRadioGroup value={dshFileFilter} onValueChange={value=>{patchDshNativeFilters({source:value,status:"all"});setSourceFilter("all");setStatusFilter("all");setSelected([]);setDetail(null);}}>{dshContextOptions.configurations.map(option=><DropdownMenuRadioItem key={option.value} value={option.value} title={option.label}><span className="truncate">{option.label}</span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup>{dshFileFilter!=="all"&&<><DropdownMenuSeparator/><DropdownMenuLabel>{t("Agent 预设", "Agent preset")}</DropdownMenuLabel><DropdownMenuRadioGroup value={dshPresetFilter} onValueChange={value=>{patchDshNativeFilters({status:value});setSourceFilter("all");setStatusFilter("all");setSelected([]);setDetail(null);}}>{dshContextOptions.presets.map(option=><DropdownMenuRadioItem key={option.value} value={option.value}><span className="truncate">{option.label}</span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></>}</>}
                 {inventoryFilterCount>0&&<><DropdownMenuSeparator/><DropdownMenuItem onSelect={()=>{setSourceFilter("all");setStatusFilter("all");if(dshContextOptions)patchDshNativeFilters({source:"all",status:"all"});setSelected([]);setDetail(null);}}>{t("清除筛选", "Clear filters")}</DropdownMenuItem></>}
-              </DropdownMenuContent></DropdownMenu>}
+              </DropdownMenuContent></DropdownMenu>
             <InventoryToolbarRefresh label={t("刷新", "Refresh")} busy={loading} disabled={busy || loading} onClick={() => {if(activeSkillAgent === "pi")piPackageCache.invalidate(target);void refresh();}} />
           </div>
           <div className="toolbar-actions ml-auto flex shrink-0 items-center gap-2">
-            {hasCliSkills&&<InventoryToolbarCheckUpdates label={t("检查更新", "Check updates")} checking={checkingUpdates} disabled={busy || checkingUpdates || loading || !inventory} onClick={() => void checkUpdates()} />}
+            {hasCliSkills&&<InventoryToolbarCheckUpdates label={bySource ? t("检查此来源", "Check source") : t("检查更新", "Check updates")} scope={bySource ? activeSource?.label : undefined} checking={checkingUpdates} disabled={busy || checkingUpdates || loading || !inventory || checkIds?.length === 0} onClick={() => void checkUpdates()} />}
             <InventoryToolbarBatchSelect label={t("批量选择", "Select multiple")} cancelLabel={t("取消选择", "Cancel selection")} selecting={bulkSelectionMode} disabled={busy || loading || !rows.some(canSelectSkill)} onClick={() => { setBulkSelectionMode(!bulkSelectionMode); setSelected([]); }} />
             <ActionMenu fitContent={page === "installed" || target.scope === "project"} label={t("更多技能操作", "More skill actions")} disabled={busy || loading} groups={[
               showSkillAuthoringActions ? [{label:t("技能测试", "Test skill"),run:() => startUse(),disabled:!inventory,icon:<TerminalIcon aria-hidden="true" />}] : [],
@@ -1348,7 +1409,7 @@ function App() {
             <Hint text={t("添加技能", "Add skill")} disabled={busy || loading || !inventory || page === "agents" && !currentAgent}><Button disabled={busy || loading || !inventory || page === "agents" && !currentAgent} aria-label={t("添加技能", "Add skill")} onClick={() => startInstall("", page === "agents" && selectedAgent ? [selectedAgent] : [])}><PackagePlusIcon data-icon="inline-start" aria-hidden="true" /><span>{t("添加技能", "Add skill")}</span></Button></Hint>
           </div>
         </InventoryToolbar>}
-        {!builtinView && bulkSelectionMode && <BulkSelectionBar framed count={selected.length} disabled={busy} zh={zh} onSelectAll={()=>setSelected(selectVisible(selected,rows.filter(canSelectSkill).map(skill=>skill.path)))} onInvert={()=>setSelected(selectVisible(selected,rows.filter(canSelectSkill).map(skill=>skill.path),true))}>
+        {!builtinView && bulkSelectionMode && <BulkSelectionBar framed count={selectedRecords.length} disabled={busy} zh={zh} onSelectAll={()=>setSelected(selectVisible(selected,rows.filter(canSelectSkill).map(skill=>skill.path)))} onInvert={()=>setSelected(selectVisible(selected,rows.filter(canSelectSkill).map(skill=>skill.path),true))}>
           {!!selectedManagedNames.length&&<Button size="sm" variant="secondary" disabled={busy || !updatableManagedNames.length} onClick={() => prepare("update", updatableManagedNames, [])}>{t("更新", "Update")}</Button>}
           {!!selectedManagedNames.length&&<Button size="sm" variant="destructive" disabled={busy || !removableManagedNames.length} onClick={() => prepare("remove", removableManagedNames, removalAgents)}>{t("卸载", "Uninstall")}</Button>}
           {piNativeBatch && <PiBatchControls count={piBatchSkills.length} disabled={busy || !piSettings} canEnable={piBatchAvailable.enable} canDisable={piBatchAvailable.disable} canAuto={piBatchAvailable.auto} canManual={piBatchAvailable.manual} zh={zh} onAction={action=>void runPiBatch(action)} />}
@@ -1473,18 +1534,18 @@ function App() {
       {pending && <AlertDialogContent size={pending.removalSource || pending.skills.length > 1 ? "wide" : "default"} aria-busy={busy || useBusy} onEscapeKeyDown={event=>{if(busy||useBusy)event.preventDefault();}}>
         <AlertDialogHeader>
           <AlertDialogTitle>{pending.action === "remove" ? pending.removalSource ? t("同源卸载？","Uninstall by source?") : t("卸载技能？","Uninstall skills?") : t(`更新 ${pending.skills.length} 个技能？`,`Update ${pending.skills.length} skills?`)}</AlertDialogTitle>
-          <AlertDialogDescription>{pending.action === "remove" ? pending.removalSource ? t("卸载当前范围内来自同一安装来源的全部托管技能。","Uninstall all managed skills from this installation source in the current scope.") : t("将删除所选技能的安装文件。","The selected skill installation files will be removed.") : t("更新可能覆盖本地修改，并影响同源或共用目录的技能。","Updates may overwrite local edits and affect skills from the same source or shared folder.")}</AlertDialogDescription>
+          <AlertDialogDescription>{pending.action === "remove" ? pending.removalSource ? t("卸载当前范围内来自同一安装来源的全部托管技能。","Uninstall all managed skills from this installation source in the current scope.") : t("将删除所选技能的安装文件。","The selected skill installation files will be removed.") : t("更新可能覆盖本地修改。共用下列目录的智能体会使用更新后的内容。","Updates may overwrite local edits. Agents sharing these folders will use the updated content.")}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogBody>
-          {pending.action === "remove" ? <RemovalReview operation={pending} agents={catalog} home={home} zh={zh} busy={busy} onIncludeCopies={agents=>void prepare("remove",pending.skills,[...new Set([...pending.agents,...agents])],pending.target)} /> : <dl aria-label={t("版本更新", "Version updates")} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 gap-y-4 text-sm">
-            {pending.skills.map(name => {
-              const update = updatesBySkill.get(name);
-              return <div key={name} className="col-span-4 grid min-w-0 grid-cols-subgrid items-center">
-                <dt className="min-w-0 pr-3 font-medium [overflow-wrap:anywhere]">{name}</dt>
-                <dd className="col-span-3 grid grid-cols-subgrid items-center font-mono text-xs tabular-nums text-muted-foreground"><span>{shortSkillVersion(update?.currentRevision ?? null)}</span><span>→</span><span>{shortSkillVersion(update?.latestRevision ?? null)}</span></dd>
-              </div>;
-            })}
-          </dl>}
+          {pending.action === "remove" ? <RemovalReview operation={pending} agents={catalog} home={home} zh={zh} busy={busy} onIncludeCopies={agents=>void prepare("remove",pending.skills,[...new Set([...pending.agents,...agents])],pending.target)} /> : <UpdateReviewList home={home} zh={zh}
+            onCompare={url => void openUrl(url).catch(() => notifyError(t("无法打开提交对比。","Could not open the commit comparison."),zh))}
+            items={pending.skills.map(name => {
+              const selected = pending.updateSelection?.[name];
+              const records = inventory?.skills.filter(skill => skill.name === name && (selected ? selected.paths.includes(skill.path)
+                : pending.agents.length ? skill.agents.some(agent => pending.agents.includes(agent)) : skill.cliManaged || skill.sourceType === "local-sync")) ?? [];
+              return { ...updatesBySkill.get(name), name, origin: records.find(skill => skill.updateOrigin)?.updateOrigin,
+                paths: selected?.paths ?? records.map(skill => skill.path) };
+            })} />}
         </AlertDialogBody>
         <AlertDialogFooter>
           {pendingSourceSkill && <Hint stable text={t("卸载同一来源的所有技能","Uninstall all skills from the same source")} disabled={busy || useBusy}><Button variant="outline" disabled={busy || useBusy} onClick={() => void removeSource(pendingSourceSkill, pending.target)}><Trash2Icon data-icon="inline-start" aria-hidden="true" />{t("同源卸载","Uninstall by source")}</Button></Hint>}

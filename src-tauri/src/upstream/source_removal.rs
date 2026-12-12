@@ -64,6 +64,7 @@ fn plan(engine: &Engine, target: Target, skill: &str) -> Result<Operation, Strin
         skills,
         agents,
         copy: false,
+        update_selection: None,
         source_hashes: None,
         include_internal: false,
         removals: None,

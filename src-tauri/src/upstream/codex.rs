@@ -1081,6 +1081,7 @@ pub(super) fn augment_observed(
                 native.state.lifecycle_owner = "skills-cli".into();
             }
             inventory.skills.push(Skill {
+                update_origin: None,
                 source_type: None,
                 plugin_name: native.state.plugin_id.clone(),
                 name: native.name,

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Revision } from "@/components/skill-updates";
 import { AgentLogo } from "@/components/agent-logo";
 import { RemovalPaths } from "@/components/removal-paths";
 import { ExecutionLog } from "@/components/execution-log";
@@ -8,9 +9,9 @@ import { notificationError } from "@/lib/notification-message";
 import { displayHomePath, type Agent, type DependencyPlan, type DependencyResult, type RestorePlan, type RestoreResult } from "@/lib/upstream";
 import { groupProjectResults } from "@/lib/project-operation-results";
 
-export function ProjectSkillList({ items, zh, title, emptyRecords = false }: { emptyRecords?: boolean; items: Array<{ skill: string; source: string; issue?: string }>; zh: boolean; title?: string }) {
+export function ProjectSkillList({ items, zh, title, emptyRecords = false }: { emptyRecords?: boolean; items: Array<{ skill: string; source: string; commit?: string | null; issue?: string }>; zh: boolean; title?: string }) {
   if (!items.length) return <Empty><EmptyHeader><EmptyTitle>{emptyRecords ? (zh ? "没有安装记录" : "No installation records") : (zh ? "没有找到技能" : "No skills found")}</EmptyTitle>{!emptyRecords && <EmptyDescription>{zh ? "检查项目依赖或调整查找规则后重试。" : "Check project dependencies or adjust the search patterns."}</EmptyDescription>}</EmptyHeader></Empty>;
-  return <section className="flex min-w-0 flex-col gap-3">{title && <h3 className="font-medium">{title} {items.length}</h3>}<ul className="flex min-w-0 flex-col gap-3">{items.map(item => <li key={`${item.skill}:${item.source}`} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1"><span className="min-w-0 break-words font-medium">{item.skill}</span><span className="min-w-0 break-all text-xs text-muted-foreground">{item.source}</span>{item.issue && <p className="col-span-2 text-xs text-destructive" role="alert">{item.issue}</p>}</li>)}</ul></section>;
+  return <section className="flex min-w-0 flex-col gap-3">{title && <h3 className="font-medium">{title} {items.length}</h3>}<ul className="flex min-w-0 flex-col gap-3">{items.map(item => <li key={`${item.skill}:${item.source}`} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1"><span className="min-w-0 break-words font-medium">{item.skill}</span><span className="min-w-0 break-all text-xs text-muted-foreground">{item.source}</span>{item.commit && <span className="col-span-2 text-xs text-muted-foreground">{zh ? "恢复提交" : "Restore commit"} <Revision value={item.commit} zh={zh} /></span>}{item.issue && <p className="col-span-2 text-xs text-destructive" role="alert">{item.issue}</p>}</li>)}</ul></section>;
 }
 function SkillNames({ title, names }: { title: string; names: string[] }) {
   const unique = [...new Set(names)];
@@ -53,8 +54,8 @@ export function RestoreReview({ plan, agents, home, zh }: { plan: RestorePlan; a
   const changed = plan.items.filter(item => item.sourceHash && item.recordedHash && item.sourceHash !== item.recordedHash);
   return <div className="flex flex-col gap-5 text-sm">
     {!plan.items.length && <p className="text-muted-foreground">{t("没有可恢复的技能。", "No skills to restore.")}</p>}
-    <ProjectSkillList items={plan.items.filter(item => !item.additional).map(item => ({ skill: item.skill, source: displayHomePath(item.source,home), issue:item.issue?notificationError(item.issue,zh,t("来源读取失败，请重新检查。","Could not read the source. Check again.")):undefined }))} zh={zh} title={t("重新安装", "Reinstall")} />
-    {!!plan.items.some(item => item.additional) && <ProjectSkillList items={plan.items.filter(item => item.additional).map(item => ({ skill: item.skill, source: displayHomePath(item.source,home), issue:item.issue?notificationError(item.issue,zh,t("来源读取失败，请重新检查。","Could not read the source. Check again.")):undefined }))} zh={zh} title={t("依赖新增", "Additional dependency skills")} />}
+    <ProjectSkillList items={plan.items.filter(item => !item.additional).map(item => ({ skill: item.skill, commit: item.commit, source: displayHomePath(item.source,home), issue:item.issue?notificationError(item.issue,zh,t("来源读取失败，请重新检查。","Could not read the source. Check again.")):undefined }))} zh={zh} title={t("重新安装", "Reinstall")} />
+    {!!plan.items.some(item => item.additional) && <ProjectSkillList items={plan.items.filter(item => item.additional).map(item => ({ skill: item.skill, commit: item.commit, source: displayHomePath(item.source,home), issue:item.issue?notificationError(item.issue,zh,t("来源读取失败，请重新检查。","Could not read the source. Check again.")):undefined }))} zh={zh} title={t("依赖新增", "Additional dependency skills")} />}
     <AffectedAgents ids={[...new Set(plan.items.flatMap(item => item.affectedAgents))].filter(id => agents.some(agent => agent.id === id && agent.detected))} agents={agents} zh={zh} />
     {!!plan.items.length && <p className="text-xs text-muted-foreground">{t("将覆盖项目共用目录中的对应技能文件，独立副本保留。", "Restore the current version into the project shared folder. Existing files may be replaced; independent copies remain.")}</p>}
     {!!changed.length && <p className="text-xs text-destructive">{t("来源已更新：", "Source updated:")}{changed.map(item => item.skill).join(" · ")}</p>}

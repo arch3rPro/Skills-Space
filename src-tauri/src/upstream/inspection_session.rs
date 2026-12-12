@@ -345,6 +345,7 @@ mod tests {
             skills: vec!["alpha".into(), "beta".into()],
             agents: vec!["codex".into(), "claude-code".into()],
             copy,
+            update_selection: None,
             source_hashes: Some(
                 preview
                     .skills

@@ -616,7 +616,10 @@ mod tests {
         assert_eq!(checked[0].status, "current", "{}", checked[0].message);
         fs::write(source.join("version.txt"), "two").unwrap();
         commit();
-        assert_eq!(check_updates(&e, &t).unwrap()[0].status, "available");
+        let updated = check_updates(&e, &t).unwrap();
+        assert_eq!(updated[0].status, "available");
+        let selected = e.inventory(&t).unwrap().skills.into_iter().map(|s| s.path).collect();
+        op.update_selection = Some(crate::upstream::tests::reviewed_update(&updated[0], selected));
         op.action = "update".into();
         op.agents.clear();
         op.eve_subagents.clear();

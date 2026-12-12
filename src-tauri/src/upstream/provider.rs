@@ -179,6 +179,7 @@ pub(super) fn snapshot(
         return Err("Discovery source identity changed.".into());
     }
     Ok(SourceSnapshot {
+        commit: None,
         internal: skill.internal,
         signature: skill.signature,
         hashes: vec![
@@ -710,7 +711,10 @@ if(kind==='tgz') {
                 "/.well-known/agent-skills/fixture-skill/SKILL.md",
                 format!("{}Version 2\n", doc("fixture-skill")),
             );
-            assert_eq!(check_updates(&e, &target).unwrap()[0].status, "available");
+            let checked = check_updates(&e, &target).unwrap();
+            assert_eq!(checked[0].status, "available");
+            let path = target.directory(&e.home).unwrap().join(".agents/skills/fixture-skill");
+            op.update_selection = Some(crate::upstream::tests::reviewed_update(&checked[0], vec![path.to_string_lossy().into_owned()]));
             op.action = "update".into();
             op.agents.clear();
             op.source_hashes = None;
@@ -729,6 +733,7 @@ if(kind==='tgz') {
                 .join(".agents/skills/fixture-skill/SKILL.md")
                 .is_file());
             op.action = "remove".into();
+            op.update_selection = None;
             op.agents = vec!["codex".into()];
             assert_eq!(apply(&e, &op).unwrap().items[0].status, "complete");
             assert!(e.inventory(&target).unwrap().skills.is_empty());

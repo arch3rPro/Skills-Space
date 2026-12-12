@@ -5,6 +5,7 @@ import type { Skill } from "./client";
 
 export function asInstalled(item: Skill): InstalledSkill {
   return { name: item.name, path: item.state?.file ?? item.path, description: item.description,
+    updateOrigin: item.installation?.updateOrigin, updateable: item.managedUpdateable,
     source: item.installation?.source ?? null, sourceUrl: item.installation?.sourceUrl ?? null,
     sourceType: item.installation?.sourceType ?? null, installSource: item.installation?.source ?? null,
     agents: ["deepseek-harness"], cliManaged: item.managed === true,

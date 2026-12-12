@@ -752,7 +752,7 @@ test("reviewed Git updates track the branch, retain explicit pins and aliases, a
     import { dirname, join } from "node:path";
     import { pathToFileURL } from "node:url";
     const [root, module, cliPackage] = process.argv.slice(1);
-    const { managedLifecycle, managedEntries } = await import(module);
+    const { managedLifecycle, managedEntries, updateOrigin } = await import(module);
     const lifecycle = managedLifecycle((_path, write) => write());
     const repo = join(root, "source.git"), project = join(root, "project"), pin = join(root, "pinned");
     const name = "tracked", url = "https://skills-fixture.invalid/team/source.git";
@@ -790,13 +790,47 @@ test("reviewed Git updates track the branch, retain explicit pins and aliases, a
     assert.deepEqual(await managedEntries(), {});
     assert.equal((await lifecycle.checkUpdates({ path: pin }, [name], signal))[0].status, "current");
     await mkdir(join(root, "home/.claude"));
-    for (const key of [name, "alternate"]) {
-      const [check] = await lifecycle.checkUpdates(target, [key], signal);
+    const lockPath = join(project, "skills-lock.json");
+    const initial = JSON.parse(await readFile(lockPath, "utf8"));
+    const otherUrl = "https://other.invalid/team/source.git";
+    const peer = join(project, ".agents/skills/elsewhere");
+    await mkdir(peer);
+    await writeFile(join(peer, "SKILL.md"), "---\nname: elsewhere\ndescription: Independent\n---\nKeep\n");
+    initial.skills.elsewhere = { ...initial.skills[name], sourceUrl: otherUrl, source: otherUrl };
+    await writeFile(lockPath, JSON.stringify(initial));
+    const ids = [name, "alternate"].map(key => updateOrigin(target, key, initial.skills[key]).id);
+    assert.equal(updateOrigin(target, "elsewhere", initial.skills.elsewhere).address, otherUrl);
+    assert.equal(updateOrigin(target, name, { sourceType: "gitlab", source: "team/source" }), null);
+    assert.deepEqual(await lifecycle.checkUpdates(target, Object.keys(initial.skills), signal, []), []);
+    const checks = await lifecycle.checkUpdates(target, [name, "elsewhere", "alternate"], signal, ids);
+    assert.deepEqual(checks.map(item => item.name), [name, "alternate"]);
+    assert.deepEqual(await managedEntries(project), initial.skills);
+    assert.equal(updateOrigin(target, name, initial.skills[name]).commit, a);
+    const primary = join(project, ".agents/skills", name, "SKILL.md");
+    const original = await readFile(primary, "utf8");
+    await writeFile(primary, original + "local edit");
+    await assert.rejects(lifecycle.reviewUpdate(target, name, signal, checks[0]), /update-conflict/);
+    await writeFile(primary, original);
+    await writeFile(lockPath, JSON.stringify({ ...initial, skills: { ...initial.skills, [name]: { ...initial.skills[name], sourceUrl: otherUrl } } }));
+    await assert.rejects(lifecycle.checkUpdates(target, Object.keys(initial.skills), signal, ids), /update-conflict/);
+    await assert.rejects(lifecycle.reviewUpdate(target, name, signal, checks[0]), /update-conflict/);
+    await writeFile(lockPath, JSON.stringify(initial));
+    for (const check of checks) {
+      const key = check.name;
       assert.equal(check.status, "available");
       assert.equal(check.localState, "clean");
-      const preview = await lifecycle.reviewUpdate(target, key, signal);
+      assert.equal(check.latestCommit, b);
+      assert.ok(check.review);
+      const preview = await lifecycle.reviewUpdate(target, key, signal, check);
       assert.deepEqual(await lifecycle.update(preview.token, target), { updated: [key], failed: false });
-      const record = (await managedEntries(project))[key];
+      const entries = await managedEntries(project);
+      assert.deepEqual(entries.elsewhere, initial.skills.elsewhere);
+      assert.ok((await readFile(join(peer, "SKILL.md"), "utf8")).endsWith("Keep\n"));
+      if (key === name) {
+        assert.deepEqual(entries.alternate, initial.skills.alternate);
+        assert.ok((await readFile(join(project, ".agents/skills/alternate/SKILL.md"), "utf8")).endsWith("A\n"));
+      }
+      const record = entries[key];
       assert.equal(record.ref, "main");
       assert.equal(record.commit, b);
       assert.equal(record.skillName ?? key, name);
@@ -1121,6 +1155,22 @@ test("official provider keeps undiscovered managed skills scoped and protects sh
     }
     assert.notEqual(global.items[0].id, a.items[0].id);
     assert.notEqual(a.items[0].id, b.items[0].id);
+    const installation = a.items[0].installation.updateOrigin.id;
+    assert.notEqual(installation, b.items[0].installation.updateOrigin.id);
+    assert.deepEqual(await (await post("check-updates", { workspace: "a", installations: [] })).json(), []);
+    assert.equal((await post("check-updates", { workspace: "b", installations: [installation] })).status, 409);
+    await writeFile(join(source, "SKILL.md"), "---\\nname: scope-fixture\\ndescription: An isolated managed fixture\\n---\\nFixture body revised\\n");
+    const [change] = await (await post("check-updates", { workspace: "a", installations: [installation] })).json();
+    assert.equal(change.status, "available");
+    assert.equal(change.installation, installation);
+    const selected = { workspace: "a", skill: a.items[0].id, installation, review: change.review };
+    assert.equal((await post("update-preview", { ...selected, installation: b.items[0].installation.updateOrigin.id })).status, 409);
+    const proposed = await (await post("update-preview", selected)).json();
+    assert.deepEqual(proposed.changedFiles, ["SKILL.md"]);
+    assert.deepEqual(await (await post("update", { workspace: "a", token: proposed.token })).json(), { updated: ["scope-fixture"], failed: false });
+    const installed = dir => readFile(join(dir, ".agents/skills/scope-fixture/SKILL.md"), "utf8");
+    assert.match(await installed(project), /revised/);
+    for (const dir of [home, other]) assert.doesNotMatch(await installed(dir), /revised/);
     assert.equal(global.policy.status, "ready");
     assert.equal(global.items[0].state.canSetPolicy, true);
     const policyFile = join(dshHome, "skills-space/skill-policy.json");

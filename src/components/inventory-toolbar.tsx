@@ -51,8 +51,9 @@ export function InventoryToolbarRefresh({ label, busy, disabled, onClick }: { la
   return <Hint text={label} disabled={disabled}><Button variant="ghost" className="toolbar-secondary-action" data-toolbar-priority="3" aria-label={label} aria-busy={busy} disabled={disabled} onClick={onClick}><RefreshCwIcon aria-hidden="true" className={busy ? "animate-spin motion-reduce:animate-none" : undefined} /><span className="toolbar-secondary-label">{label}</span></Button></Hint>;
 }
 
-export function InventoryToolbarCheckUpdates({ label, checking, disabled, onClick }: { label: string; checking: boolean; disabled: boolean; onClick: () => void }) {
-  return <Hint text={label} disabled={disabled}><Button variant="ghost" className="toolbar-secondary-action" data-toolbar-priority="2" aria-label={label} aria-busy={checking} disabled={disabled} onClick={onClick}>{checking ? <LoaderCircleIcon aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <SearchCheckIcon aria-hidden="true" />}<span className="toolbar-secondary-label">{label}</span></Button></Hint>;
+export function InventoryToolbarCheckUpdates({ label, scope, checking, disabled, onClick }: { label: string; scope?: string; checking: boolean; disabled: boolean; onClick: () => void }) {
+  const description = scope ? [label, scope].join(" · ") : label;
+  return <Hint text={description} disabled={disabled}><Button variant="ghost" className="toolbar-secondary-action" data-toolbar-priority="2" aria-label={description} aria-busy={checking} disabled={disabled} onClick={onClick}>{checking ? <LoaderCircleIcon aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <SearchCheckIcon aria-hidden="true" />}<span className="toolbar-secondary-label">{label}</span></Button></Hint>;
 }
 
 export function InventoryToolbarBatchSelect({ label, cancelLabel, selecting, disabled, onClick, buttonRef }: { label: string; cancelLabel: string; selecting: boolean; disabled: boolean; onClick: () => void; buttonRef?: Ref<HTMLButtonElement> }) {

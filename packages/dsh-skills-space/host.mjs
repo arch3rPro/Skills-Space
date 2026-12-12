@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { hasNativeTrash, InstallRejection, managedCandidate, managedEntries, managedLifecycle, skillVersion } from './managed.mjs';
+import { hasNativeTrash, InstallRejection, managedCandidate, managedEntries, managedLifecycle, skillVersion, updateOrigin } from './managed.mjs';
 import { marketplace } from './marketplace.mjs';
 import { installSkillPolicy, PolicyRejection } from './policy.mjs';
 
@@ -476,6 +476,7 @@ export async function apply(ctx) {
         const members = memberships.get(key) ?? [];
         const cliAddressable = cliIds.has(key);
         const entry = cliAddressable ? entries?.[candidate.name] : undefined;
+        const origin = updateOrigin({ path: workspace?.path }, candidate.name, entry);
         if (ids.has(key)) return [];
         ids.add(key);
         let nativePath = null;
@@ -492,10 +493,8 @@ export async function apply(ctx) {
             path: displayPath(path), source: candidate.source,
             shadowed: members.length > 0 && members.every(member => member.shadowed),
             discoverable: members.length > 0, memberships: members, cliAddressable,
-            installation: { source: typeof entry?.source === 'string' ? entry.source : null, sourceType: typeof entry?.sourceType === 'string' ? entry.sourceType : null, sourceUrl: typeof entry?.sourceUrl === 'string' ? entry.sourceUrl : null, version: [entry?.skillFolderHash, entry?.computedHash, entry?.wellKnownDigest].find(value => typeof value === 'string' && value.trim()) ?? null },
-            managedUpdateable: removalAllowed && entries !== undefined && cliAddressable
-              && ['github', 'gitlab', 'git', 'local', 'well-known'].includes(entry?.sourceType)
-              && (entry?.sourceType !== 'git' || typeof entry.sourceUrl === 'string'),
+            installation: { updateOrigin: origin, source: typeof entry?.source === 'string' ? entry.source : null, sourceType: typeof entry?.sourceType === 'string' ? entry.sourceType : null, sourceUrl: typeof entry?.sourceUrl === 'string' ? entry.sourceUrl : null, version: [entry?.skillFolderHash, entry?.computedHash, entry?.wellKnownDigest].find(value => typeof value === 'string' && value.trim()) ?? null },
+            managedUpdateable: removalAllowed && !!origin,
             managedRemovable: removalAllowed && entries !== undefined && cliAddressable, nativeRemovable: nativePath !== null,
             managed: entries ? managedIds.has(key) : null,
             removable: removalAllowed && entries !== undefined && cliAddressable || nativePath !== null,
@@ -791,12 +790,23 @@ export async function apply(ctx) {
     const workspace = input.workspace == null ? undefined : workspaces().find(row => row.id === input.workspace);
     if ((input.workspace != null && !workspace) || (workspace && await parentRepository(workspace.path))) throw new InstallRejection('destination');
     const target = { path: workspace?.path ?? null };
+    if (action === 'check-updates') {
+      const { installations } = input;
+      if (installations !== undefined && (!Array.isArray(installations)
+        || installations.some(id => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)))) throw new InstallRejection('selection');
+      return withInventory(inventoryPreset(null), workspace, signal, items => {
+        const names = items.filter(item => item.public.managedUpdateable).map(item => item.candidate.name);
+        return managed.checkUpdates(target, names, signal, installations);
+      });
+    }
     if (action === 'update') return managed.update(input.token, target);
     if (typeof input.skill !== 'string' || !/^[a-f0-9]{64}$/.test(input.skill)) throw new InstallRejection('selection');
     return withInventory(inventoryPreset(null), workspace, signal, async items => {
       const item = items.find(candidate => candidate.key === input.skill);
       if (!item?.public.managedUpdateable) throw new InstallRejection('update-unavailable');
-      return managed.reviewUpdate(target, item.candidate.name, signal);
+      if (input.installation !== item.public.installation.updateOrigin?.id
+        || typeof input.review !== 'string' || !/^[a-f0-9]{64}$/.test(input.review)) throw new InstallRejection('update-conflict');
+      return managed.reviewUpdate(target, item.candidate.name, signal, input);
     });
   }
 
@@ -809,9 +819,9 @@ export async function apply(ctx) {
         const url = new URL(request.url);
         if (request.method === 'POST') {
           const action = url.searchParams.get('action') ?? 'placement';
-          if (!['placement', 'preview', 'install', 'directories', 'create', 'removal-preview', 'remove', 'reveal', 'policy-preview', 'policy', 'open-configuration', 'open-directory', 'update-preview', 'update'].includes(action) || !localWrite(request, action)) return Response.json({ error: 'forbidden' }, { status: 403 });
+          if (!['placement', 'preview', 'install', 'directories', 'create', 'removal-preview', 'remove', 'reveal', 'policy-preview', 'policy', 'open-configuration', 'open-directory', 'check-updates', 'update-preview', 'update'].includes(action) || !localWrite(request, action)) return Response.json({ error: 'forbidden' }, { status: 403 });
           const text = await request.text();
-          if (text.length > (action === 'placement' ? 256 : 16384)) return Response.json({ error: 'request' }, { status: 400 });
+          if (text.length > (action === 'placement' ? 256 : action === 'check-updates' ? 1024 * 1024 : 16384)) return Response.json({ error: 'request' }, { status: 400 });
           let input;
           try { input = JSON.parse(text); } catch { return Response.json({ error: 'request' }, { status: 400 }); }
           if (!input || typeof input !== 'object' || Array.isArray(input)) return Response.json({ error: 'request' }, { status: 400 });
@@ -838,7 +848,8 @@ export async function apply(ctx) {
             }catch(error){return Response.json({error:'configuration-open',message:error instanceof Error?error.message:String(error)},{status:503});}
           }
           if (action === 'policy-preview' || action === 'policy') return Response.json(await changePolicy(action, input, request.signal));
-          if (action === 'update-preview' || action === 'update') return Response.json(await manageUpdate(action, input, request.signal));
+          if (action === 'check-updates' && !Array.isArray(input.installations)) throw new InstallRejection('selection');
+          if (action === 'check-updates' || action === 'update-preview' || action === 'update') return Response.json(await manageUpdate(action, input, request.signal));
           if (['create', 'removal-preview', 'remove', 'reveal'].includes(action)) return Response.json(await manageFiles(action, input, request.signal));
           if (action !== 'placement') {
             const target = await installationTarget(input);
@@ -857,14 +868,7 @@ export async function apply(ctx) {
         if (url.searchParams.has('store')) return await marketplace(url.searchParams, request.signal);
         if (url.searchParams.has('inventory') || url.searchParams.has('preset')) return await browse(url, request.signal);
         if (url.searchParams.has('check-updates')) {
-          const workspaceId = url.searchParams.get('workspace');
-          const workspace = workspaceId == null ? undefined : workspaces().find(row => row.id === workspaceId);
-          if (workspaceId != null && (!workspace || await parentRepository(workspace.path))) throw new InstallRejection('destination');
-          const target = { path: workspace?.path ?? null };
-          return Response.json(await withInventory(inventoryPreset(null), workspace, request.signal, async items => {
-            const names = items.filter(item => item.public.managedUpdateable).map(item => item.candidate.name);
-            return managed.checkUpdates(target, names, request.signal);
-          }));
+          return Response.json(await manageUpdate('check-updates', { workspace: url.searchParams.get('workspace') }, request.signal));
         }
         const editors = ctx.configEditor.configuration();
         return Response.json({

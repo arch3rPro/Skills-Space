@@ -241,14 +241,45 @@ function aliasOf(entry, name) {
   return { from: entry.skillName, to: name };
 }
 
-function updateSource(entry) {
-  if (entry.sourceType === 'well-known') return entry.sourceBaseUrl || entry.sourceUrl || null;
-  const source = entry.sourceType === 'github' ? entry.source : entry.sourceUrl || entry.source;
-  if (typeof source !== 'string' || !source || !['github', 'gitlab', 'git', 'local'].includes(entry.sourceType)) return null;
-  if (['git', 'gitlab'].includes(entry.sourceType) && !entry.sourceUrl && !source.includes('://')) return null;
+function updateAddress(entry, target) {
+  const type = entry?.sourceType;
+  const value = type === 'well-known' ? entry.sourceBaseUrl || entry.sourceUrl : entry?.sourceUrl || entry?.source;
+  if (typeof value !== 'string' || !value || /[\x00-\x1f]/.test(value)) return null;
+  if (type === 'local') return resolve(target.path ?? homedir(), value);
+  if (!['github', 'git', 'gitlab', 'well-known'].includes(type)) return null;
+  if (type === 'github' && repository(value)) return value;
+  const url = URL.parse(value);
+  if (!url || url.username || url.password || url.search || url.hash) return null;
+  if (url.protocol === 'https:' || (type === 'well-known' && url.protocol === 'http:' &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) return value;
+  return null;
+}
+
+export function updateOrigin(target, name, entry) {
+  const address = updateAddress(entry, target);
+  if (!address) return null;
+  const id = createHash('sha256').update(JSON.stringify([target.path ?? null, name, entry])).digest('hex');
+  return { id, address, kind: entry.sourceType, ref: typeof entry.ref === 'string' ? entry.ref : null,
+    commit: /^[a-f\d]{40}$/i.test(entry.commit ?? '') ? entry.commit : null };
+}
+
+function updateSource(entry, target) {
+  const source = updateAddress(entry, target);
+  if (!source || entry.sourceType === 'well-known') return source;
   const folder = typeof entry.skillPath === 'string' ? entry.skillPath.replace(/\/?SKILL\.md$/, '').replace(/\/$/, '') : '';
-  const append = !source.endsWith('.git') && !source.startsWith('git@') && !source.startsWith('ssh://') && (!source.includes('://') || ['github.com', 'gitlab.com'].includes(URL.parse(source)?.hostname));
-  return `${append && folder ? `${source.replace(/\/$/, '')}/${folder}` : source}${entry.ref ? `#${entry.ref}` : ''}`;
+  if (entry.sourceType === 'local') return folder ? join(source, folder) : source;
+  // Always resolve the recorded host. A shortened owner/repo is ambiguous outside GitHub.
+  return source + (entry.ref ? '#' + entry.ref : '');
+}
+
+function checkedRevision(installation, plan, name, currentHash) {
+  return createHash('sha256').update(JSON.stringify([
+    installation, currentHash, plan.hashes.get(name), plan.git?.commit, plan.digests?.get(name),
+  ])).digest('hex');
+}
+
+async function updateDirectory(directory) {
+  return (await fileInfo(directory))?.isDirectory() && (await fileInfo(join(directory, 'SKILL.md')))?.isFile();
 }
 
 async function reviewRevision(path, entry, independent = false) {
@@ -518,20 +549,26 @@ export function managedLifecycle(withFileLock) {
         ...(plan.download ? { collection: 'native' } : {}) };
     });
   }
-  async function reviewUpdate(target, name, signal) {
+  async function reviewUpdate(target, name, signal, expected) {
     if (!skillName(name)) throw new InstallRejection('update-unavailable');
     const root = target.path ?? homedir();
     await checkTarget(root);
     const entries = await managedEntries(target.path);
     const entry = entries[name];
-    const source = entry && updateSource(entry);
+    const source = entry && updateSource(entry, target);
     const installed = join(root, '.agents/skills', name);
-    if (!source || !(await fileInfo(join(installed, 'SKILL.md')))?.isFile()) throw new InstallRejection('update-unavailable');
+    const installation = updateOrigin(target, name, entry)?.id;
+    if (!source || !installation || !(await updateDirectory(installed))) throw new InstallRejection('update-unavailable');
+    if (expected && installation !== expected.installation) throw new InstallRejection('update-conflict');
     const inspected = await preview(source, target, signal, { alias: aliasOf(entry, name), includeInternal: true });
     const plan = plans.get(inspected.token);
     if (!plan?.hashes.has(name)) { plans.delete(inspected.token); throw new InstallRejection('update-unavailable'); }
     const currentHash = await contentHash(installed);
     const latestHash = plan.hashes.get(name);
+    if (expected && expected.review !== checkedRevision(installation, plan, name, currentHash)) {
+      plans.delete(inspected.token);
+      throw new InstallRejection('update-conflict');
+    }
     const currentFiles = await fileHashes(installed);
     const latestFiles = plan.fileDetails.get(name);
     const changedFiles = [...new Set([...currentFiles.keys(), ...latestFiles.keys()])].filter(path => currentFiles.get(path) !== latestFiles.get(path)).sort();
@@ -540,23 +577,29 @@ export function managedLifecycle(withFileLock) {
     return { token: inspected.token, name, source: entry.source, changed: latestHash !== currentHash,
       localModified: recordedMatch === null ? null : !recordedMatch, changedFiles };
   }
-  async function checkUpdates(target, names, signal) {
+  async function checkUpdates(target, names, signal, installations) {
     const root = target.path ?? homedir();
     await checkTarget(root);
     const entries = await managedEntries(target.path);
     const groups = new Map();
     const result = new Map();
+    const ids = new Map();
+    const selected = installations && new Set(installations);
     for (const name of [...new Set(names)]) {
       const entry = entries[name];
-      const source = entry && updateSource(entry);
-      if (!skillName(name) || !source || !(await fileInfo(join(root, '.agents/skills', name, 'SKILL.md')))?.isFile()) continue;
+      const id = updateOrigin(target, name, entry)?.id;
+      if (!id || (selected && !selected.has(id)) || !skillName(name)) continue;
+      const source = updateSource(entry, target);
+      if (!source || !(await updateDirectory(join(root, '.agents/skills', name)))) continue;
+      ids.set(name, id);
       const key = JSON.stringify([source, entry.skillName ? name : null]);
       const group = groups.get(key) ?? [];
       group.push(name);
       groups.set(key, group);
     }
+    if (selected && selected.size !== ids.size) throw new InstallRejection('update-conflict');
     for (const group of groups.values()) {
-      const source = updateSource(entries[group[0]]);
+      const source = updateSource(entries[group[0]], target);
       let inspected;
       try {
         inspected = await preview(source, target, signal, { includeInternal: true, alias: aliasOf(entries[group[0]], group[0]), checkRevisions: new Map(group.map(name => [name, entries[name]?.computedHash || entries[name]?.skillFolderHash])) });
@@ -569,11 +612,15 @@ export function managedLifecycle(withFileLock) {
           const latestRevision = revisions[0] ?? null;
           const localMatch = await recordedSnapshotMatches(target, name, entry, installed, signal).catch(() => null);
           const localState = localMatch === true ? 'clean' : localMatch === false ? 'modified' : 'unverified';
-          result.set(name, { name, status: !currentRevision || !latestRevision ? 'unknown' : revisions.includes(currentRevision) ? 'current' : 'available', localState, currentRevision, latestRevision });
+          const installation = ids.get(name);
+          const status = !currentRevision || !latestRevision || !plan?.hashes.has(name) ? 'unknown'
+            : revisions.includes(currentRevision) ? 'current' : 'available';
+          const review = status === 'available' ? checkedRevision(installation, plan, name, await contentHash(installed)) : null;
+          result.set(name, { name, installation, review, status, localState, currentRevision, latestRevision, latestCommit: plan?.git?.commit ?? null });
         }
       } catch (error) {
         if (signal?.aborted) throw error;
-        for (const name of group) result.set(name, { name, status: 'unknown', localState: 'unverified', currentRevision: null, latestRevision: null });
+        for (const name of group) result.set(name, { name, installation: ids.get(name), status: 'unknown', localState: 'unverified', currentRevision: null, latestRevision: null });
       } finally {
         if (inspected) plans.delete(inspected.token);
       }
@@ -584,7 +631,7 @@ export function managedLifecycle(withFileLock) {
     if (!skillName(name) || !/^[a-f\d]{64}$/i.test(expectedRevision)) throw new InstallRejection('diff-unavailable');
     const root = target.path ?? homedir();
     const entry = (await managedEntries(target.path))[name];
-    const source = entry && updateSource(entry);
+    const source = entry && updateSource(entry, target);
     if (!source) throw new InstallRejection('diff-unavailable');
     const installed = join(root, '.agents/skills', name);
     const current = await comparisonFiles(installed);
@@ -606,7 +653,7 @@ export function managedLifecycle(withFileLock) {
   }
   async function diffStatus(target, name, signal) {
     const entry = (await managedEntries(target.path))[name];
-    if (!entry || !updateSource(entry)) return { modified: false, revision: null };
+    if (!entry || !updateSource(entry, target)) return { modified: false, revision: null };
     const installed = join(target.path ?? homedir(), '.agents/skills', name);
     const matches = await recordedSnapshotMatches(target, name, entry, installed, signal).catch(() => null);
     return { modified: matches === false, revision: matches === false ? await contentHash(installed).catch(() => null) : null };
@@ -622,7 +669,7 @@ export function managedLifecycle(withFileLock) {
     const direct = await installedRevisionMatches(installed, entry);
     if (direct === true) return true;
     const recorded = entry?.computedHash || entry?.skillFolderHash;
-    const source = entry && updateSource(entry);
+    const source = entry && updateSource(entry, target);
     const pinned = source && installedSource(source, entry, recorded);
     const website = entry?.sourceType === 'well-known' && typeof entry.wellKnownDigest === 'string';
     if (!pinned && !website) return direct;
@@ -644,6 +691,7 @@ export function managedLifecycle(withFileLock) {
       await checkTarget(root);
       const entries = await managedEntries(target.path);
       if (JSON.stringify(entries[plan.name]) !== JSON.stringify(plan.entry)
+        || !(await updateDirectory(join(root, '.agents/skills', plan.name)))
         || await contentHash(join(root, '.agents/skills', plan.name)) !== plan.currentHash) throw new InstallRejection('update-conflict');
       if (plan.latestHash === plan.currentHash) return { updated: [], failed: false };
       const local = plan.files.get(plan.name);

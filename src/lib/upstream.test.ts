@@ -612,3 +612,60 @@ test("DSH managed states preserve unavailable observations and source URL search
   const observed = { ...inventory, skills: [base] };
   assert.deepEqual(visibleSkills(observed, "SOURCE-REPOSITORY", ""), [base]);
 });
+
+test("update sources merge public GitHub aliases and keep exact Git hosts, ports and groups", async () => {
+  const { updateSourceKey, updateSourceOptions, compareCommits } = await import("./skill-updates.ts");
+  const origin = { id: "one", kind: "github", address: "Owner/Repo", commit: "a".repeat(40) };
+  const web = { ...origin, kind: "git", address: "https://github.com/owner/repo.git", ref: "release" };
+  const ssh = { ...web, address: "git@github.com:Owner/Repo.git" };
+  const privateGit = { ...web, address: "https://git.example.org/team/repo.git" };
+  const alternatives = ["https://other.example.org/team/repo.git", "https://git.example.org:8443/team/repo.git",
+    "https://git.example.org/team/tools/repo.git", "https://git.example.org/team/Repo.git"];
+  for (const kind of ["gitlab", "git"]) {
+    const other = alternatives.map(address => ({ ...privateGit, kind, address }));
+    const options = updateSourceOptions([origin, ssh, web, privateGit, ...other, null], "");
+    assert.equal(options.length, 6);
+    assert.equal(updateSourceKey(ssh), updateSourceKey(origin));
+    assert.equal(options.filter(item => item.label === "github.com/owner/repo").length, 1);
+  }
+  assert.equal(updateSourceKey({ ...privateGit, address: "team/repo" }), null);
+  assert.equal(updateSourceKey({ ...web, address: "https://user@github.com/owner/repo" }), null);
+  assert.notEqual(updateSourceKey({ ...web, kind: "well-known" }), updateSourceKey(web));
+  const b = "b".repeat(40);
+  assert.equal(compareCommits(ssh, b), "https://github.com/owner/repo/compare/" + origin.commit + ".." + b);
+  assert.equal(compareCommits(privateGit, b), null);
+  assert.equal(compareCommits(web, b.slice(0, 7)), null);
+  assert.equal(compareCommits(web, web.commit), null);
+});
+
+test("source checks replace only requested results and bind updates to the chosen installation paths", async () => {
+  const { desktopUpdateChecks, matchesUpdate, mergeUpdateChecks, selectedUpdates } = await import("./skill-updates.ts");
+  const updateOrigin = { id: "first", address: "https://one.invalid/team/repo.git", kind: "git" };
+  const shared = { ...inventory.skills[0], cliManaged: true, updateable: true, updateOrigin };
+  const copy = { ...shared, path: "/other/review" };
+  const peer = { ...shared, name: "peer", path: "/codex/peer", updateOrigin: { ...updateOrigin, id: "peer" } };
+  const record = { installation: "first", skill: shared.name, status: "available" as const, message: "",
+    targets: "locations", currentRevision: "before", latestRevision: "after", latestCommit: "f".repeat(40) };
+  const elsewhere = { ...record, installation: "other", skill: "elsewhere" };
+  const previous = [{ ...record, latestRevision: "old" }, elsewhere];
+  const checked = mergeUpdateChecks(previous, [record, { ...elsewhere, latestRevision: "unexpected" }], ["first"]);
+  assert.deepEqual(checked, [elsewhere, record]);
+  const scoped = desktopUpdateChecks(previous, [record], ["first"]);
+  const afterClear = desktopUpdateChecks(scoped, [elsewhere], ["other"]);
+  assert.equal(afterClear[0].sourceScoped, true);
+  assert.equal(matchesUpdate(shared, afterClear[0], false), true);
+  assert.equal(matchesUpdate({ ...copy, cliManaged: false, sourceType: "local-sync", updateOrigin: null }, afterClear[0], false), false);
+  assert.equal(matchesUpdate({ ...copy, updateOrigin: peer.updateOrigin }, afterClear[0], true), false);
+  assert.equal(desktopUpdateChecks(afterClear, [record])[0].sourceScoped, undefined);
+  assert.deepEqual(mergeUpdateChecks(previous, [record], []), previous);
+  assert.deepEqual(mergeUpdateChecks(previous, [], ["first"]), [elsewhere]);
+  assert.deepEqual(mergeUpdateChecks(previous, []), []);
+  const changes = [...checked, { ...record, skill: peer.name, installation: "peer" }];
+  assert.deepEqual(selectedUpdates([copy, copy], changes), {
+    review: { installation: "first", targets: "locations", latestRevision: "after", latestCommit: record.latestCommit, paths: [copy.path] },
+  });
+  assert.deepEqual(selectedUpdates([{ ...shared, updateOrigin: peer.updateOrigin }], checked), {});
+  assert.deepEqual(selectedUpdates([shared, peer], [{ ...record, status: "current" }]), {});
+  assert.deepEqual(selectedUpdates([shared, copy], checked).review.paths, [shared.path, copy.path]);
+  assert.equal(canUpdate([shared, { ...copy, updateOrigin: { ...updateOrigin, id: "different" } }], [shared.name]), false);
+});

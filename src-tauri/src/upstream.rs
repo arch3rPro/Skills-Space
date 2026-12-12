@@ -22,6 +22,7 @@ use tauri::ipc::{Channel, JavaScriptChannelId};
 pub mod restoration;
 pub mod skill_sync;
 pub mod source_removal;
+mod update_scope;
 mod update_safety;
 pub mod usage;
 pub mod workshop;
@@ -161,6 +162,8 @@ pub struct Agent {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Skill {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    update_origin: Option<update_scope::Origin>,
     #[serde(default)]
     source_type: Option<String>,
     #[serde(default)]
@@ -864,6 +867,7 @@ impl Engine {
                     let skill = observed
                         .entry((name.clone(), canonical.clone()))
                         .or_insert_with(|| Skill {
+                            update_origin: None,
                             source_type: None,
                             plugin_name: None,
                             name,
@@ -1015,8 +1019,12 @@ impl Engine {
             if skill.source_type.as_deref() == Some("well-known") {
                 skill.install_source = provider::reinstall_source(entry);
             }
-            skill.updateable = skill.source.is_some()
-                && (entry["sourceType"] == "well-known"
+            if skill.cli_managed {
+                skill.update_origin = update_scope::origin(target, &skill.name, entry);
+            }
+            skill.updateable = skill.update_origin.is_some()
+                && (entry["sourceType"] == "local" && entry[revision_key(target,entry)].as_str().is_some_and(|hash| !hash.is_empty())
+                    || entry["sourceType"] == "well-known"
                     && entry["wellKnownDigest"].is_string()
                     && provider::reinstall_source(entry).is_some()
                     && !skill.agents.iter().any(|a| a == "eve")
@@ -1691,6 +1699,8 @@ pub struct Operation {
     copy: bool,
     #[serde(default)]
     source_hashes: Option<BTreeMap<String, Option<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    update_selection: Option<BTreeMap<String, update_scope::Selection>>,
     #[serde(default)]
     include_internal: bool,
     #[serde(default)]
@@ -2214,7 +2224,7 @@ fn apply(engine: &Engine, operation: &Operation) -> Result<OperationResult, Stri
         engine.report_installation("checking", 0, operation.skills.len());
     }
     let mut result = apply_dispatch(engine, operation)?;
-    if let Err(error) = skill_sync::detach_removed_sources(engine) {
+    if let Err(error) = operation.update_selection.is_none().then(|| skill_sync::detach_removed_sources(engine)).transpose() {
         result.items.push(ItemResult {
             skill: operation.skills.join(", "),
             status: "failed".into(),
@@ -2231,6 +2241,9 @@ fn apply(engine: &Engine, operation: &Operation) -> Result<OperationResult, Stri
     Ok(result)
 }
 fn apply_dispatch(engine: &Engine, operation: &Operation) -> Result<OperationResult, String> {
+    if operation.update_selection.is_some() {
+        return apply_unlocked(engine, operation, None);
+    }
     if operation.sync_origin.is_some() {
         return skill_sync::sync(engine, operation);
     }
@@ -2300,6 +2313,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
     let initial_args = operation_args_with_agents(engine, operation, Some(&initial.agents))?;
     source_removal::validate(engine, operation)?;
     let initial_lock = engine.lock(&operation.target)?;
+    update_scope::validate(operation, &initial, &initial_lock)?;
     if operation.action == "update" {
         eve::validate_locked(engine, operation, &initial_lock, &initial)?;
     }
@@ -2322,6 +2336,9 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                 .iter()
                 .filter(|skill| &skill.name == name)
                 .filter(|skill| operation.removal_source.is_none() || skill.cli_managed)
+                .filter(|skill| operation.update_selection.as_ref().is_none_or(|selection| {
+                    selection[name].paths.contains(&skill.path)
+                }))
                 .collect();
             if records.is_empty()
                 && operation.action == "remove"
@@ -2465,7 +2482,13 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
         for name in &operation.skills {
             update_snapshots.insert(
                 name.clone(),
-                source_snapshot_from_entry(engine, &operation.target, name, &initial_lock["skills"][name], &mut source_cache),
+                source_snapshot_from_entry(engine, &operation.target, name, &initial_lock["skills"][name], &mut source_cache)
+                    .and_then(|snapshot| {
+                        if let Some(selection) = &operation.update_selection {
+                            update_scope::check_snapshot(&selection[name], &snapshot, &initial_lock["skills"][name], &operation.target)?;
+                        }
+                        Ok(snapshot)
+                    }),
             );
         }
     }
@@ -2477,6 +2500,8 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
     }
     let batch = if operation.action == "add"
         || operation.action == "update"
+            && operation.update_selection.is_none()
+            && !batch_operation.skills.iter().any(|name| initial_lock["skills"][name]["sourceType"] == "local")
             && skill_sync::automatic_targets_match(&initial, &batch_operation.skills)
             && !batch_operation.skills.is_empty()
             && !skill_sync::has_relations(engine, &operation.skills)?
@@ -2575,6 +2600,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
         } else {
             None
         };
+        let review = operation.update_selection.as_ref().and_then(|selection| selection.get(name));
         let before_signatures: BTreeMap<_, _> = before
             .skills
             .iter()
@@ -2583,7 +2609,8 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                     !batch.skills.contains(&skill.name)
                 } else {
                     &skill.name != name
-                }) || operation.removal_source.is_some() && !skill.cli_managed
+                }) || review.is_some_and(|selection| !selection.paths.contains(&skill.path))
+                    || operation.removal_source.is_some() && !skill.cli_managed
                     || operation.action == "add"
                         && skill.agents.iter().any(|id| id == "eve")
                         && !eve::paths(operation, &engine.home, &skill.name).is_ok_and(|paths| {
@@ -2608,7 +2635,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
         single.skills = vec![name.clone()];
         let before_lock = match &batch {
             Some(batch) => batch.lock.clone(),
-            None if index == 0 => initial_lock.clone(),
+            None if index == 0 && review.is_none() => initial_lock.clone(),
             None => engine.lock(&single.target)?,
         };
         let removal = if let Some(plan) = removals.iter().find(|plan| &plan.skill == name) {
@@ -2659,12 +2686,18 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                 if let Some(snapshot) = &snapshot {
                     let entry = &before_lock["skills"][name];
                     // Explicit add always writes. Preserve local edits on an unchanged source.
-                    if entry[revision_key(&single.target, entry)].as_str()
+                    if let Some(selection) = review {
+                        if !preserved_lock_entry(engine, &single.target, &initial_lock, &before_lock, name) {
+                            Err("The update source changed. Check updates again.".into())
+                        } else {
+                            update_scope::install(engine, &single, &before, &before_lock, selection, snapshot)
+                        }
+                    } else if entry[revision_key(&single.target, entry)].as_str()
                         .is_some_and(|hash| snapshot.hashes.iter().any(|candidate| candidate == hash))
                     {
                         Ok(ProcessResult { success: true, stdout: String::new(), stderr: String::new() })
                     } else {
-                        skill_sync::update_args(engine, &single, &before, entry)
+                        skill_sync::update_args(engine, &single, &before, entry, None)
                             .and_then(|args| engine.cli_with_internal(&args, &single.target, snapshot.internal))
                     }
                 } else {
@@ -2696,6 +2729,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                             .skills
                             .iter()
                             .filter(|skill| &skill.name == name
+                                && review.is_none_or(|r| r.paths.contains(&skill.path))
                                 && (operation.action != "update" || skill.source_type.as_deref() != Some("local-sync")))
                             .collect();
                         let matches =
@@ -2710,7 +2744,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                         let targets_preserved = before
                             .skills
                             .iter()
-                            .filter(|skill| &skill.name == name)
+                            .filter(|skill| &skill.name == name && review.is_none_or(|r| r.paths.contains(&skill.path)))
                             .all(|skill| {
                                 skill
                                     .agents
@@ -2832,6 +2866,12 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                                 let old = &before_lock["skills"][name];
                                 let hash_key = revision_key(&operation.target, old);
                                 targets_preserved
+                                    && review.is_none_or(|selection| {
+                                        selection.paths.iter().all(|path| records.iter().any(|skill| &skill.path == path))
+                                            && lock.is_some_and(|lock| update_scope::preserved(
+                                                engine, &single.target, name, &before_lock, lock, snapshot
+                                            ))
+                                    })
                                     && records.iter().all(|current| before.skills.iter().any(|previous|
                                         previous.name == *name && previous.path == current.path
                                         && current.cli_agents.iter().all(|id| previous.cli_agents.contains(id))))
@@ -2999,7 +3039,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
             }
         }
     }
-    if matches!(operation.action.as_str(), "update" | "remove") {
+    if operation.update_selection.is_none() && matches!(operation.action.as_str(), "update" | "remove") {
         let sources: Vec<_> = initial
             .skills
             .iter()
@@ -3036,12 +3076,14 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
 
 #[derive(Clone, PartialEq)]
 struct SourceSnapshot {
+    commit: Option<String>,
     internal: bool,
     signature: Option<Vec<u8>>,
     hashes: Vec<String>,
 }
 #[derive(Default)]
 struct SourceCache {
+    commits: BTreeMap<PathBuf, String>,
     locations: BTreeMap<String, Result<GitSource, String>>,
     checkouts: BTreeMap<String, Result<TemporaryDirectory, String>>,
     refresh: bool,
@@ -3051,6 +3093,7 @@ struct SourceCache {
 }
 impl SourceCache {
     fn warm(&mut self, engine: &Engine, locations: Vec<GitSource>) -> Result<(), String> {
+        self.commits.clear();
         let unique: BTreeMap<String, GitSource> = locations
             .into_iter()
             .map(|location| {
@@ -3130,6 +3173,7 @@ impl SourceCache {
             .as_ref()
             .map_err(Clone::clone)?;
         if recheck && cached {
+            self.commits.clear();
             inspection_session::refresh(engine, &checkout.0.join("repo"), location)?;
         }
         Ok(checkout)
@@ -3155,20 +3199,12 @@ fn source_document(
     entry: &serde_json::Value,
     cache: &mut SourceCache,
 ) -> Result<(PathBuf, PathBuf), String> {
-    let source = entry["sourceUrl"]
-        .as_str()
-        .or_else(|| entry["source"].as_str())
-        .ok_or("Source is unknown.")?;
-    if !matches!(
-        entry["sourceType"].as_str(),
-        Some("github" | "gitlab" | "git")
-    ) {
-        return Err("This source cannot be checked automatically. Preview and reinstall it to refresh its content.".into());
-    }
+    let source = update_scope::git_address(entry)
+        .ok_or("A complete Git source address is required. Preview the original source again.")?;
     let location = cache
         .locations
-        .entry(source.into())
-        .or_insert_with(|| parsed_git_location(&parsed_source(engine, source)?))
+        .entry(source.clone())
+        .or_insert_with(|| parsed_git_location(&parsed_source(engine, &source)?))
         .as_ref()
         .map_err(Clone::clone)?;
     let mut location = location.clone();
@@ -3243,6 +3279,9 @@ fn source_snapshot_from_entry(
     if entry["sourceType"] == "well-known" {
         return provider::snapshot(engine, target, name);
     }
+    if entry["sourceType"] == "local" {
+        return restoration::local_snapshot(engine, target, name, entry);
+    }
     let (root, folder) = source_document(engine, entry, cache)?;
     let key = folder.to_string_lossy().into_owned();
     let inspected;
@@ -3265,6 +3304,14 @@ fn source_snapshot_from_entry(
     if let Some(legacy) = &metadata.legacy_hash {
         hashes.push(legacy.clone());
     }
+    let commit = if let Some(commit) = cache.commits.get(&root) {
+        commit.clone()
+    } else {
+        let head = inspection_session::git(engine, &root, &["rev-parse", "--verify", "HEAD"])?;
+        let head = head.trim().to_owned();
+        cache.commits.insert(root.clone(), head.clone());
+        head
+    };
     let mut signature = source_install_signature(&folder);
     if source_name != name {
         let (renamed, hash) = renamed_document(engine, &folder, name, signature.as_deref())?;
@@ -3297,18 +3344,11 @@ fn source_snapshot_from_entry(
         if relative.is_empty() {
             // The original GitHub API path may record the root commit as tree.sha;
             // its clone fallback records HEAD^{tree}. Both identify this checkout.
-            let output = run_process(engine.command(Path::new("git"), &root).args([
-                "rev-parse",
-                "--verify",
-                "HEAD",
-            ]))?;
-            if !output.success {
-                return Err("Cannot inspect source commit identity.".into());
-            }
-            hashes.insert(1, output.stdout.trim().into());
+            hashes.insert(1, commit.clone());
         }
     }
     Ok(SourceSnapshot {
+        commit: Some(commit),
         internal: metadata.internal,
         signature,
         hashes,
@@ -3317,6 +3357,9 @@ fn source_snapshot_from_entry(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
+    installation: Option<String>,
+    targets: Option<String>,
+    latest_commit: Option<String>,
     current_revision: Option<String>,
     latest_revision: Option<String>,
     local_state: String,
@@ -3330,7 +3373,7 @@ fn can_check_skill_source(inventory: &Inventory, skill: &Skill) -> bool {
             .skills
             .iter()
             .filter(|record| {
-                record.name == skill.name && record.source_type.as_deref() != Some("local-sync")
+                record.name == skill.name && record.cli_managed && record.source_type.as_deref() != Some("local-sync")
             })
             .all(|record| record.source == skill.source && record.updateable)
 }
@@ -3362,9 +3405,11 @@ fn check_skill_update(
     .as_str()
     .map(str::to_owned);
     let mut latest_revision = None;
+    let mut latest_commit = None;
+    let installation = skill.update_origin.as_ref().map(|o| o.id.clone());
     if entry["sourceType"] == "well-known" && skill.updateable {
         if let Ok(true) = provider::removed(engine, entry, &skill.name) {
-            return UpdateStatus{current_revision,latest_revision,local_state:update_safety::state(engine,target,&skill.name,inventory),skill:skill.name.clone(),status:"removed".into(),message:"The source no longer provides this skill. Installed files are retained; use Uninstall to review their removal.".into()};
+            return UpdateStatus{installation,targets:None,latest_commit,current_revision,latest_revision,local_state:update_safety::state(engine,target,&skill.name,inventory),skill:skill.name.clone(),status:"removed".into(),message:"The source no longer provides this skill. Installed files are retained; use Uninstall to review their removal.".into()};
         }
     }
     let result = if can_check_skill_source(inventory, skill)
@@ -3381,6 +3426,7 @@ fn check_skill_update(
     let mut observed_local = None;
     let (status, message) = match result {
         Ok(snapshot) => {
+            latest_commit = snapshot.commit;
             // Compare and present identities produced by the same upstream hash scheme.
             latest_revision = snapshot
                 .hashes
@@ -3444,6 +3490,9 @@ fn check_skill_update(
         Err(error) => ("unknown", error),
     };
     UpdateStatus {
+        targets: (status == "available" && installation.is_some()).then(|| update_scope::targets(inventory, &skill.name)),
+        installation,
+        latest_commit,
         current_revision,
         latest_revision,
         local_state: observed_local
@@ -3454,7 +3503,14 @@ fn check_skill_update(
     }
 }
 
+#[cfg(test)]
 fn check_updates(engine: &Engine, target: &Target) -> Result<Vec<UpdateStatus>, String> {
+    check_selected_updates(engine, target, None)
+}
+
+fn check_selected_updates(
+    engine: &Engine, target: &Target, installations: Option<&BTreeSet<String>>,
+) -> Result<Vec<UpdateStatus>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let inventory = engine.inventory(target)?;
     let lock = engine.lock(target)?;
@@ -3471,6 +3527,14 @@ fn check_updates(engine: &Engine, target: &Target) -> Result<Vec<UpdateStatus>, 
         }
     });
     for (index, skill) in ordered {
+        if let Some(ids) = installations {
+            let Some(origin) = skill.update_origin.as_ref() else { continue };
+            if !skill.cli_managed || !ids.contains(&origin.id)
+                || update_scope::origin(target, &skill.name, &lock["skills"][&skill.name])
+                    .is_none_or(|current| current.id != origin.id) {
+                continue;
+            }
+        }
         if !checked.insert(skill.name.clone()) {
             continue;
         }
@@ -3482,6 +3546,9 @@ fn check_updates(engine: &Engine, target: &Target) -> Result<Vec<UpdateStatus>, 
         let key =
             serde_json::to_string(&(source, entry["ref"].as_str())).map_err(|e| e.to_string())?;
         sources.entry(key).or_default().push((index, skill));
+    }
+    if installations.is_some_and(|ids| ids.len() != checked.len()) {
+        return Err("An installation or source changed. Refresh before checking updates.".into());
     }
     let groups: Vec<_> = sources.into_values().collect();
     let next = AtomicUsize::new(0);
@@ -3528,7 +3595,7 @@ fn check_updates(engine: &Engine, target: &Target) -> Result<Vec<UpdateStatus>, 
     Ok(statuses
         .into_iter()
         .map(|(_, mut status)| {
-            if status.status == "current" {
+            if installations.is_none() && status.status == "current" {
                 if let Some(local) = skill_sync::status(engine, target, &status.skill) {
                     if local.status != "current" {
                         status = local
@@ -3645,8 +3712,9 @@ pub async fn upstream_apply(
 pub async fn upstream_check_updates(
     app: AppHandle,
     target: Target,
+    installations: Option<BTreeSet<String>>,
 ) -> Result<Vec<UpdateStatus>, String> {
-    tauri::async_runtime::spawn_blocking(move || check_updates(&Engine::from_app(&app)?, &target))
+    tauri::async_runtime::spawn_blocking(move || check_selected_updates(&Engine::from_app(&app)?, &target, installations.as_ref()))
         .await
         .map_err(|e| e.to_string())?
 }
