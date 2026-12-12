@@ -700,31 +700,23 @@ fn inspect_mode(
 ) -> Result<Snapshot, String> {
     let binary = binary(engine).ok_or("Codex CLI was not found. Install the original Codex CLI to manage native skills and plugins.")?;
     let cwd = target.directory(&engine.home)?;
-    let version = run_process_with_timeout(
-        command(engine, &binary, &cwd).arg("--version"),
-        Duration::from_secs(5),
-    )?;
-    if !version.success {
-        return Err("Cannot read Codex CLI version.".into());
-    }
-    let mut session = Session::start(engine, &binary, &cwd)?;
-    let config = read_config(&mut session, &cwd)?;
+    let version = capabilities::version(engine, &binary, &cwd)?;
+    let home = engine.env_home("CODEX_HOME", ".codex");
+    let (config, mut skills, mut warnings) = rpc::with_read_session(engine, &binary, &cwd, |session| {
+        if session.codex_home.as_ref().is_some_and(|actual| identity(actual) != identity(&home)) {
+            return Err("Codex returned a different configuration directory.".into());
+        }
+        let config = read_config(session, &cwd)?;
+        let (skills, warnings) = list_skills(session, &cwd)?;
+        Ok((config, skills, warnings))
+    })?;
     let layer = user_layer(&config)?;
     let revision = layer["version"]
         .as_str()
         .ok_or("Codex configuration version unavailable.")?
         .to_owned();
-    let (mut skills, mut warnings) = list_skills(&mut session, &cwd)?;
     let mut capabilities = inspect_capabilities(engine, &binary, &cwd);
     capabilities.write_config &= layer["disabledReason"].is_null();
-    let home = engine.env_home("CODEX_HOME", ".codex");
-    if session
-        .codex_home
-        .as_ref()
-        .is_some_and(|actual| identity(actual) != identity(&home))
-    {
-        return Err("Codex returned a different configuration directory.".into());
-    }
     let config_path = layer["name"]["file"]
         .as_str()
         .map(PathBuf::from)
@@ -734,7 +726,7 @@ fn inspect_mode(
         format!(
             "{}:{}:{}:{}:{}",
             identity(&binary).display(),
-            version.stdout.trim(),
+            version,
             identity(&home).display(),
             identity(&config_path).display(),
             identity(&cwd).display()
@@ -936,7 +928,7 @@ fn inspect_mode(
     let home = engine.env_home("CODEX_HOME", ".codex");
     let mut snapshot = Snapshot {
         binary: binary.to_string_lossy().into(),
-        version: version.stdout.trim().into(),
+        version,
         context_id,
         config_path: config_path.to_string_lossy().into(),
         codex_home: home.to_string_lossy().into(),
@@ -1518,4 +1510,9 @@ pub(super) fn read_document(root: &Path) -> Result<SkillDocumentInfo, String> {
         content,
         version: None,
     })
+}
+
+
+pub(crate) fn cleanup_read_sessions() {
+    rpc::cleanup();
 }

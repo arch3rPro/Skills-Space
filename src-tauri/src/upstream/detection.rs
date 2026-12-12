@@ -68,153 +68,184 @@ fn entry_points(id: &str) -> (&'static [&'static str], &'static [&'static str]) 
     }
 }
 
-pub(super) fn inspect_agent(
+#[cfg(test)]
+fn inspect_agent(
     id: &str,
     display_name: &str,
     home: &Path,
     isolated: bool,
     configuration: bool,
 ) -> (InstallationStatus, Option<String>) {
-    let (known_commands, known_apps) = entry_points(id);
-    // Exact upstream IDs are additional executable candidates, never configuration probes.
-    // Universal is a shared target, and fx is an ambiguous unrelated command name.
-    let commands: Vec<&str> =
-        if known_commands.is_empty() && !matches!(id, "universal" | "fx" | "eve") {
-            vec![id]
-        } else {
-            known_commands.to_vec()
-        };
-    let mut apps: Vec<String> = known_apps.iter().map(|app| (*app).to_string()).collect();
-    if !matches!(id, "universal" | "eve")
-        && !display_name.contains('/')
-        && !display_name.contains('\\')
-    {
-        apps.push(format!("{display_name}.app"));
-    }
-    apps.sort();
-    apps.dedup();
-    let mut bins = vec![
-        home.join(".local/bin"),
-        home.join("bin"),
-        home.join(".cargo/bin"),
-        home.join(".bun/bin"),
-        home.join(".opencode/bin"),
-        home.join(".npm-global/bin"),
-        home.join(".volta/bin"),
-        home.join(".local/share/pnpm"),
-    ];
-    if !isolated {
-        if let Some(path) = std::env::var_os("PATH") {
-            bins.extend(std::env::split_paths(&path));
+    Detection::new(home, isolated).inspect(id, display_name, configuration)
+}
+
+pub(super) struct Detection<'a> {
+    home: &'a Path,
+    #[cfg(target_os = "macos")]
+    isolated: bool,
+    bins: Vec<PathBuf>,
+    extensions: std::collections::HashMap<String, (usize, PathBuf)>,
+}
+
+impl<'a> Detection<'a> {
+    pub(super) fn track(&self, include: &mut impl FnMut(PathBuf)) {
+        include(self.home.join(".nvm/versions/node"));
+        include(self.home.join(".local/share/fnm/node-versions"));
+        for directory in &self.bins {
+            include(directory.clone());
         }
-        // Finder-launched macOS apps often inherit a minimal PATH.
         #[cfg(target_os = "macos")]
-        bins.extend([
-            PathBuf::from("/opt/homebrew/bin"),
-            PathBuf::from("/usr/local/bin"),
-        ]);
-    }
-    // Version managers can be absent from a Finder-launched application's PATH.
-    for root in [
-        home.join(".nvm/versions/node"),
-        home.join(".local/share/fnm/node-versions"),
-    ] {
-        if let Ok(entries) = fs::read_dir(root) {
-            for entry in entries.flatten() {
-                if entry.path().is_dir() {
-                    bins.push(entry.path().join("bin"));
-                    bins.push(entry.path().join("installation/bin"));
-                }
+        {
+            include(self.home.join("Applications"));
+            if !self.isolated {
+                include(PathBuf::from("/Applications"));
             }
         }
     }
-    if !extension_ids(id).is_empty() {
-        if let Some(evidence) = agent_extension(id, home, isolated, &bins) {
+
+    pub(super) fn new(home: &'a Path, isolated: bool) -> Self {
+        let mut bins = vec![
+            home.join(".local/bin"),
+            home.join("bin"),
+            home.join(".cargo/bin"),
+            home.join(".bun/bin"),
+            home.join(".opencode/bin"),
+            home.join(".npm-global/bin"),
+            home.join(".volta/bin"),
+            home.join(".local/share/pnpm"),
+        ];
+        if !isolated {
+            if let Some(path) = std::env::var_os("PATH") {
+                bins.extend(std::env::split_paths(&path));
+            }
+            // Finder-launched macOS apps often inherit a minimal PATH.
+            #[cfg(target_os = "macos")]
+            bins.extend([
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+            ]);
+        }
+        // Version managers can be absent from a Finder-launched application's PATH.
+        for root in [
+            home.join(".nvm/versions/node"),
+            home.join(".local/share/fnm/node-versions"),
+        ] {
+            if let Ok(entries) = fs::read_dir(root) {
+                for entry in entries.flatten() {
+                    if entry.path().is_dir() {
+                        bins.push(entry.path().join("bin"));
+                        bins.push(entry.path().join("installation/bin"));
+                    }
+                }
+            }
+        }
+        let extensions = agent_extensions(home, isolated, &bins);
+        Self {
+            home,
+            #[cfg(target_os = "macos")]
+            isolated,
+            bins,
+            extensions,
+        }
+    }
+
+    pub(super) fn inspect(
+        &self,
+        id: &str,
+        display_name: &str,
+        configuration: bool,
+    ) -> (InstallationStatus, Option<String>) {
+        let (known_commands, known_apps) = entry_points(id);
+        // Exact upstream IDs are additional executable candidates, never configuration probes.
+        // Universal is a shared target, and fx is an ambiguous unrelated command name.
+        let commands: Vec<&str> =
+            if known_commands.is_empty() && !matches!(id, "universal" | "fx" | "eve") {
+                vec![id]
+            } else {
+                known_commands.to_vec()
+            };
+        let mut apps: Vec<String> = known_apps.iter().map(|app| (*app).to_string()).collect();
+        if !matches!(id, "universal" | "eve")
+            && !display_name.contains('/')
+            && !display_name.contains('\\')
+        {
+            apps.push(format!("{display_name}.app"));
+        }
+        apps.sort();
+        apps.dedup();
+        if let Some(evidence) = extension_ids(id)
+            .iter()
+            .filter_map(|id| self.extensions.get(*id))
+            .min_by_key(|&(index, _)| index)
+        {
             return (
                 InstallationStatus::Confirmed,
-                Some(evidence.to_string_lossy().into_owned()),
+                Some(evidence.1.to_string_lossy().into_owned()),
             );
         }
-    }
-    for bin in bins {
-        for command in &commands {
-            #[cfg(windows)]
-            let names = ["exe", "cmd", "bat", "com"]
-                .map(|ext| format!("{command}.{ext}"))
-                .to_vec();
-            #[cfg(not(windows))]
-            let names = vec![command.to_string()];
-            for name in names {
-                let path = bin.join(name);
-                if executable(&path) {
-                    return (
-                        InstallationStatus::Confirmed,
-                        Some(path.to_string_lossy().into_owned()),
-                    );
+        for bin in &self.bins {
+            for command in &commands {
+                #[cfg(windows)]
+                let names = ["exe", "cmd", "bat", "com"]
+                    .map(|ext| format!("{command}.{ext}"))
+                    .to_vec();
+                #[cfg(not(windows))]
+                let names = vec![command.to_string()];
+                for name in names {
+                    let path = bin.join(name);
+                    if executable(&path) {
+                        return (
+                            InstallationStatus::Confirmed,
+                            Some(path.to_string_lossy().into_owned()),
+                        );
+                    }
                 }
             }
         }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let mut roots = vec![home.join("Applications")];
-        if !isolated {
-            roots.push(PathBuf::from("/Applications"));
-        }
-        for root in roots {
-            for app in &apps {
-                let bundle = root.join(app);
-                if application_executable(&bundle).is_some() {
-                    return (
-                        InstallationStatus::Confirmed,
-                        Some(bundle.to_string_lossy().into_owned()),
-                    );
+        #[cfg(target_os = "macos")]
+        {
+            let mut roots = vec![self.home.join("Applications")];
+            if !self.isolated {
+                roots.push(PathBuf::from("/Applications"));
+            }
+            for root in roots {
+                for app in &apps {
+                    let bundle = root.join(app);
+                    if application_executable(&bundle).is_some() {
+                        return (
+                            InstallationStatus::Confirmed,
+                            Some(bundle.to_string_lossy().into_owned()),
+                        );
+                    }
                 }
             }
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (apps, self.home);
+        (
+            if configuration {
+                InstallationStatus::ConfigurationOnly
+            } else {
+                InstallationStatus::NotFound
+            },
+            None,
+        )
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = apps;
-    (
-        if configuration {
-            InstallationStatus::ConfigurationOnly
-        } else {
-            InstallationStatus::NotFound
-        },
-        None,
-    )
 }
 
 /// Read the declared executable, rather than accepting any file in an app folder.
 #[cfg(target_os = "macos")]
 fn application_executable(bundle: &Path) -> Option<PathBuf> {
-    let plist = bundle.join("Contents/Info.plist");
-    if fs::metadata(&plist).ok()?.len() > 1024 * 1024 {
+    let metadata = bundle_metadata(bundle)?;
+    if bundle.file_name().is_some_and(|name| name == "ChatGPT.app")
+        && metadata
+            .get("CFBundleIdentifier")
+            .and_then(plist::Value::as_string)
+            != Some("com.openai.codex")
+    {
         return None;
     }
-    // A ChatGPT bundle is a Codex host only when its product identity confirms it.
-    if bundle.file_name().is_some_and(|name| name == "ChatGPT.app") {
-        let identity = std::process::Command::new("/usr/bin/plutil")
-            .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
-            .arg(&plist)
-            .output()
-            .ok()?;
-        if !identity.status.success()
-            || String::from_utf8(identity.stdout).ok()?.trim() != "com.openai.codex"
-        {
-            return None;
-        }
-    }
-    let output = std::process::Command::new("/usr/bin/plutil")
-        .args(["-extract", "CFBundleExecutable", "raw", "-o", "-"])
-        .arg(&plist)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let name = String::from_utf8(output.stdout).ok()?;
-    let name = name.trim();
+    let name = metadata.get("CFBundleExecutable")?.as_string()?.trim();
     if name.is_empty() || Path::new(name).components().count() != 1 || name == "." || name == ".." {
         return None;
     }
@@ -222,7 +253,23 @@ fn application_executable(bundle: &Path) -> Option<PathBuf> {
     executable(&path).then_some(path)
 }
 
-fn agent_extension(id: &str, home: &Path, isolated: bool, bins: &[PathBuf]) -> Option<PathBuf> {
+#[cfg(target_os = "macos")]
+pub(super) fn bundle_metadata(bundle: &Path) -> Option<plist::Dictionary> {
+    let path = bundle.join("Contents/Info.plist");
+    if fs::metadata(&path).ok()?.len() > 1024 * 1024 {
+        return None;
+    }
+    plist::Value::from_file(path).ok()?.into_dictionary()
+}
+
+fn agent_extensions(
+    home: &Path,
+    isolated: bool,
+    bins: &[PathBuf],
+) -> std::collections::HashMap<String, (usize, PathBuf)> {
+    let mut extensions = std::collections::HashMap::new();
+    let mut index = 0;
+
     for (folder, command, app) in [
         (".vscode", "code", "Visual Studio Code.app"),
         (
@@ -290,10 +337,7 @@ fn agent_extension(id: &str, home: &Path, isolated: bool, bins: &[PathBuf]) -> O
                 manifest["publisher"].as_str().unwrap_or(""),
                 manifest["name"].as_str().unwrap_or("")
             );
-            if !extension_ids(id)
-                .iter()
-                .any(|expected| identity.eq_ignore_ascii_case(expected))
-                || manifest["version"].as_str().is_none_or(str::is_empty)
+            if manifest["version"].as_str().is_none_or(str::is_empty)
                 || manifest["engines"]["vscode"]
                     .as_str()
                     .is_none_or(str::is_empty)
@@ -312,11 +356,14 @@ fn agent_extension(id: &str, home: &Path, isolated: bool, bins: &[PathBuf]) -> O
                     .is_some_and(|path| path.starts_with(&root) && path.is_file())
             });
             if usable {
-                return Some(manifest_path);
+                extensions
+                    .entry(identity.to_ascii_lowercase())
+                    .or_insert((index, manifest_path));
+                index += 1;
             }
         }
     }
-    None
+    extensions
 }
 
 fn extension_ids(id: &str) -> &'static [&'static str] {

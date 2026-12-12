@@ -113,8 +113,10 @@ pub fn run() {
         .run(|_, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 upstream::codex::account::cleanup();
+                upstream::codex::cleanup_read_sessions();
                 upstream::inspection_session::cleanup();
                 upstream::project_sources::cleanup();
+                upstream::worker::cleanup();
             }
         });
 }

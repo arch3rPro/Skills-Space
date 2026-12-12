@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -111,11 +111,17 @@ function officialHostFixture(t, source) {
     symlinkSync(dirname(cliPackage), join(installed, "node_modules/skills"), "junction");
     hostModule = pathToFileURL(join(installed, "host.mjs")).href;
   }
-  execFileSync(process.env.SKILLS_SPACE_DSH_TEST_DESKTOP, ["--input-type=module", "--eval", source,
+  const desktop = process.env.SKILLS_SPACE_DSH_TEST_DESKTOP;
+  const resources = join(dirname(desktop), "../Resources");
+  const anchor = ["app.asar", "app"].map(base => join(resources, base, "dsh/package.json")).find(existsSync);
+  assert.ok(anchor, "The selected DSH Desktop must supply its original packages");
+  const fixtureSource = source.replaceAll('"/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/package.json"', JSON.stringify(anchor));
+  const output = execFileSync(desktop, ["--input-type=module", "--eval", fixtureSource,
     root, hostModule, cliPackage], {
     env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, DSH_HOME: join(home, ".dsh"), ELECTRON_RUN_AS_NODE: "1", DISABLE_TELEMETRY: "1" },
     stdio: ["ignore", "pipe", "inherit"],
   });
+  return output.toString();
 }
 
 function lifecycleFixture(t, source, packed = false, isolatedSource = false) {
@@ -144,6 +150,67 @@ function lifecycleFixture(t, source, packed = false, isolatedSource = false) {
     stdio: ["ignore", "pipe", "inherit"],
   });
 }
+
+test("companion performance benchmark", {
+  skip: !process.env.SKILLS_SPACE_PERF || !process.env.SKILLS_SPACE_DSH_TEST_DESKTOP,
+}, t => process.stdout.write(officialHostFixture(t, `
+  import assert from "node:assert/strict";
+  import { mkdir, writeFile } from "node:fs/promises";
+  import { join, dirname } from "node:path";
+  import { existsSync } from "node:fs";
+  const [root, module] = process.argv.slice(1);
+  const { apply } = await import(module);
+  const home = join(root, "home/.dsh"), dir = join(home, "profiles/fixture");
+  const skills = join(root, "skills"), patchPath = join(dir, "cordis.patch.yml");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "package.json"), JSON.stringify({ private: true, dsh: { profile: { bundles: [] } } }));
+  await writeFile(patchPath, JSON.stringify([{ insert: Array.from({ length: 4 }, (_, index) => ({
+    id: "preset-" + index, name: "@deepseek-ai/dsh-agent-preset",
+    config: { id: "preset-" + index, name: "Fixture " + index, plugins: [{
+      id: "filesystem", name: "@deepseek-ai/dsh-skill-filesystem",
+      config: { watch: false, includeDefaultRoots: false, customSkillDirs: [skills] },
+    }] },
+  })) }]));
+  for (let index = 0; index < 60; ++index) {
+    const name = "bench-" + index;
+    const path = join(skills, name);
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, "SKILL.md"), "---\\nname: " + name + "\\ndescription: Isolated benchmark\\n---\\n");
+  }
+  const resources = join(dirname(process.execPath), "../Resources");
+  const installAnchor = ["app.asar", "app"].map(base => join(resources, base, "dsh/package.json")).find(existsSync);
+  assert.ok(installAnchor);
+  let route;
+  await apply({
+    profileContext: { home, dir, profileDir: dir, patchPath, installAnchor, startedBundles: [], overlays: [] },
+    connection: { fetch: { register: value => { route = value; return () => {}; } } },
+    loader: { entries: () => [] }, configEditor: { entries: () => [], configuration: () => [] },
+    workspaceRegistry: { list: () => [] }, effect: setup => setup(), on: () => () => {}, get: () => undefined, logger: { warn() {} },
+  });
+  async function get(query) {
+    const response = await route.fetch(new Request("http://localhost/api/dsh-skills-space?" + query));
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const list = await get("inventory");
+  assert.equal(list.items.length, 60);
+  for (const [label, query] of [["dsh-browse", "inventory"], ["dsh-detail", "inventory&skill=" + list.items[0].id]]) {
+    const samples = [];
+    for (let index = 0; index < 15; ++index) {
+      const start = performance.now();
+      const value = await get(query);
+      assert.ok(value.content || value.items.length === 60);
+      samples.push(performance.now() - start);
+    }
+    samples.sort((a, b) => a - b);
+    process.stdout.write("PERF " + label + " p50=" + samples[7].toFixed(3) + "ms p95=" + samples[14].toFixed(3) + "ms n=15\\n");
+  }
+  const existing = list.items.find(item => item.name === "bench-0");
+  await writeFile(join(skills, "bench-0", "SKILL.md"), "---\\nname: bench-0\\ndescription: Changed inventory metadata\\n---\\n");
+  const refreshed = await get("inventory");
+  assert.equal(refreshed.items.find(item => item.id === existing.id).description, "Changed inventory metadata");
+  assert.match((await get("inventory&skill=" + existing.id)).content, /Changed inventory metadata/);
+`)));
 
 test("the packed DSH plugin loads its client through the host module factory", {
   skip: !archive && "Set DSH_COMPANION_TARBALL to the local npm pack artifact",

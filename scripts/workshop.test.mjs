@@ -634,6 +634,13 @@ test('editing creation metadata updates only the owned skill description and pre
   assert.equal(metadata.interface.display_name,'只改名');
   assert.equal(metadata.interface.icon_small,'./assets/icon.svg');
   assert.equal(metadata.allowImplicitInvocation,false);
+  const detail=spawnSync(process.execPath,[helper,'--stdin','--with-interface'],{
+    input:JSON.stringify([built.skillDirectory]),encoding:'utf8',timeout:5000,
+  });
+  assert.equal(detail.status,0,detail.stderr);
+  const [document]=JSON.parse(detail.stdout);
+  assert.deepEqual(document.interface,metadata.interface);
+  assert.ok(document.hash);
   await rm(displayPath);
   await symlink(path,displayPath);
   await assert.rejects(update({title:'Rejected'}),/Cannot edit agents/);

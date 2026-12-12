@@ -2,6 +2,70 @@ use super::*;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{LazyLock, Mutex, Once};
+
+const READ_IDLE: Duration = Duration::from_secs(45);
+type ReadKey = (String, PathBuf, PathBuf);
+type ReadSessions = BTreeMap<ReadKey, (Instant, Session)>;
+static READ_SESSIONS: LazyLock<Mutex<ReadSessions>> = LazyLock::new(Default::default);
+
+pub(super) fn with_read_session<T>(
+    engine: &Engine,
+    binary: &Path,
+    cwd: &Path,
+    read: impl FnOnce(&mut Session) -> Result<T, String>,
+) -> Result<T, String> {
+    let home = engine.env_home("CODEX_HOME", ".codex");
+    let key = (
+        super::capabilities::executable_key(engine, binary),
+        home,
+        cwd.into(),
+    );
+    let cached = READ_SESSIONS
+        .lock()
+        .ok()
+        .and_then(|mut sessions| sessions.remove(&key));
+    let mut session = if let Some((used, mut cached)) = cached {
+        if used.elapsed() < READ_IDLE && matches!(cached.child.try_wait(), Ok(None)) {
+            cached
+        } else {
+            Session::start(engine, binary, cwd)?
+        }
+    } else {
+        Session::start(engine, binary, cwd)?
+    };
+    let result = read(&mut session);
+    if result.is_ok() {
+        static REAPER: Once = Once::new();
+        REAPER.call_once(|| {
+            thread::spawn(|| loop {
+                thread::sleep(Duration::from_secs(10));
+                if let Ok(mut sessions) = READ_SESSIONS.lock() {
+                    sessions.retain(|_, (used, _)| used.elapsed() < READ_IDLE);
+                }
+            });
+        });
+        if let Ok(mut sessions) = READ_SESSIONS.lock() {
+            if sessions.len() >= 4 {
+                let oldest = sessions
+                    .iter()
+                    .min_by_key(|(_, (used, _))| *used)
+                    .map(|(key, _)| key.clone());
+                if let Some(oldest) = oldest {
+                    sessions.remove(&oldest);
+                }
+            }
+            sessions.insert(key, (Instant::now(), session));
+        }
+    }
+    result
+}
+
+pub(in crate::upstream) fn cleanup() {
+    if let Ok(mut sessions) = READ_SESSIONS.lock() {
+        sessions.clear();
+    }
+}
 
 // This session owns only the child it starts, never a desktop/shared daemon.
 pub(super) struct Session {
@@ -14,7 +78,9 @@ pub(super) struct Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        super::super::terminate_process(&mut self.child);
+        if matches!(self.child.try_wait(), Ok(None)) {
+            super::super::terminate_process(&mut self.child);
+        }
     }
 }
 impl Session {

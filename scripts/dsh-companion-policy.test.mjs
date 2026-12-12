@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 const electron = process.env.SKILLS_SPACE_DSH_TEST_DESKTOP;
@@ -14,6 +14,9 @@ function official(t, callback) {
   const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-production-policy-')));
   t.after(() => rmSync(fixture, { recursive: true, force: true }));
   const home = join(fixture, 'home'); mkdirSync(home);
+  const resources = join(dirname(electron), '../Resources');
+  const anchor = ['app.asar', 'app'].map(base => join(resources, base, 'dsh/package.json')).find(existsSync);
+  assert.ok(anchor, 'The selected DSH Desktop must supply its original packages');
   const bootstrap = `
     import assert from 'node:assert/strict';
     import * as fs from 'node:fs/promises';
@@ -21,8 +24,7 @@ function official(t, callback) {
     import { createRequire } from 'node:module';
     import { pathToFileURL } from 'node:url';
     const [fixture, policyUrl, repository] = process.argv.slice(1);
-    const anchor = '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/package.json';
-    const require = createRequire(anchor);
+    const require = createRequire(${JSON.stringify(anchor)});
     const load = name => import(pathToFileURL(require.resolve(name)).href);
     const { installSkillPolicy } = await import(policyUrl);
     const atomic = await load('@deepseek-ai/dsh-atomic-write');

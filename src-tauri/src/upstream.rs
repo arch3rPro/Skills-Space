@@ -9,6 +9,7 @@ pub mod dsh;
 pub mod eve;
 pub mod hermes;
 pub mod inspection_session;
+mod inventory_cache;
 pub mod node_runtime;
 pub mod pi;
 pub mod pi_removal;
@@ -24,6 +25,7 @@ pub mod source_removal;
 mod update_safety;
 pub mod usage;
 pub mod workshop;
+pub(crate) mod worker;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -37,7 +39,32 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
-static MUTATION: Mutex<()> = Mutex::new(());
+struct MutationLock(Mutex<()>);
+struct MutationGuard<'a> {
+    _guard: std::sync::MutexGuard<'a, ()>,
+}
+
+impl MutationLock {
+    fn lock(&self) -> Result<MutationGuard<'_>, String> {
+        self.0.lock().map(MutationGuard::new).map_err(|error| error.to_string())
+    }
+    fn try_lock(&self) -> Result<MutationGuard<'_>, String> {
+        self.0.try_lock().map(MutationGuard::new).map_err(|error| error.to_string())
+    }
+}
+
+impl<'a> MutationGuard<'a> {
+    fn new(guard: std::sync::MutexGuard<'a, ()>) -> Self {
+        inventory_cache::mutation_started();
+        Self { _guard: guard }
+    }
+}
+impl Drop for MutationGuard<'_> {
+    fn drop(&mut self) {
+        inventory_cache::mutation_finished();
+    }
+}
+static MUTATION: MutationLock = MutationLock(Mutex::new(()));
 pub(super) fn bundled_version(app: &AppHandle) -> Result<String, String> {
     let value: serde_json::Value = serde_json::from_slice(
         &fs::read(resource_directory(app)?.join("version.json")).map_err(|e| e.to_string())?,
@@ -183,12 +210,33 @@ pub struct Inventory {
     hermes: Option<serde_json::Value>,
 }
 
+fn agent_definitions(path: &Path) -> Result<Vec<AgentDefinition>, String> {
+    type Entries = BTreeMap<PathBuf, (inventory_cache::Stamp, Vec<AgentDefinition>)>;
+    static DEFINITIONS: std::sync::LazyLock<Mutex<Entries>> =
+        std::sync::LazyLock::new(Default::default);
+    let stamp = inventory_cache::Stamp::read(path);
+    let mut cache = DEFINITIONS.lock().map_err(|_| "Agent definitions are unavailable.")?;
+    if let (Some(stamp), Some((observed, definitions))) = (&stamp, cache.get(path)) {
+        if stamp == observed {
+            return Ok(definitions.clone());
+        }
+    }
+    let definitions: Vec<AgentDefinition> =
+        serde_json::from_slice(&fs::read(path).map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?;
+    if let Some(stamp) = stamp {
+        cache.insert(path.into(), (stamp, definitions.clone()));
+    }
+    Ok(definitions)
+}
+
 struct Engine {
     #[cfg(test)]
     test_trace: Option<PathBuf>,
     node: PathBuf,
     resources: PathBuf,
     home: PathBuf,
+    app_cache: Option<PathBuf>,
     isolated: bool,
     progress: Option<Channel<InstallationProgress>>,
 }
@@ -213,19 +261,25 @@ fn capture_with_limit(mut stream: impl Read, limit: usize) -> String {
     }
     String::from_utf8_lossy(&captured).into_owned()
 }
-fn terminate_process(child: &mut std::process::Child) {
+fn terminate_process_tree(id: u32) {
     #[cfg(unix)]
     {
-        let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{}", child.id())])
-            .status();
+        // The spawning commands use a fresh process group whose ID is the child PID.
+        if let Ok(pid) = libc::pid_t::try_from(id) {
+            if pid > 0 {
+                unsafe { libc::kill(-pid, libc::SIGKILL) };
+            }
+        }
     }
     #[cfg(windows)]
     {
         let _ = Command::new("taskkill")
-            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .args(["/PID", &id.to_string(), "/T", "/F"])
             .status();
     }
+}
+fn terminate_process(child: &mut std::process::Child) {
+    terminate_process_tree(child.id());
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -277,20 +331,21 @@ fn run_process_with_output_limit(
         let _ = send.send((false, output));
     });
     let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(error) => {
-                terminate_process(&mut child);
-                return Err(error.to_string());
-            }
-        }
-        if Instant::now() >= deadline {
+    let id = child.id();
+    let (send_status, receive_status) = std::sync::mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let status = child.wait();
+        if status.is_err() {
             terminate_process(&mut child);
+        }
+        let _ = send_status.send(status);
+    });
+    let status = match receive_status.recv_timeout(timeout) {
+        Ok(result) => result.map_err(|error| error.to_string())?,
+        Err(_) => {
+            terminate_process_tree(id);
             return Err("Operation timed out. Refresh actual state before retrying.".into());
         }
-        thread::sleep(Duration::from_millis(25));
     };
     let mut result = ProcessResult {
         success: status.success(),
@@ -302,7 +357,7 @@ fn run_process_with_output_limit(
             Ok((true, output)) => result.stdout = output,
             Ok((false, output)) => result.stderr = output,
             Err(_) => {
-                terminate_process(&mut child);
+                terminate_process_tree(id);
                 return Err(
                     "Output capture timed out. Refresh actual state before retrying.".into(),
                 );
@@ -326,6 +381,7 @@ impl Engine {
             node,
             resources,
             home,
+            app_cache: app.path().app_cache_dir().ok(),
             isolated: false,
             progress: None,
         })
@@ -449,12 +505,26 @@ impl Engine {
         }
     }
     fn agents(&self, target: &Target) -> Result<Vec<Agent>, String> {
+        self.agents_observed(target, None)
+    }
+    fn agents_observed(&self, target: &Target, mut footprint: Option<&mut inventory_cache::Footprint>) -> Result<Vec<Agent>, String> {
         let directory = target.directory(&self.home)?;
-        let definitions: Vec<AgentDefinition> = serde_json::from_slice(
-            &fs::read(self.resources.join("agents.json")).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+        let definitions_path = self.resources.join("agents.json");
+        let definitions = agent_definitions(&definitions_path)?;
+        let mut track = |path: PathBuf| {
+            if let Some(footprint) = &mut footprint {
+                footprint.include(path);
+            }
+        };
+        track(definitions_path);
+        track(directory.join("package.json"));
+        track(directory.join("agent/subagents"));
+        for path in [".openclaw", ".clawdbot", ".moltbot"] {
+            track(self.home.join(path));
+        }
         let mut result = Vec::new();
+        let detection = detection::Detection::new(&self.home, self.isolated);
+        detection.track(&mut track);
         for agent in definitions {
             let mut additional_paths = Vec::new();
             let path = if target.scope == "project" {
@@ -484,6 +554,7 @@ impl Engine {
                 // getAgentBaseDir overrides globalSkillsDir for universal Agents.
                 if agent.project_path == ".agents/skills" && agent.global_reads_canonical {
                     let legacy = base.join(&agent.global_path);
+                    track(legacy.clone());
                     if legacy != self.home.join(".agents/skills") && legacy.is_dir() {
                         additional_paths.push(legacy.to_string_lossy().into_owned());
                     }
@@ -491,6 +562,7 @@ impl Engine {
                 } else {
                     if matches!(agent.id.as_str(), "antigravity" | "antigravity-cli") {
                         let legacy = self.home.join(".gemini").join(&agent.id).join("skills");
+                        track(legacy.clone());
                         if legacy.is_dir() {
                             additional_paths.push(legacy.to_string_lossy().into_owned());
                         }
@@ -500,10 +572,12 @@ impl Engine {
             };
             if agent.id == "fx" {
                 let legacy = directory.join(".fx/skills");
+                track(legacy.clone());
                 if legacy.is_dir() {
                     additional_paths.push(legacy.to_string_lossy().into_owned());
                 }
             }
+            track(path.clone());
             let detected = agent.detection_paths.iter().any(|probe| {
                 let base = match probe.base.as_str() {
                     "home" => self.home.clone(),
@@ -530,7 +604,9 @@ impl Engine {
                     }
                     _ => return false,
                 };
-                base.join(&probe.path).exists()
+                let path = base.join(&probe.path);
+                track(path.clone());
+                path.exists()
             }) && agent
                 .detection_dependency
                 .as_ref()
@@ -558,18 +634,15 @@ impl Engine {
                         .into_owned(),
                 );
             }
-            let (mut installation_status, mut installation_evidence) = detection::inspect_agent(
-                &agent.id,
-                &agent.name,
-                &self.home,
-                self.isolated,
-                detected,
-            );
+            let (mut installation_status, mut installation_evidence) = detection.inspect(&agent.id, &agent.name, detected);
             if let Some(dependency) = agent.detection_dependency.as_deref() {
                 if let Some(evidence) = detection::dependency_evidence(&directory, dependency) {
                     installation_status = detection::InstallationStatus::Confirmed;
                     installation_evidence = Some(evidence);
                 }
+            }
+            if let Some(evidence) = &installation_evidence {
+                track(PathBuf::from(evidence));
             }
             let shared_directory = agent.project_path == ".agents/skills"
                 && (target.scope == "project" || agent.global_reads_canonical);
@@ -586,7 +659,7 @@ impl Engine {
                 subagents,
             });
         }
-        result.push(dsh::agent(self, target)?);
+        result.push(dsh::agent(self, target, &detection)?);
         Ok(result)
     }
     fn env_home(&self, name: &str, fallback: &str) -> PathBuf {
@@ -600,19 +673,72 @@ impl Engine {
         self.home.join(fallback)
     }
     fn inventory(&self, target: &Target) -> Result<Inventory, String> {
-        self.inventory_context(target, None)
+        self.inventory_observed(target, None, None)
     }
     fn inventory_context(
         &self,
         target: &Target,
         dsh_context_key: Option<&str>,
     ) -> Result<Inventory, String> {
+        inventory_cache::read(self, target, dsh_context_key, false)
+    }
+    fn inventory_observed(
+        &self,
+        target: &Target,
+        dsh_context_key: Option<&str>,
+        mut footprint: Option<&mut inventory_cache::Footprint>,
+    ) -> Result<Inventory, String> {
         let execution_directory = target.directory(&self.home)?;
         let mut args = vec!["list".into(), "--json".into()];
         if target.scope == "global" {
             args.push("--global".into());
         }
-        let output = self.cli(&args, target)?;
+        if let Some(footprint) = &mut footprint {
+            footprint.include(self.lock_path(target)?);
+            footprint.include(execution_directory.clone());
+        }
+        let observe_agents = footprint.is_some();
+        let (output, mut agents, agent_inputs, hermes_read, pi_read, codex_read, dsh_read) = std::thread::scope(|scope| {
+            let listed = scope.spawn(|| self.cli(&args, target));
+            let agents = scope.spawn(|| {
+                let mut inputs = inventory_cache::Footprint::default();
+                let agents = self.agents_observed(target, observe_agents.then_some(&mut inputs))?;
+                Ok::<_, String>((agents, inputs))
+            });
+            let hermes = scope.spawn(|| {
+                self.resources
+                    .join("inspect-hermes-config.mjs")
+                    .is_file()
+                    .then(|| hermes::inspect(self, target))
+            });
+            let pi = scope.spawn(|| {
+                self.resources
+                    .join("inspect-pi-skills.mjs")
+                    .is_file()
+                    .then(|| pi::inspect(self, target))
+            });
+            let codex = scope.spawn(|| codex::read_snapshot(self, target));
+            let dsh = scope.spawn(|| dsh::inspect_context(self, target, dsh_context_key));
+            let (agents, inputs) = agents.join().map_err(|_| "Agent detection stopped unexpectedly.")??;
+            Ok::<_, String>((
+                listed.join().map_err(|_| "Upstream list stopped unexpectedly.")??,
+                agents,
+                inputs,
+                hermes
+                    .join()
+                    .map_err(|_| "Hermes inspection stopped unexpectedly.")?,
+                pi.join()
+                    .map_err(|_| "Pi inspection stopped unexpectedly.")?,
+                codex
+                    .join()
+                    .map_err(|_| "Codex inspection stopped unexpectedly.")?,
+                dsh.join()
+                    .map_err(|_| "DSH inspection stopped unexpectedly.")?,
+            ))
+        })?;
+        if let Some(footprint) = &mut footprint {
+            footprint.merge(agent_inputs);
+        }
         if !output.success {
             return Err(format!("Upstream list failed: {}", output.stderr));
         }
@@ -626,53 +752,83 @@ impl Engine {
             .map(serde_json::from_value)
             .collect::<Result<_, _>>()
             .map_err(|e| format!("Unsupported upstream list response: {e}"))?;
-        let mut agents = self.agents(target)?;
         let mut warnings = Vec::new();
         let hermes_config = if target.scope == "global" {
-            hermes::configuration(self)?
+            hermes_read
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default()
         } else {
             hermes::Configuration::default()
         };
-        warnings.extend(hermes_config.warnings.clone());
         if let Some(agent) = agents.iter_mut().find(|agent| agent.id == "hermes-agent") {
             agent
                 .additional_paths
                 .extend(hermes_config.directories.clone());
         }
-        let mut discovered = BTreeMap::<(String, String), Vec<PathBuf>>::new();
+        let mut discovered = BTreeMap::<(bool, String), Vec<PathBuf>>::new();
         let mut observed = BTreeMap::<(String, String), Skill>::new();
         let mut documents = std::collections::BTreeSet::new();
+        let mut known_directories = BTreeSet::new();
+        let mut seen_documents = BTreeSet::new();
         for agent in agents.iter().filter(|agent| agent.id != dsh::ID) {
             for directory in std::iter::once(&agent.path).chain(&agent.additional_paths) {
-                let paths = if agent.id == "hermes-agent" {
-                    hermes::paths(Path::new(directory), &mut warnings)
-                } else {
-                    match fs::read_dir(directory) {
-                        Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-                        Err(e) => {
-                            warnings.push(format!("{directory}: {e}"));
-                            Vec::new()
+                let hermes = agent.id == "hermes-agent";
+                discovered.entry((hermes, directory.clone())).or_insert_with(|| {
+                    if known_directories.insert(directory.clone()) {
+                        if let Some(footprint) = &mut footprint {
+                            footprint.include(PathBuf::from(directory));
                         }
                     }
-                };
-                for path in &paths {
-                    if path.join("SKILL.md").is_file() {
-                        documents.insert(path.to_string_lossy().into_owned());
+                    let paths = if hermes {
+                        hermes::paths(Path::new(directory), &mut warnings)
+                    } else {
+                        match fs::read_dir(directory) {
+                            Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                            Err(e) => {
+                                warnings.push(format!("{directory}: {e}"));
+                                Vec::new()
+                            }
+                        }
+                    };
+                    for path in &paths {
+                        if !seen_documents.insert(path.clone()) {
+                            continue;
+                        }
+                        if let Some(footprint) = &mut footprint {
+                            footprint.include(path.clone());
+                            if path.is_dir() {
+                                footprint.include(path.join("SKILL.md"));
+                            }
+                        }
+                        if path.join("SKILL.md").is_file() {
+                            documents.insert(path.to_string_lossy().into_owned());
+                        }
                     }
-                }
-                discovered.insert((agent.id.clone(), directory.clone()), paths);
+                    paths
+                });
             }
         }
-        let mut metadata = self.documents(&documents.into_iter().collect::<Vec<_>>())?;
+        let paths: Vec<_> = documents.into_iter().collect();
+        let mut metadata = self.document_metadata(&paths, footprint.is_some())?;
         let lock = self.lock(target)?;
+        let mut indexed = std::collections::HashMap::new();
+        for skill in &listed {
+            if let Ok(path) = dunce::canonicalize(&skill.path) {
+                indexed.entry((skill.name.as_str(), path.to_string_lossy().into_owned())).or_insert(skill);
+            }
+        }
+
         eve::inventory_documents(self, &agents, &lock, &mut metadata, &mut warnings)?;
-        let shared_root = target.directory(&self.home)?.join(".agents/skills");
+        let shared_root = execution_directory.join(".agents/skills");
+        let mut canonical_paths = BTreeMap::<PathBuf, String>::new();
         // Inspect real Agent paths: upstream list merges same-name skills and reports display names.
         for agent in agents.iter().filter(|agent| agent.id != dsh::ID) {
             for directory in std::iter::once(&agent.path).chain(&agent.additional_paths) {
                 for path in discovered
-                    .get(&(agent.id.clone(), directory.clone()))
+                    .get(&(agent.id == "hermes-agent", directory.clone()))
                     .into_iter()
                     .flatten()
                 {
@@ -696,16 +852,15 @@ impl Engine {
                         continue;
                     };
                     let (name, description) = (name.clone(), description.clone());
-                    let canonical = dunce::canonicalize(&path)
-                        .map_err(|e| e.to_string())?
-                        .to_string_lossy()
-                        .into_owned();
-                    let source = listed.iter().find(|skill| {
-                        skill.name == name
-                            && dunce::canonicalize(&skill.path)
-                                .ok()
-                                .is_some_and(|candidate| candidate.to_string_lossy() == canonical)
-                    });
+                    let canonical = if let Some(canonical) = canonical_paths.get(path) {
+                        canonical.clone()
+                    } else {
+                        let canonical = dunce::canonicalize(path).map_err(|error| error.to_string())?
+                            .to_string_lossy().into_owned();
+                        canonical_paths.insert(path.clone(), canonical.clone());
+                        canonical
+                    };
+                    let source = indexed.get(&(name.as_str(), canonical.clone())).copied();
                     let skill = observed
                         .entry((name.clone(), canonical.clone()))
                         .or_insert_with(|| Skill {
@@ -790,22 +945,25 @@ impl Engine {
             }
             if skill.source.is_none() && !skill.cli_agents.is_empty() {
                 if let Some(record) = listed.iter().find(|record| {
-                    record.name == skill.name
-                        && record.source.is_some()
-                        && tree_signature(Path::new(&record.path)).is_some_and(|signature| {
-                            tree_signature(Path::new(&skill.path)).as_ref() == Some(&signature)
-                        })
+                    if record.name != skill.name || record.source.is_none() {
+                        return false;
+                    }
+                    if let Some(footprint) = &mut footprint {
+                        footprint.include_tree(PathBuf::from(&record.path));
+                        footprint.include_tree(PathBuf::from(&skill.path));
+                    }
+                    tree_digest(Path::new(&record.path)).is_some_and(|signature| {
+                        tree_digest(Path::new(&skill.path)).as_ref() == Some(&signature)
+                    })
                 }) {
                     skill.source = record.source.clone();
                     skill.source_url = record.source_url.clone();
                 }
             }
         }
+        let mut represented: BTreeSet<_> = observed.keys().map(|(name, _)| name.clone()).collect();
         for mut skill in listed {
-            if !observed
-                .values()
-                .any(|existing| existing.name == skill.name)
-            {
+            if represented.insert(skill.name.clone()) {
                 skill.agents = skill
                     .agents
                     .iter()
@@ -824,7 +982,7 @@ impl Engine {
                 observed.insert((skill.name.clone(), skill.path.clone()), skill);
             }
         }
-        let lock = self.lock(target)?;
+
         for skill in observed.values_mut() {
             if skill.cli_agents.is_empty() {
                 skill.source = None;
@@ -884,34 +1042,6 @@ impl Engine {
         };
         // Independent read-only probes run together; preserve the original merge
         // order so shared skill ownership and Agent-specific metadata stay intact.
-        let (hermes_read, pi_read, codex_read, dsh_read) = std::thread::scope(|scope| {
-            let hermes = scope.spawn(|| {
-                self.resources
-                    .join("inspect-hermes-config.mjs")
-                    .is_file()
-                    .then(|| hermes::inspect(self, target))
-            });
-            let pi = scope.spawn(|| {
-                self.resources
-                    .join("inspect-pi-skills.mjs")
-                    .is_file()
-                    .then(|| pi::inspect(self, target))
-            });
-            let codex = scope.spawn(|| codex::read_snapshot(self, target));
-            let dsh = scope.spawn(|| dsh::inspect_context(self, target, dsh_context_key));
-            Ok::<_, String>((
-                hermes
-                    .join()
-                    .map_err(|_| "Hermes inspection stopped unexpectedly.")?,
-                pi.join()
-                    .map_err(|_| "Pi inspection stopped unexpectedly.")?,
-                codex
-                    .join()
-                    .map_err(|_| "Codex inspection stopped unexpectedly.")?,
-                dsh.join()
-                    .map_err(|_| "DSH inspection stopped unexpectedly.")?,
-            ))
-        })?;
         if let Some(value) = hermes_read {
             hermes::augment_observed(self, target, &mut inventory, value);
         }
@@ -952,39 +1082,28 @@ impl Engine {
         &self,
         paths: &[String],
     ) -> Result<BTreeMap<String, CodexDocumentMetadata>, String> {
-        let mut command = self.command(&self.node, &self.home);
-        command
-            .arg(self.resources.join("inspect-skill-documents.mjs"))
-            .arg(serde_json::to_string(paths).map_err(|e| e.to_string())?)
-            .arg("--metadata-only");
-        let output = run_process(&mut command)?;
-        if !output.success {
-            return Err(output.stderr);
-        }
+        if paths.is_empty() { return Ok(BTreeMap::new()); }
         let documents: Vec<CodexDocumentMetadata> =
-            serde_json::from_str(&output.stdout).map_err(|e| e.to_string())?;
+            worker::call(self, "documents", serde_json::json!([paths, true]), None)?;
         Ok(documents
             .into_iter()
             .map(|d| (d.document.path.clone(), d))
             .collect())
     }
     fn documents(&self, paths: &[String]) -> Result<BTreeMap<String, DocumentMetadata>, String> {
-        let mut command = self.command(&self.node, &self.home);
-        command
-            .arg(self.resources.join("inspect-skill-documents.mjs"))
-            .arg(serde_json::to_string(paths).map_err(|e| e.to_string())?);
-        let output = run_process(&mut command)?;
-        if !output.success {
-            return Err(format!("Cannot inspect skill documents: {}", output.stderr));
-        }
+        self.document_metadata(paths, false)
+    }
+    fn document_metadata(&self, paths: &[String], memoize: bool) -> Result<BTreeMap<String, DocumentMetadata>, String> {
+        if paths.is_empty() { return Ok(BTreeMap::new()); }
         let documents: Vec<DocumentMetadata> =
-            serde_json::from_str(&output.stdout).map_err(|e| e.to_string())?;
+            worker::call(self, "documents", serde_json::json!([paths, false, memoize]), None)
+                .map_err(|error| format!("Cannot inspect skill documents: {error}"))?;
         Ok(documents
             .into_iter()
             .map(|document| (document.path.clone(), document))
             .collect())
     }
-    fn lock(&self, target: &Target) -> Result<serde_json::Value, String> {
+    fn lock_path(&self, target: &Target) -> Result<PathBuf, String> {
         let path = if target.scope == "global" {
             let state = self.env_home("XDG_STATE_HOME", ".agents");
             state.join(
@@ -999,7 +1118,10 @@ impl Engine {
         } else {
             target.directory(&self.home)?.join("skills-lock.json")
         };
-        match fs::read(path) {
+        Ok(path)
+    }
+    fn lock(&self, target: &Target) -> Result<serde_json::Value, String> {
+        match fs::read(self.lock_path(target)?) {
             Ok(bytes) => {
                 let value: serde_json::Value = serde_json::from_slice(&bytes)
                     .map_err(|e| format!("Cannot inspect lockfile: {e}"))?;
@@ -1303,11 +1425,12 @@ fn bounded_signature(root: &Path, source: bool) -> Option<Vec<u8>> {
     signature_profile(root, if source { 1 } else { 0 })
 }
 const MAX_SKILL_CONTENT_BYTES: usize = 16 * 1024 * 1024;
-fn signature_profile(root: &Path, profile: u8) -> Option<Vec<u8>> {
+fn visit_signature(root: &Path, profile: u8, mut sink: impl FnMut(&[u8])) -> Option<()> {
     fn visit(
         root: &Path,
         path: &Path,
-        result: &mut Vec<u8>,
+        sink: &mut impl FnMut(&[u8]),
+        size: &mut usize,
         count: &mut usize,
         profile: u8,
     ) -> Option<()> {
@@ -1341,29 +1464,58 @@ fn signature_profile(root: &Path, profile: u8) -> Option<Vec<u8>> {
                 return None;
             }
             if kind.is_dir() {
-                visit(root, &entry.path(), result, count, profile)?;
+                visit(root, &entry.path(), sink, size, count, profile)?;
             } else if kind.is_file() {
-                if usize::try_from(entry.metadata().ok()?.len()).ok()? > MAX_SKILL_CONTENT_BYTES {
-                    return None;
-                }
+                let length = usize::try_from(entry.metadata().ok()?.len()).ok()?;
                 let name = relative_path_text(entry.path().strip_prefix(root).ok()?);
-                let bytes = fs::read(entry.path()).ok()?;
-                if result.len() + bytes.len() + name.len() > MAX_SKILL_CONTENT_BYTES {
+                if length > MAX_SKILL_CONTENT_BYTES
+                    || *size + length + name.len() > MAX_SKILL_CONTENT_BYTES
+                {
                     return None;
                 }
-                result.extend_from_slice(&(name.len() as u64).to_le_bytes());
-                result.extend_from_slice(name.as_bytes());
-                result.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-                result.extend(bytes);
+                sink(&(name.len() as u64).to_le_bytes());
+                sink(name.as_bytes());
+                sink(&(length as u64).to_le_bytes());
+                let mut file = fs::File::open(entry.path()).ok()?;
+                let mut buffer = [0u8; 8192];
+                let mut remaining = length;
+                while remaining > 0 {
+                    let count = remaining.min(buffer.len());
+                    file.read_exact(&mut buffer[..count]).ok()?;
+                    sink(&buffer[..count]);
+                    remaining -= count;
+                }
+                if file.read(&mut buffer[..1]).ok()? != 0 {
+                    return None;
+                }
+                *size += 16 + length + name.len();
             } else {
                 return None;
             }
         }
         Some(())
     }
+    visit(root, root, &mut sink, &mut 0, &mut 0, profile)
+}
+fn signature_profile(root: &Path, profile: u8) -> Option<Vec<u8>> {
     let mut result = Vec::new();
-    visit(root, root, &mut result, &mut 0, profile)?;
+    visit_signature(root, profile, |bytes| result.extend_from_slice(bytes))?;
     Some(result)
+}
+type TreeDigest = [u8; 32];
+fn digest_hex(digest: TreeDigest) -> String {
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+fn tree_digest(root: &Path) -> Option<TreeDigest> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    visit_signature(root, 0, |bytes| digest.update(bytes))?;
+    Some(digest.finalize().into())
 }
 fn inspect(engine: &Engine, source: &str) -> Result<Inspection, String> {
     inspect_with_options(engine, source, false)
@@ -1517,6 +1669,9 @@ pub struct Operation {
     removal_source: Option<String>,
 }
 fn operation_args(engine: &Engine, operation: &Operation) -> Result<Vec<String>, String> {
+    operation_args_with_agents(engine, operation, None)
+}
+fn operation_args_with_agents(engine: &Engine, operation: &Operation, agents: Option<&[Agent]>) -> Result<Vec<String>, String> {
     operation.target.directory(&engine.home)?;
     if operation.skills.is_empty()
         || operation.skills.iter().any(|name| {
@@ -1536,7 +1691,14 @@ fn operation_args(engine: &Engine, operation: &Operation) -> Result<Vec<String>,
     }
     eve::validate_operation(engine, operation)?;
     dsh::validate_target(engine, operation)?;
-    let catalog = engine.agents(&operation.target)?;
+    let owned;
+    let catalog = match agents {
+        Some(agents) => agents,
+        None => {
+            owned = engine.agents(&operation.target)?;
+            &owned
+        }
+    };
     if operation.action == "update" && !operation.agents.is_empty() {
         return Err("Upstream does not support single-Agent updates.".into());
     }
@@ -1698,6 +1860,14 @@ fn removal_plan(
     operation: &Operation,
     inventory: &Inventory,
 ) -> Result<Vec<RemovalPlan>, String> {
+    removal_plan_with_lock(engine, operation, inventory, &engine.lock(&operation.target)?)
+}
+fn removal_plan_with_lock(
+    engine: &Engine,
+    operation: &Operation,
+    inventory: &Inventory,
+    lock: &serde_json::Value,
+) -> Result<Vec<RemovalPlan>, String> {
     if operation.agents.iter().any(|id| id == "codex")
         && inventory
             .skills
@@ -1724,7 +1894,6 @@ fn removal_plan(
         .directory(&engine.home)?
         .join(".agents/skills");
     let canonical_base = dunce::canonicalize(&canonical_base).unwrap_or(canonical_base);
-    let lock = engine.lock(&operation.target)?;
     let mut plans = Vec::new();
     for name in &operation.skills {
         let records: Vec<_> = inventory
@@ -1906,8 +2075,7 @@ fn removal_plan(
     Ok(plans)
 }
 fn removal_report(
-    engine: &Engine,
-    target: &Target,
+    observed_lock: &Result<serde_json::Value, String>,
     plan: &RemovalPlan,
     unrelated_preserved: bool,
 ) -> RemovalReport {
@@ -1942,7 +2110,7 @@ fn removal_report(
             }
         })
         .collect();
-    let lock = match engine.lock(target) {
+    let lock = match observed_lock {
         Ok(lock) if lock["skills"][&plan.skill].is_null() => {
             if plan.lock_present {
                 "removed"
@@ -1983,11 +2151,25 @@ struct MutationBatch {
     skills: Vec<String>,
     before: Inventory,
     lock: serde_json::Value,
-    signatures: BTreeMap<(String, String), Option<Vec<u8>>>,
+    signatures: BTreeMap<(String, String), Option<TreeDigest>>,
+    after_signatures: BTreeMap<(String, String), Option<TreeDigest>>,
+    after_lock: Result<serde_json::Value, String>,
     output: Result<ProcessResult, String>,
     observed: Result<Inventory, String>,
     structured: bool,
 }
+fn lifecycle_inventory(mut inventory: Inventory, action: &str) -> Inventory {
+    if action == "update" {
+        inventory.skills.retain(|skill| skill.source_type.as_deref() != Some("local-sync"));
+    }
+    inventory
+}
+fn inventory_digests(inventory: &Inventory) -> BTreeMap<(String, String), Option<TreeDigest>> {
+    inventory.skills.iter().map(|skill| {
+        ((skill.name.clone(), skill.path.clone()), tree_digest(Path::new(&skill.path)))
+    }).collect()
+}
+
 fn apply(engine: &Engine, operation: &Operation) -> Result<OperationResult, String> {
     let _lock = MUTATION
         .try_lock()
@@ -2007,7 +2189,9 @@ fn apply(engine: &Engine, operation: &Operation) -> Result<OperationResult, Stri
             agents: vec![],
         });
     }
-    result.inventory = engine.inventory(&operation.target).ok();
+    if skill_sync::has_store(engine) {
+        result.inventory = engine.inventory(&operation.target).ok();
+    }
     Ok(result)
 }
 fn apply_dispatch(engine: &Engine, operation: &Operation) -> Result<OperationResult, String> {
@@ -2015,7 +2199,7 @@ fn apply_dispatch(engine: &Engine, operation: &Operation) -> Result<OperationRes
         return skill_sync::sync(engine, operation);
     }
     if operation.action == "add" || !skill_sync::has_store(engine) {
-        return apply_unlocked(engine, operation);
+        return apply_unlocked(engine, operation, None);
     }
     if operation.action == "update"
         && !operation.agents.is_empty()
@@ -2059,7 +2243,7 @@ fn apply_dispatch(engine: &Engine, operation: &Operation) -> Result<OperationRes
         let logs = if rest.skills.is_empty() {
             String::new()
         } else {
-            let next = apply_unlocked(engine, &rest)?;
+            let next = apply_unlocked(engine, &rest, None)?;
             items.extend(next.items);
             next.logs
         };
@@ -2069,33 +2253,24 @@ fn apply_dispatch(engine: &Engine, operation: &Operation) -> Result<OperationRes
             logs,
         });
     }
-    apply_unlocked(engine, operation)
+    apply_unlocked(engine, operation, Some(initial_sync))
 }
-fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationResult, String> {
-    operation_args(engine, operation)?;
+fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Inventory>) -> Result<OperationResult, String> {
+    let initial_observed = match initial {
+        Some(inventory) => inventory,
+        None => engine.inventory(&operation.target)?,
+    };
+    let initial = lifecycle_inventory(initial_observed.clone(), &operation.action);
+    let initial_args = operation_args_with_agents(engine, operation, Some(&initial.agents))?;
     source_removal::validate(engine, operation)?;
-    let mut initial =
-        skill_sync::lifecycle_inventory(engine, &operation.target, &operation.action)?;
+    let initial_lock = engine.lock(&operation.target)?;
     if operation.action == "update" {
-        initial
-            .skills
-            .retain(|s| s.source_type.as_deref() != Some("local-sync"));
+        eve::validate_locked(engine, operation, &initial_lock, &initial)?;
     }
-    if operation.action == "update" {
-        eve::validate_locked(
-            engine,
-            operation,
-            &engine.lock(&operation.target)?,
-            &initial,
-        )?;
-    }
-    let (removals, removal_lock) = if operation.action == "remove" {
-        (
-            removal_plan(engine, operation, &initial)?,
-            engine.lock(&operation.target)?,
-        )
+    let removals = if operation.action == "remove" {
+        removal_plan_with_lock(engine, operation, &initial, &initial_lock)?
     } else {
-        (Vec::new(), serde_json::Value::Null)
+        Vec::new()
     };
     if operation
         .removals
@@ -2243,28 +2418,21 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                     );
                 }
             }
-            expected.insert(skill.name, skill.signature);
+            use sha2::{Digest, Sha256};
+            expected.insert(skill.name, skill.signature.map(|bytes| TreeDigest::from(Sha256::digest(bytes))));
         }
     }
     let mut source_cache = SourceCache::default();
     let mut update_snapshots = BTreeMap::new();
     if operation.action == "update" {
+        prefetch_source_documents(engine, operation.skills.iter().map(|name| &initial_lock["skills"][name]), &mut source_cache);
         for name in &operation.skills {
             update_snapshots.insert(
                 name.clone(),
-                source_snapshot(engine, &operation.target, name, &mut source_cache),
+                source_snapshot_from_entry(engine, &operation.target, name, &initial_lock["skills"][name], &mut source_cache),
             );
         }
     }
-    let update_before = if operation.action == "update" {
-        Some(skill_sync::lifecycle_inventory(
-            engine,
-            &operation.target,
-            &operation.action,
-        )?)
-    } else {
-        None
-    };
     let mut batch_operation = operation.clone();
     if operation.action == "update" {
         batch_operation
@@ -2273,34 +2441,20 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
     }
     // With no detected Agent, upstream update installs to every supported Agent.
     // Keep the existing confirmed installations as the targets in that case.
-    let update_has_detected_agent = update_before.as_ref().is_some_and(|inventory| {
-        inventory
-            .agents
-            .iter()
-            .any(|agent| agent.detected && agent.id != dsh::ID)
-    });
+    let update_has_detected_agent = operation.action == "update"
+        && initial.agents.iter().any(|agent| agent.detected && agent.id != dsh::ID);
     let batch = if operation.action == "add"
         || operation.action == "update"
             && update_has_detected_agent
             && !batch_operation.skills.is_empty()
             && !skill_sync::has_relations(engine, &operation.skills)?
     {
-        let before = match update_before {
-            Some(before) => before,
-            None => skill_sync::lifecycle_inventory(engine, &operation.target, &operation.action)?,
+        let signatures = inventory_digests(&initial);
+        let mut args = if operation.action == "add" {
+            initial_args
+        } else {
+            operation_args_with_agents(engine, &batch_operation, Some(&initial.agents))?
         };
-        let lock = engine.lock(&operation.target)?;
-        let signatures = before
-            .skills
-            .iter()
-            .map(|skill| {
-                (
-                    (skill.name.clone(), skill.path.clone()),
-                    tree_signature(Path::new(&skill.path)),
-                )
-            })
-            .collect();
-        let mut args = operation_args(engine, &batch_operation)?;
         let structured = operation.action == "add"
             && parsed_source(
                 engine,
@@ -2322,13 +2476,16 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
         if operation.action == "add" {
             engine.report_installation("verifying", 0, operation.skills.len());
         }
-        let observed =
-            skill_sync::lifecycle_inventory(engine, &operation.target, &operation.action);
+        let observed = engine.inventory(&operation.target);
+        let after_signatures = observed.as_ref().map(inventory_digests).unwrap_or_default();
+        let after_lock = engine.lock(&operation.target);
         Some(MutationBatch {
             skills: batch_operation.skills.clone(),
-            before,
-            lock,
+            before: initial.clone(),
+            lock: initial_lock.clone(),
             signatures,
+            after_signatures,
+            after_lock,
             output,
             observed,
             structured,
@@ -2344,12 +2501,14 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
             Err(error) => logs.push_str(&format!("{error}\n")),
         }
     }
+    let mut last_observed: Option<Result<Inventory, String>> = None;
     for (index, name) in operation.skills.iter().enumerate() {
         let before = match batch
             .as_ref()
             .map(|batch| Ok(batch.before.clone()))
-            .unwrap_or_else(|| {
-                skill_sync::lifecycle_inventory(engine, &operation.target, &operation.action)
+            .unwrap_or_else(|| match &last_observed {
+                None => Ok(initial.clone()),
+                Some(result) => result.clone().map(|inventory| lifecycle_inventory(inventory, &operation.action)),
             }) {
             Ok(inventory) => inventory,
             Err(error) => {
@@ -2362,7 +2521,8 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
         };
         let snapshot = if operation.action == "update" {
             match update_snapshots
-                .remove(name)
+                .get(name)
+                .cloned()
                 .ok_or("Missing update inspection.")?
             {
                 Ok(snapshot) => Some(snapshot),
@@ -2407,7 +2567,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                             .get(&(skill.name.clone(), skill.path.clone()))
                             .cloned()
                             .flatten(),
-                        None => tree_signature(Path::new(&skill.path)),
+                        None => tree_digest(Path::new(&skill.path)),
                     },
                 )
             })
@@ -2416,10 +2576,11 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
         single.skills = vec![name.clone()];
         let before_lock = match &batch {
             Some(batch) => batch.lock.clone(),
+            None if index == 0 => initial_lock.clone(),
             None => engine.lock(&single.target)?,
         };
         let removal = if let Some(plan) = removals.iter().find(|plan| &plan.skill == name) {
-            let current = removal_plan(engine, &single, &before)?.into_iter().next();
+            let current = removal_plan_with_lock(engine, &single, &before, &before_lock)?.into_iter().next();
             let reviewed = current.as_ref().is_some_and(|current| {
                 if current == plan {
                     return true;
@@ -2431,7 +2592,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                     && preserved_lock_entry(
                         engine,
                         &single.target,
-                        &removal_lock,
+                        &initial_lock,
                         &before_lock,
                         name,
                     )
@@ -2462,19 +2623,26 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
         let mut removal_details = None;
         let output = match &batch {
             Some(batch) => batch.output.clone(),
-            None => engine.cli_with_internal(
-                &skill_sync::update_args(engine, &single)?
-                    .unwrap_or(operation_args(engine, &single)?),
-                &single.target,
-                snapshot.as_ref().is_some_and(|snapshot| snapshot.internal),
-            ),
+            None => {
+                let args = match skill_sync::update_args(engine, &single)? {
+                    Some(args) => args,
+                    None => operation_args_with_agents(engine, &single, Some(&before.agents))?,
+                };
+                engine.cli_with_internal(&args, &single.target, snapshot.as_ref().is_some_and(|snapshot| snapshot.internal))
+            }
         };
-        let observed = batch
-            .as_ref()
-            .map(|batch| batch.observed.clone())
-            .unwrap_or_else(|| {
-                skill_sync::lifecycle_inventory(engine, &operation.target, &operation.action)
-            });
+        let observed = batch.as_ref().map(|batch| batch.observed.clone())
+            .unwrap_or_else(|| engine.inventory(&operation.target));
+        let local_lock;
+        let local_signatures;
+        let (after_lock, after_signatures) = if let Some(batch) = &batch {
+            (&batch.after_lock, &batch.after_signatures)
+        } else {
+            last_observed = Some(observed.clone());
+            local_lock = engine.lock(&operation.target);
+            local_signatures = observed.as_ref().map(inventory_digests).unwrap_or_default();
+            (&local_lock, &local_signatures)
+        };
         let (status, message) = match output {
             Ok(output) => {
                 if batch.is_none() {
@@ -2485,7 +2653,8 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                         let records: Vec<_> = inventory
                             .skills
                             .iter()
-                            .filter(|skill| &skill.name == name)
+                            .filter(|skill| &skill.name == name
+                                && (operation.action != "update" || skill.source_type.as_deref() != Some("local-sync")))
                             .collect();
                         let matches =
                             |id: &String| records.iter().any(|skill| skill.agents.contains(id));
@@ -2493,14 +2662,8 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                             before_signatures
                                 .iter()
                                 .all(|((other_name, path), signature)| {
-                                    inventory.skills.iter().any(|skill| {
-                                        &skill.name == other_name
-                                            && &skill.path == path
-                                            && signature.as_ref().is_none_or(|value| {
-                                                tree_signature(Path::new(&skill.path)).as_ref()
-                                                    == Some(value)
-                                            })
-                                    })
+                                    after_signatures.get(&(other_name.clone(), path.clone()))
+                                        .is_some_and(|after| signature.is_none() || after == signature)
                                 });
                         let targets_preserved = before
                             .skills
@@ -2515,8 +2678,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                             });
                         if let Some(plan) = &removal {
                             removal_details = Some(removal_report(
-                                engine,
-                                &operation.target,
+                                after_lock,
                                 plan,
                                 other_skills_preserved,
                             ));
@@ -2525,7 +2687,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                             "add" => {
                                 targets_preserved
                                     && batch.as_ref().is_none_or(|batch| {
-                                        engine.lock(&operation.target).is_ok_and(|lock| {
+                                        after_lock.as_ref().is_ok_and(|lock| {
                                             batch.lock["skills"].as_object().is_none_or(|entries| {
                                                 entries
                                                     .iter()
@@ -2537,7 +2699,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                                                             engine,
                                                             &operation.target,
                                                             &batch.lock,
-                                                            &lock,
+                                                            lock,
                                                             key,
                                                         )
                                                     })
@@ -2545,13 +2707,13 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                                         })
                                     })
                                     && provider_digests.get(name).is_none_or(|digest| {
-                                        engine.lock(&single.target).is_ok_and(|lock| {
+                                        after_lock.as_ref().is_ok_and(|lock| {
                                             lock["skills"][name]["wellKnownDigest"].as_str()
                                                 == Some(digest)
                                         })
                                     })
                                     && direct_downloads.get(name).is_none_or(|(url, hash)| {
-                                        engine.lock(&single.target).is_ok_and(|lock| {
+                                        after_lock.as_ref().is_ok_and(|lock| {
                                             let entry = &lock["skills"][name];
                                             let key = if single.target.scope == "global" {
                                                 "skillFolderHash"
@@ -2572,7 +2734,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                                         },
                                     )
                                     && (!plugin_lock_expected
-                                        || engine.lock(&operation.target).is_ok_and(|lock| {
+                                        || after_lock.as_ref().is_ok_and(|lock| {
                                             expected_plugins.get(name)
                                                 == Some(
                                                     &lock["skills"][name]["pluginName"]
@@ -2596,9 +2758,8 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                                                     .get(name)
                                                     .and_then(Option::as_ref)
                                                     .is_none_or(|signature| {
-                                                        tree_signature(Path::new(&skill.path))
-                                                            .as_ref()
-                                                            == Some(signature)
+                                                        after_signatures.get(&(skill.name.clone(), skill.path.clone()))
+                                                            .and_then(Option::as_ref) == Some(signature)
                                                     })
                                         })
                                     })
@@ -2625,7 +2786,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
                                                 .any(|p| !p.selected && p.outcome == "retained"))
                             }),
                             "update" => snapshot.as_ref().is_some_and(|snapshot| {
-                                let lock = engine.lock(&operation.target).ok();
+                                let lock = after_lock.as_ref().ok();
                                 let hash_key =
                                     if before_lock["skills"][name]["sourceType"] == "well-known" {
                                         "wellKnownDigest"
@@ -2719,7 +2880,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
         };
         if removal_details.is_none() {
             if let Some(plan) = &removal {
-                removal_details = Some(removal_report(engine, &operation.target, plan, false));
+                removal_details = Some(removal_report(after_lock, plan, false));
             }
         }
         items.push(ItemResult {
@@ -2756,10 +2917,13 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
             engine.report_installation("verifying", items.len(), operation.skills.len());
         }
     }
+    let actual = match (batch, last_observed) {
+        (Some(batch), _) => batch.observed.ok(),
+        (None, Some(observed)) => observed.ok(),
+        (None, None) => Some(initial_observed),
+    };
     if matches!(operation.action.as_str(), "add" | "update") {
-        if let Ok(actual) =
-            skill_sync::lifecycle_inventory(engine, &operation.target, &operation.action)
-        {
+        if let Some(actual) = actual.clone().map(|inventory| lifecycle_inventory(inventory, &operation.action)) {
             for item in items.iter().filter(|item| item.status == "complete") {
                 if operation.action == "update"
                     && update_snapshots
@@ -2815,7 +2979,11 @@ fn apply_unlocked(engine: &Engine, operation: &Operation) -> Result<OperationRes
     }
     Ok(OperationResult {
         items,
-        inventory: engine.inventory(&operation.target).ok(),
+        inventory: if skill_sync::has_store(engine) && matches!(operation.action.as_str(), "update" | "remove") {
+            engine.inventory(&operation.target).ok()
+        } else {
+            actual
+        },
         logs,
     })
 }
@@ -2833,6 +3001,7 @@ struct SourceCache {
     refresh: bool,
     checked: BTreeSet<String>,
     restoration: Option<restoration::Prepared>,
+    documents: BTreeMap<String, DocumentMetadata>,
 }
 impl SourceCache {
     fn warm(&mut self, engine: &Engine, locations: Vec<GitSource>) -> Result<(), String> {
@@ -2850,7 +3019,7 @@ impl SourceCache {
         loop {
             let batch: Vec<_> = pending
                 .by_ref()
-                .take(3)
+                .take(6)
                 .map(|(key, location)| {
                     let previous = self.checkouts.remove(&key);
                     (key, location, previous)
@@ -2920,25 +3089,11 @@ impl SourceCache {
         Ok(checkout)
     }
 }
-fn source_snapshot(
+fn source_document(
     engine: &Engine,
-    target: &Target,
-    name: &str,
-    cache: &mut SourceCache,
-) -> Result<SourceSnapshot, String> {
-    let lock = engine.lock(target)?;
-    source_snapshot_from_entry(engine, target, name, &lock["skills"][name], cache)
-}
-fn source_snapshot_from_entry(
-    engine: &Engine,
-    target: &Target,
-    name: &str,
     entry: &serde_json::Value,
     cache: &mut SourceCache,
-) -> Result<SourceSnapshot, String> {
-    if entry["sourceType"] == "well-known" {
-        return provider::snapshot(engine, target, name);
-    }
+) -> Result<(PathBuf, PathBuf), String> {
     let source = entry["sourceUrl"]
         .as_str()
         .or_else(|| entry["source"].as_str())
@@ -2967,11 +3122,44 @@ fn source_snapshot_from_entry(
         .filter(|p| !p.is_empty())
         .ok_or("No source skill path was recorded. Preview and reinstall the source.")?;
     let document = contained_path(&root, document)?;
-    let folder = document.parent().ok_or("Invalid source skill path.")?;
+    let folder = document.parent().ok_or("Invalid source skill path.")?.to_path_buf();
+    Ok((root, folder))
+}
+
+fn prefetch_source_documents<'a>(
+    engine: &Engine,
+    entries: impl Iterator<Item = &'a serde_json::Value>,
+    cache: &mut SourceCache,
+) {
+    let paths: BTreeSet<_> = entries
+        .filter_map(|entry| source_document(engine, entry, cache).ok())
+        .map(|(_, folder)| folder.to_string_lossy().into_owned())
+        .collect();
+    if let Ok(documents) = engine.documents(&paths.into_iter().collect::<Vec<_>>()) {
+        cache.documents.extend(documents);
+    }
+}
+
+fn source_snapshot_from_entry(
+    engine: &Engine,
+    target: &Target,
+    name: &str,
+    entry: &serde_json::Value,
+    cache: &mut SourceCache,
+) -> Result<SourceSnapshot, String> {
+    if entry["sourceType"] == "well-known" {
+        return provider::snapshot(engine, target, name);
+    }
+    let (root, folder) = source_document(engine, entry, cache)?;
     let key = folder.to_string_lossy().into_owned();
-    let metadata = engine.documents(std::slice::from_ref(&key))?;
+    let inspected;
+    let metadata = if let Some(metadata) = cache.documents.get(&key) {
+        Some(metadata)
+    } else {
+        inspected = engine.documents(std::slice::from_ref(&key))?;
+        inspected.get(&key)
+    };
     let metadata = metadata
-        .get(&key)
         .ok_or("Source document could not be inspected.")?;
     if metadata.name.as_deref() != Some(name) {
         return Err("The recorded source skill was removed or renamed. Inspect the source before reinstalling.".into());
@@ -3020,7 +3208,7 @@ fn source_snapshot_from_entry(
     }
     Ok(SourceSnapshot {
         internal: metadata.internal,
-        signature: source_install_signature(folder),
+        signature: source_install_signature(&folder),
         hashes,
     })
 }
@@ -3034,6 +3222,17 @@ pub struct UpdateStatus {
     status: String,
     message: String,
 }
+fn can_check_skill_source(inventory: &Inventory, skill: &Skill) -> bool {
+    skill.updateable
+        && inventory
+            .skills
+            .iter()
+            .filter(|record| {
+                record.name == skill.name && record.source_type.as_deref() != Some("local-sync")
+            })
+            .all(|record| record.source == skill.source && record.updateable)
+}
+
 fn check_skill_update(
     engine: &Engine,
     target: &Target,
@@ -3063,14 +3262,7 @@ fn check_skill_update(
             return UpdateStatus{current_revision,latest_revision,local_state:update_safety::state(engine,target,&skill.name,inventory),skill:skill.name.clone(),status:"removed".into(),message:"The source no longer provides this skill. Installed files are retained; use Uninstall to review their removal.".into()};
         }
     }
-    let result = if skill.updateable
-        && inventory
-            .skills
-            .iter()
-            .filter(|record| {
-                record.name == skill.name && record.source_type.as_deref() != Some("local-sync")
-            })
-            .all(|record| record.source == skill.source && record.updateable)
+    let result = if can_check_skill_source(inventory, skill)
     {
         source_snapshot_from_entry(engine, target, &skill.name, entry, source_cache)
     } else {
@@ -3133,7 +3325,7 @@ fn check_skill_update(
                             record.name == skill.name
                                 && record.source_type.as_deref() != Some("local-sync")
                         })
-                        .all(|record| tree_signature(Path::new(&record.path)).is_some())
+                        .all(|record| tree_digest(Path::new(&record.path)).is_some())
                     {
                         "modified"
                     } else {
@@ -3191,7 +3383,7 @@ fn check_updates(engine: &Engine, target: &Target) -> Result<Vec<UpdateStatus>, 
     // Independent sources may perform network I/O together. Keep skills from
     // one source in one worker so repository and failure caches stay shared.
     let mut statuses = thread::scope(|scope| {
-        let workers: Vec<_> = (0..groups.len().min(4))
+        let workers: Vec<_> = (0..groups.len().min(6))
             .map(|_| {
                 scope.spawn(|| {
                     let mut output = Vec::new();
@@ -3201,6 +3393,9 @@ fn check_updates(engine: &Engine, target: &Target) -> Result<Vec<UpdateStatus>, 
                         let Some(group) = groups.get(index) else {
                             break;
                         };
+                        prefetch_source_documents(engine, group.iter()
+                            .filter(|(_, skill)| can_check_skill_source(&inventory, skill))
+                            .map(|(_, skill)| &lock["skills"][&skill.name]), &mut cache);
                         for (position, skill) in group {
                             output.push((
                                 *position,
@@ -3251,9 +3446,10 @@ pub async fn upstream_inventory(
     app: AppHandle,
     target: Target,
     dsh_context_key: Option<String>,
+    fresh: Option<bool>,
 ) -> Result<Inventory, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        Engine::from_app(&app)?.inventory_context(&target, dsh_context_key.as_deref())
+        inventory_cache::read(&Engine::from_app(&app)?, &target, dsh_context_key.as_deref(), fresh.unwrap_or(true))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3289,14 +3485,19 @@ pub async fn upstream_removal_plan(
 ) -> Result<Vec<RemovalPlan>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let engine = Engine::from_app(&app)?;
-        operation_args(&engine, &operation)?;
-        if operation.action != "remove" {
-            return Err("Choose a removal operation.".into());
-        }
-        removal_plan(&engine, &operation, &engine.inventory(&operation.target)?)
+        plan_removal(&engine, &operation)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn plan_removal(engine: &Engine, operation: &Operation) -> Result<Vec<RemovalPlan>, String> {
+    if operation.action != "remove" {
+        return Err("Choose a removal operation.".into());
+    }
+    let inventory = engine.inventory_context(&operation.target, None)?;
+    operation_args_with_agents(engine, operation, Some(&inventory.agents))?;
+    removal_plan(engine, operation, &inventory)
 }
 
 #[tauri::command]
@@ -3305,6 +3506,7 @@ pub async fn upstream_apply(
     webview: tauri::Webview,
     operation: Operation,
     on_progress: Option<JavaScriptChannelId>,
+    dsh_context_key: Option<String>,
 ) -> Result<OperationResult, String> {
     if operation.action == "remove" && operation.removals.is_none() {
         return Err("Review the removal plan before confirming uninstall.".into());
@@ -3316,7 +3518,20 @@ pub async fn upstream_apply(
     tauri::async_runtime::spawn_blocking(move || {
         let mut engine = Engine::from_app(&app)?;
         engine.progress = progress;
-        apply(&engine, &operation)
+        let mut result = apply(&engine, &operation)?;
+        if let (Some(inventory), Some(context)) = (&mut result.inventory, dsh_context_key.as_deref()) {
+            let observed = dsh::inspect_context(&engine, &operation.target, Some(context));
+            inventory.skills.retain(|skill| {
+                skill.dsh_state.is_none() || skill.agents.iter().any(|agent| agent != dsh::ID)
+            });
+            for skill in &mut inventory.skills {
+                skill.dsh_state = None;
+                skill.agents.retain(|agent| agent != dsh::ID);
+                skill.cli_agents.retain(|agent| agent != dsh::ID);
+            }
+            dsh::augment_observed(inventory, observed);
+        }
+        Ok(result)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3339,25 +3554,20 @@ pub async fn upstream_update_local_states(
 ) -> Result<BTreeMap<String, String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let engine = Engine::from_app(&app)?;
-        let inventory = engine.inventory(&target)?;
-        let names: std::collections::BTreeSet<_> = inventory
-            .skills
-            .iter()
-            .filter(|skill| skill.cli_managed && skills.contains(&skill.name))
-            .map(|skill| &skill.name)
-            .collect();
-        Ok(names
-            .into_iter()
-            .map(|name| {
-                (
-                    name.clone(),
-                    update_safety::state(&engine, &target, name, &inventory),
-                )
-            })
-            .collect())
+        update_local_states(&engine, &target, &skills)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn update_local_states(engine: &Engine, target: &Target, skills: &[String]) -> Result<BTreeMap<String, String>, String> {
+    let inventory = engine.inventory_context(target, None)?;
+    let requested = skills.iter().collect::<BTreeSet<_>>();
+    let names = inventory.skills.iter()
+        .filter(|skill| skill.cli_managed && requested.contains(&skill.name))
+        .map(|skill| skill.name.as_str())
+        .collect::<BTreeSet<_>>();
+    Ok(update_safety::states(engine, target, names, &inventory))
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -3380,80 +3590,90 @@ pub async fn upstream_document(
 ) -> Result<SkillDocumentInfo, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<SkillDocumentInfo, String> {
         let engine = Engine::from_app(&app)?;
-        if codex_native.unwrap_or(false) {
-            if target.host != "local" {
-                return Err("Native documents require a local target.".into());
-            }
-            return codex::read_document(Path::new(&path));
-        }
-        let inventory = engine.inventory_context(&target, dsh_context_key.as_deref())?;
-        if dsh_native.unwrap_or(false) {
-            let snapshot = inventory.dsh.as_ref().ok_or("DSH discovery is unavailable. Refresh first.")?;
-            let mut document = dsh::read_discovered_document(snapshot, &path)?;
-            if document.version.is_none() {
-                document.version = inventory.skills.iter().find(|skill| skill.path == path && skill.cli_managed)
-                    .and_then(|skill| engine.lock(&target).ok().and_then(|lock| {
-                        ["skillFolderHash", "computedHash", "wellKnownDigest"].iter()
-                            .find_map(|key| lock["skills"][&skill.name][*key].as_str().filter(|value| !value.trim().is_empty()).map(str::to_owned))
-                    }));
-            }
-            return Ok(document);
-        }
-        let skill = inventory
-            .skills
-            .iter()
-            .find(|skill| skill.path == path)
-            .ok_or("Skill is no longer in this inventory. Refresh first.")?;
-        let document = skill
-            .pi_state
-            .as_ref()
-            .map(|state| PathBuf::from(&state.file))
-            .or_else(|| {
-                skill
-                    .dsh_state
-                    .as_ref()
-                    .map(|state| PathBuf::from(&state.file))
-            })
-            .unwrap_or_else(|| Path::new(&path).join("SKILL.md"));
-        if fs::metadata(&document).map_err(|e| e.to_string())?.len() > 256 * 1024 {
-            return Err("Skill document exceeds preview limits.".into());
-        }
-        let version = skill_sync::version(&engine, &target, skill);
-        Ok(SkillDocumentInfo {
-            plugin_version: skill
-                .codex_state
-                .as_ref()
-                .and_then(|state| state.plugin_id.as_ref())
-                .and_then(|id| {
-                    inventory
-                        .codex
-                        .as_ref()?
-                        .plugins
-                        .iter()
-                        .find(|p| &p.id == id)?
-                        .version
-                        .clone()
-                }),
-            source_directory: local_source_directory(skill, &target.directory(&engine.home)?)
-                .map(|path| path.to_string_lossy().into_owned()),
-            revision: tree_signature(Path::new(&skill.path))
-                .map(|signature| document_diff::revision(&signature)),
-            local_state: if skill.cli_managed {
-                Some(update_safety::state(
-                    &engine,
-                    &target,
-                    &skill.name,
-                    &inventory,
-                ))
-            } else {
-                None
-            },
-            content: fs::read_to_string(document).map_err(|e| e.to_string())?,
-            version,
-        })
+        read_inventory_document(&engine, &target, path, dsh_context_key, codex_native, dsh_native)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn read_inventory_document(engine: &Engine, target: &Target, path: String, dsh_context_key: Option<String>, codex_native: Option<bool>, dsh_native: Option<bool>) -> Result<SkillDocumentInfo, String> {
+    if codex_native.unwrap_or(false) {
+        if target.host != "local" {
+            return Err("Native documents require a local target.".into());
+        }
+        return codex::read_document(Path::new(&path));
+    }
+    let context = dsh_context_key.as_deref();
+    let inventory = if dsh_native.unwrap_or(false) {
+        engine.inventory_context(target, context)?
+    } else if let Some(inventory) = inventory_cache::standard_document(engine, target, context, &path) {
+        inventory
+    } else {
+        engine.inventory_context(target, context)?
+    };
+    if dsh_native.unwrap_or(false) {
+        let snapshot = inventory.dsh.as_ref().ok_or("DSH discovery is unavailable. Refresh first.")?;
+        let mut document = dsh::read_discovered_document(snapshot, &path)?;
+        if document.version.is_none() {
+            document.version = inventory.skills.iter().find(|skill| skill.path == path && skill.cli_managed)
+                .and_then(|skill| engine.lock(target).ok().and_then(|lock| {
+                    ["skillFolderHash", "computedHash", "wellKnownDigest"].iter()
+                        .find_map(|key| lock["skills"][&skill.name][*key].as_str().filter(|value| !value.trim().is_empty()).map(str::to_owned))
+                }));
+        }
+        return Ok(document);
+    }
+    let skill = inventory
+        .skills
+        .iter()
+        .find(|skill| skill.path == path)
+        .ok_or("Skill is no longer in this inventory. Refresh first.")?;
+    let document = skill
+        .pi_state
+        .as_ref()
+        .map(|state| PathBuf::from(&state.file))
+        .or_else(|| {
+            skill
+                .dsh_state
+                .as_ref()
+                .map(|state| PathBuf::from(&state.file))
+        })
+        .unwrap_or_else(|| Path::new(&path).join("SKILL.md"));
+    if fs::metadata(&document).map_err(|e| e.to_string())?.len() > 256 * 1024 {
+        return Err("Skill document exceeds preview limits.".into());
+    }
+    let version = skill_sync::version(engine, target, skill);
+    Ok(SkillDocumentInfo {
+        plugin_version: skill
+            .codex_state
+            .as_ref()
+            .and_then(|state| state.plugin_id.as_ref())
+            .and_then(|id| {
+                inventory
+                    .codex
+                    .as_ref()?
+                    .plugins
+                    .iter()
+                    .find(|p| &p.id == id)?
+                    .version
+                    .clone()
+            }),
+        source_directory: local_source_directory(skill, &target.directory(&engine.home)?)
+            .map(|path| path.to_string_lossy().into_owned()),
+        revision: tree_digest(Path::new(&skill.path)).map(digest_hex),
+        local_state: if skill.cli_managed {
+            Some(update_safety::state(
+                engine,
+                target,
+                &skill.name,
+                &inventory,
+            ))
+        } else {
+            None
+        },
+        content: fs::read_to_string(document).map_err(|e| e.to_string())?,
+        version,
+    })
 }
 // Resolve only filesystem origins recorded in the current inventory. Remote URLs must
 // never become local paths, and missing sources remain non-clickable in the UI.
@@ -3486,7 +3706,12 @@ pub async fn upstream_source_directory(
     tauri::async_runtime::spawn_blocking(move || {
         let engine = Engine::from_app(&app)?;
         let directory = target.directory(&engine.home)?;
-        let inventory = engine.inventory_context(&target, dsh_context_key.as_deref())?;
+        let context = dsh_context_key.as_deref();
+        let inventory = if let Some(inventory) = inventory_cache::standard_document(&engine, &target, context, &path) {
+            inventory
+        } else {
+            engine.inventory_context(&target, context)?
+        };
         let skill = inventory
             .skills
             .iter()

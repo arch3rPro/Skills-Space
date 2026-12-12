@@ -329,3 +329,55 @@ README适配清单补充：按固定skills CLI 1.7.4声明列出全部通用支�
 README信息层级调整：移除首页关于发现／运行时加载差异、操作资格和内部平台验证范围的提示；原有能力边界及平台验证记录继续保留在对应规范与计划中。首页保留DSH配套插件这一直接使用前提，未扩展平台支持声明。
 
 README统一文案审查：原版CLI说明聚焦上游一致性；通用支持移除重复否定说明；DSH首页仅保留插件用途与安装前提，具体策略范围留在原规范；Node说明简化为自动检测／准备和手动选择；Codex适配表按现有设置实现明确列出技能目录预算、插件默认状态和账号工具设置。中英文同步，文档引用与差异检查通过后按用户授权提交并推送。
+## 2026-12-08 本机库存与技能详情性能
+
+验收范围为当前全局或项目中的技能列表、详情、窗口重新聚焦时的本地修改状态、卸载预览和执行后的列表回读。用户继续使用原有入口、分页、Agent 图标和确认流程。安装向导切换目标时读取 Agent 目录，提交后使用执行结果中的库存。原版 `skills@1.8.1` 继续负责安装、更新、卸载和锁文件写入。
+
+桌面端复用本地读助手和只读 Codex App Server。常规只读库存通过锁、目录和文件状态验证后复用，应用变更持有原有串行锁并使缓存失效。命令实际写入前重新观测；无法验证完整依赖时重新读取。DSH companion 对多个预设复用文件查找，支持按已观测的技能直接读取详情，策略保存继续使用当前内容校验。DSH companion 版本为 `0.2.2`。
+
+### macOS arm64 隔离基准
+
+基线提交为 `77cf0e4`。本机使用 Node v25.9.0，桌面端用独立 HOME 和原版 CLI 安装 60 个技能，DSH 端用实际 Electron Host 的四个预设共用同一组 60 个技能。冷库存为五个独立 HOME，热读为 15 次，卸载为一次原版 CLI 本地执行及完整编排。冷库存 P95 取五次中最大值。卸载时间包含 CLI 本身。单位为毫秒，加速比以 P50 计算。
+
+| 操作 | 基线 P50 | 优化 P50 | 基线 P95 | 优化 P95 | 加速比 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 冷库存 | 382.696 | 165.408 | 385.652 | 249.727 | 2.31× |
+| 热库存 | 383.288 | 0.347 | 442.558 | 0.376 | 1104.58× |
+| 单技能详情 | 382.983 | 1.493 | 392.617 | 1.607 | 256.52× |
+| 本地修改状态 | 407.719 | 0.952 | 412.078 | 1.037 | 428.28× |
+| 卸载预览 | 384.862 | 1.470 | 394.802 | 1.514 | 261.81× |
+| 本地卸载执行 | 2283.878 | 341.792 | 2283.878 | 341.792 | 6.68× |
+| 60 个技能文档 | 171.582 | 10.883 | 228.950 | 14.012 | 15.77× |
+| DSH 列表 | 29.206 | 2.150 | 33.160 | 2.604 | 13.58× |
+| DSH 详情 | 26.798 | 0.438 | 28.800 | 2.348 | 61.18× |
+
+复现命令
+
+```sh
+pnpm run stage:upstream
+cargo test --offline --manifest-path src-tauri/Cargo.toml --lib performance_benchmark -- --ignored --nocapture --test-threads=1
+pnpm --dir packages/dsh-skills-space build
+SKILLS_SPACE_PERF=1 SKILLS_SPACE_DSH_TEST_DESKTOP='/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness' \
+  node --test --test-name-pattern='companion performance benchmark' scripts/dsh-companion-plugin.test.mjs
+```
+
+### 执行结果与边界
+
+- macOS 原生关键套件 83 项通过。另核验了超时终止子进程树、应用包二进制识别，以及 Codex 0.174.0 的全局和项目库存读取与账号查询隔离。
+- 前端契约套件 262 项通过、34 项跳过。独立的 `pnpm run test:dsh` 为 37 项通过、32 项跳过。
+- DSH companion 构建和本地归档校验通过。带归档的默认套件为 27 项通过、7 项跳过。实际 Electron 启用后的两条旧策略断言期望停用技能从列表或获取结果中消失，当前策略保留技能条目并将两个调用通道设为停用；实际 Electron 的目录、库存及策略写入检查通过。
+- 桌面调试应用打包成功。包内 18 个上游 `bin/` 和 `dist/` 文件逐字节匹配发行包。系统已运行同标识的 Skills Space，未执行新产物的桌面交互观察。Windows 和 Linux 未实跑。
+- 启用动态 Agent 配置的范围仍进行实时观测，未测量该场景的 100× 收益。Codex 的 `skills/list` 继续显式重新加载，当前范围未引入跨次更新检查的 Git 镜像。Agent 定义和扩展读已去重，完整 Agent 结果复用随普通库存缓存命中。冷启动保留生成原有空结果所需的探测。
+
+### 变更文件
+
+| 目录 | 文件 |
+| --- | --- |
+| `packages/dsh-skills-space/` | `host.mjs`、`managed.mjs` |
+| `scripts/` | `dsh-companion-plugin.test.mjs`、`dsh-companion-policy.test.mjs`、`helper-worker.mjs`、`inspect-dsh-skills.mjs`、`inspect-pi-skills.mjs`、`inspect-skill-documents.mjs`、`pi-package-driver.mjs`、`stage-upstream.mjs`、`upstream-readonly.mjs` |
+| `src-tauri/` | `Cargo.toml`、`Cargo.lock` |
+| `src-tauri/src/` | `lib.rs`、`upstream.rs` |
+| `src-tauri/src/upstream/` | `codex.rs`、`detection.rs`、`document_diff.rs`、`dsh.rs`、`hermes.rs`、`inventory_cache.rs`、`pi.rs`、`skill_sync.rs`、`tests.rs`、`update_safety.rs`、`worker.rs`、`workshop.rs` |
+| `src-tauri/src/upstream/codex/` | `capabilities.rs`、`rpc.rs`、`runtime.rs` |
+| `src/` | `App.tsx`、`components/pi-extensions.tsx`、`hooks/use-codex-management.ts`、`hooks/use-highlighted-code.ts` |
+| `docs/specs/` | `0005-project-optimization-plan.md` |

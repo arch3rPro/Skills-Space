@@ -1,7 +1,7 @@
 import { directoryFields as directoryKeys, expression, isProvider, providerConfig as filesystemConfig, unresolvedDirectoryFields, directoryDeclarationStatus, additionalDirectoryLayout, restoreAdditionalDirectoryRules } from "./dist/directory-config.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from 'node:crypto';
-import { access, readFile, realpath, stat } from 'node:fs/promises';
+import { access, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -17,6 +17,39 @@ const filesystem = '@deepseek-ai/dsh-skill-filesystem';
 const wrapper = '@skills-space/dsh-skill-policy';
 const removalBatchLimit = 100;
 const policyBatchLimit = 100;
+const inventoryLimit = 8;
+const agentsFile = new URL('./dist/agents.json', import.meta.url);
+let agentDefinitions;
+
+async function fileStamp(path) {
+  try {
+    const info = await stat(path, { bigint: true });
+    return [info.dev, info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].join(':');
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  }
+}
+
+async function upstreamAgents() {
+  const stamp = await fileStamp(agentsFile);
+  if (agentDefinitions?.stamp === stamp) return agentDefinitions.value;
+  const value = JSON.parse(await readFile(agentsFile, 'utf8'));
+  agentDefinitions = { stamp, value };
+  return value;
+}
+
+async function mapBounded(values, fn, limit = 12) {
+  const results = new Array(values.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, values.length) }, async () => {
+    while (next < values.length) {
+      const index = next++;
+      results[index] = await fn(values[index]);
+    }
+  }));
+  return results;
+}
 
 export const inject = ['profileContext', 'connection', 'loader', 'configEditor', 'workspaceRegistry'];
 
@@ -145,6 +178,9 @@ export async function apply(ctx) {
   // and root discovery, using its supported native-filesystem fallback.
   const inventoryContext = { logger: ctx.logger, get: name => name === 'fs' ? undefined : ctx.get(name) };
   const managed = managedLifecycle(withFileLock);
+  const observations = new Map();
+  const policyHashes = new Map();
+  let inventoryGeneration = 0;
   const policy = installSkillPolicy(ctx, profile.home, { withFileLock, writeFileAtomic, configuration: profile.patchPath });
   function presets() {
     const rows = enabledRows(boot.composeEntries([boot.readProfilePatches(id, profile)]));
@@ -295,7 +331,7 @@ export async function apply(ctx) {
     const protectedRoots = new Set([...await managed.protectedAgentRoots(workspace?.path), join(homedir(), '.agents/skills'), ...(workspace ? [join(workspace.path, '.agents/skills')] : []),
       ...preset.configs.flatMap(config => [join(paths.resolveAgentsHome(usableDirectory(config.agentsHome) ? config.agentsHome : undefined), 'skills'), ...(isAbsoluteString(config.bundledSkillDir) ? [config.bundledSkillDir] : [])])]);
     const canonical = async path => { try { return await realpath(path); } catch (error) { if (error.code === 'ENOENT') return path; throw error; } };
-    const agents = JSON.parse(await readFile(new URL('./dist/agents.json', import.meta.url), 'utf8'));
+    const agents = await upstreamAgents();
     for (const agent of agents) {
       if (workspace && agent.projectPath) protectedRoots.add(join(workspace.path, agent.projectPath));
       if (agent.globalBase === 'home') protectedRoots.add(join(homedir(), agent.globalPath));
@@ -312,7 +348,7 @@ export async function apply(ctx) {
     }
     return choices;
   }
-  async function withInventory(preset, workspace, signal, read) {
+  async function withInventory(preset, workspace, signal, read, choices) {
     const providers = [];
     const removalAllowed = !workspace || !await parentRepository(workspace.path);
     try {
@@ -322,10 +358,27 @@ export async function apply(ctx) {
       let ownership = 'ready';
       try { entries = await managedEntries(workspace?.path); }
       catch { ownership = 'error'; }
-      const nativeRoots = await hasNativeTrash() ? (await creationChoices(preset, workspace)).map(choice => choice.path) : [];
+      const nativeRoots = await hasNativeTrash() ? (choices ?? await creationChoices(preset, workspace)).map(choice => choice.path) : [];
       const discovered = [];
       const managedIds = new Set();
       const options = { cwd: workspace?.path, signal };
+      const providerReads = new Map(), physicalPaths = new Map();
+      function physical(path) {
+        if (!physicalPaths.has(path)) physicalPaths.set(path, realpath(path));
+        return physicalPaths.get(path);
+      }
+      function observe(config) {
+        const key = JSON.stringify(config);
+        if (!providerReads.has(key)) {
+          const provider = new FileSystemSkillProvider(inventoryContext, { invalidate() {}, signal }, config);
+          providers.push(provider);
+          providerReads.set(key, { provider, read: provider.list(options).then(value => ({ value }), error => ({ error })) });
+        }
+        return providerReads.get(key);
+      }
+      const shared = observe({ watch: false, includeDefaultRoots: false, customSkillDirs: [join(workspace?.path ?? homedir(), '.agents/skills')] });
+      for (const config of preset.configs) observe(inspectionConfig(config, profile.home, directorySummary(config, paths, profile.home)));
+
       for (const declaration of preset.members ?? [preset]) {
         let declarationPartial = directoryDeclarationStatus(declaration.raw.plugins) === 'unknown';
         if (declarationPartial && expression(declaration.raw.plugins)) runtimePresets.add(declaration.id);
@@ -348,10 +401,13 @@ export async function apply(ctx) {
             for (const [path, source, rank] of known) jobs.push({ config: { watch: false, includeDefaultRoots: false, customSkillDirs: [path] }, source, rank });
           }
           for (const job of jobs) {
-            const provider = new FileSystemSkillProvider(inventoryContext, { invalidate() {}, signal }, job.config);
-            providers.push(provider);
+            const { provider, read } = observe(job.config);
             let observed;
-            try { observed = await provider.list(options); }
+            try {
+              const result = await read;
+              if (result.error) throw result.error;
+              observed = result.value;
+            }
             catch (error) { if (signal?.aborted) throw error; declarationPartial = true; readFailedPresets.add(declaration.id); continue; }
             const candidates = Array.isArray(observed) ? observed : observed.candidates;
             if (!Array.isArray(observed) && !observed.complete) { declarationPartial = true; readFailedPresets.add(declaration.id); }
@@ -359,7 +415,7 @@ export async function apply(ctx) {
               const candidate = job.source ? { ...original, source: job.source, rank: job.rank } : original;
               if (!isAbsoluteString(candidate.path)) continue;
               let path;
-              try { path = await realpath(candidate.path); }
+              try { path = await physical(candidate.path); }
               catch (error) {
                 if (error.code !== 'ENOENT') throw error;
                 declarationPartial = true; readFailedPresets.add(declaration.id);
@@ -377,17 +433,20 @@ export async function apply(ctx) {
       // untracked files and files outside configured preset discovery.
       {
         const root = join(workspace?.path ?? homedir(), '.agents/skills');
-        const provider = new FileSystemSkillProvider(inventoryContext, { invalidate() {}, signal }, { watch: false, includeDefaultRoots: false, customSkillDirs: [root] });
-        providers.push(provider);
+        const { provider, read } = shared;
         let observed;
-        try { observed = await provider.list(options); }
+        try {
+          const result = await read;
+          if (result.error) throw result.error;
+          observed = result.value;
+        }
         catch (error) { if (signal?.aborted) throw error; observed = { candidates: [], complete: false }; }
         const candidates = Array.isArray(observed) ? observed : observed.candidates;
         if (!Array.isArray(observed)) managedPartial ||= !observed.complete;
         const present = new Set(discovered.map(item => item.key));
         for (const original of candidates) {
           if (original.path !== join(root, original.name, 'SKILL.md')) continue;
-          const path = await realpath(original.path);
+          const path = await physical(original.path);
           const key = createHash('sha256').update(JSON.stringify([path, original.name])).digest('hex');
           if (entries && Object.hasOwn(entries, original.name)) managedIds.add(key);
           if (present.has(key)) continue;
@@ -451,11 +510,20 @@ export async function apply(ctx) {
   const policySummary = snapshot => ({ status: snapshot.status, revision: snapshot.revision, file: displayPath(snapshot.file),
     ...(snapshot.status === 'error' ? { issue: snapshot.issue, migrationConflicts: snapshot.migrationConflicts.map(item => ({ ...item, file: displayPath(item.file) })) } : {}) });
   const policyContextRevision = (preset, workspace, collection) => directoryRevision([collection === 'managed' ? profile.patchPath : preset.raw, workspace?.id ?? null, workspace?.path ?? null]);
-  async function inspectPolicy(items, snapshot, workspace) {
+  async function inspectPolicy(items, snapshot, workspace, useMemo = false) {
     let incomplete = false;
-    for (const item of items) {
+    await mapBounded(items, async item => {
       let documentRevision;
-      try { documentRevision = createHash('sha256').update(await readFile(item.path)).digest('hex'); }
+      try {
+        const stamp = useMemo ? await fileStamp(item.path) : null;
+        const cached = stamp && policyHashes.get(item.path);
+        documentRevision = cached?.stamp === stamp
+          ? cached.hash : createHash('sha256').update(await readFile(item.path)).digest('hex');
+        if (stamp && (!cached || cached.stamp !== stamp)) {
+          if (policyHashes.size >= 2048) policyHashes.delete(policyHashes.keys().next().value);
+          policyHashes.set(item.path, { stamp, hash: documentRevision });
+        }
+      }
       catch { incomplete = true; }
       const state = policy.stateFor({ ...item.candidate, path: item.path }, snapshot);
       item.documentRevision = documentRevision;
@@ -466,42 +534,136 @@ export async function apply(ctx) {
         ...state, documentRevision,
         ...(!documentRevision ? { canSetPolicy: false, policyBlocker: 'unavailable' } : {}),
       };
-    }
+    });
     return incomplete;
   }
+  async function browseRoots(preset, workspace) {
+    const base = workspace ? await projectRoot(workspace.path) : null;
+    const roots = new Set([join(workspace?.path ?? homedir(), '.agents/skills')]);
+    for (const config of preset.configs) {
+      const summary = directorySummary(config, paths, profile.home);
+      if (summary.partial) return null;
+      const inspected = inspectionConfig(config, profile.home, summary);
+      for (const root of inspected.customSkillDirs) roots.add(root);
+      if (inspected.includeDefaultRoots) {
+        roots.add(join(paths.resolveDshHome(inspected.dshHome), 'skills'));
+        roots.add(join(paths.resolveAgentsHome(inspected.agentsHome), 'skills'));
+        if (base) {
+          roots.add(join(base, '.dsh/skills'));
+          roots.add(join(base, '.agents/skills'));
+        }
+      }
+      const bundled = inspected.bundledSkillDir ?? (inspected.includeDefaultRoots ? process.env.DSH_BUNDLED_SKILL_DIR : undefined);
+      if (bundled) {
+        if (!isAbsoluteString(bundled)) return null;
+        roots.add(bundled);
+      }
+    }
+    return [...roots];
+  }
+
+  async function browseFootprint(roots) {
+    if (!roots || roots.length > 128) return null;
+    const entries = await mapBounded(roots, async root => {
+      const stamp = await fileStamp(root);
+      if (!stamp) return [[root, stamp]];
+      const paths = await readdir(root, { withFileTypes: true });
+      if (paths.length > 1000) return null;
+      const files = await mapBounded(paths, async entry => {
+        const path = join(root, entry.name);
+        const kind = entry.isSymbolicLink() ? await stat(path).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        }) : entry;
+        if (kind?.isDirectory()) {
+          const document = join(path, 'SKILL.md');
+          return [[path, await fileStamp(path)], [document, await fileStamp(document)]];
+        }
+        return entry.isSymbolicLink() || entry.name.endsWith('.md') ? [[path, await fileStamp(path)]] : [];
+      });
+      return [[root, stamp], ...files.flat()];
+    });
+    return entries.some(entry => !entry) ? null : [...new Map(entries.flat())];
+  }
+
+  async function footprintMatches(footprint) {
+    return footprint && (await mapBounded(footprint, async ([path, stamp]) => (await fileStamp(path)) === stamp)).every(Boolean);
+  }
+
   async function browse(url, signal) {
     const workspaceId = url.searchParams.get('workspace');
     const workspace = workspaceId === null ? undefined : workspaces().find(row => row.id === workspaceId);
     if (workspaceId !== null && !workspace) return Response.json({ error: 'workspace' }, { status: 404 });
     const preset = inventoryPreset(url.searchParams.get('preset'));
     if (!preset) return Response.json({ error: 'preset' }, { status: 404 });
-    return withInventory(preset, workspace, signal, async (items, partial, options, ownership, completeness) => {
-      const skillId = url.searchParams.get('skill');
-      if (skillId === null) {
-        const choices = await creationChoices(preset, workspace);
-        const snapshot = await policy.read();
-        const incomplete = await inspectPolicy(items, snapshot, workspace);
-        return Response.json({ items: items.map(item => item.public), ...completeness, partial: partial || incomplete, ownership, removalBatchLimit, policyBatchLimit,
-          managedConfigurationRevision: policyContextRevision(preset, workspace, 'managed'),
-          policy: policySummary(snapshot), configurationRevision: policyContextRevision(preset, workspace),
-          creation: choices.map(choice => ({ ...choice, path: displayPath(choice.path) })) });
-      }
-      const item = items.find(item => item.key === skillId);
-      if (!item) return Response.json({ error: 'skill' }, { status: 404 });
+    const skillId = url.searchParams.get('skill');
+    const target = { path: workspace?.path ?? null };
+    const detail = async (item, provider, options) => {
       if (url.searchParams.has('diff-status')) {
         if (!item.public.managed || !item.public.cliAddressable) return Response.json({ modified: false, revision: null });
-        return Response.json(await managed.diffStatus({ path: workspace?.path ?? null }, item.candidate.name, signal));
+        return Response.json(await managed.diffStatus(target, item.candidate.name, signal));
       }
       if (url.searchParams.has('diff')) {
         if (!item.public.managed || !item.public.cliAddressable) return Response.json({ error: 'diff-unavailable' }, { status: 409 });
-        return Response.json(await managed.reviewDiff({ path: workspace?.path ?? null }, item.candidate.name, url.searchParams.get('revision'), signal));
+        return Response.json(await managed.reviewDiff(target, item.candidate.name, url.searchParams.get('revision'), signal));
       }
-      const result = await item.provider.get(item.candidate, options);
+      const result = await provider.get(item.candidate, options);
       if (result?.name !== item.candidate.name) return Response.json({ error: 'skill' }, { status: 404 });
       const content = await readFile(item.path, 'utf8');
       return Response.json({ content, version: skillVersion(content) });
-    });
+    };
+    const roots = await browseRoots(preset, workspace);
+    const key = JSON.stringify([preset.id, preset.raw, workspace?.id, target.path, roots]);
+    const cached = observations.get(key);
+    if (skillId !== null) {
+      const cachedItem = cached?.items.get(skillId);
+      const fast = cachedItem && await footprintMatches(cached.roots).catch(() => false)
+        && (await fileStamp(cachedItem.candidate.path).catch(() => undefined)) === cached.files.get(cachedItem.candidate.path)
+        && await realpath(cachedItem.candidate.path).catch(() => null) === cachedItem.path;
+      if (fast) {
+        const cliRead = url.searchParams.has('diff-status') || url.searchParams.has('diff');
+        const managedNow = cliRead && await managedEntries(target.path).then(entries => Object.hasOwn(entries, cachedItem.candidate.name), () => null);
+        if (!cliRead || managedNow === cachedItem.public.managed) {
+          const provider = new FileSystemSkillProvider(inventoryContext, { invalidate() {}, signal }, {
+            watch: false, includeDefaultRoots: false,
+          });
+          try { return await detail(cachedItem, provider, { cwd: target.path ?? undefined, signal }); }
+          finally { await provider.dispose(); }
+        }
+      }
+      return withInventory(preset, workspace, signal, items => {
+        const item = items.find(item => item.key === skillId);
+        return item ? detail(item, item.provider, { cwd: target.path ?? undefined, signal })
+          : Response.json({ error: 'skill' }, { status: 404 });
+      });
+    }
+    const choices = await creationChoices(preset, workspace);
+    const snapshot = await policy.read();
+    const choicesKey = JSON.stringify(choices);
+    const listResponse = async (items, partial, ownership, completeness) => {
+      const incomplete = await inspectPolicy(items, snapshot, workspace, true);
+      return Response.json({ items: items.map(item => item.public), ...completeness, partial: partial || incomplete, ownership, removalBatchLimit, policyBatchLimit,
+        managedConfigurationRevision: policyContextRevision(preset, workspace, 'managed'),
+        policy: policySummary(snapshot), configurationRevision: policyContextRevision(preset, workspace),
+        creation: choices.map(choice => ({ ...choice, path: displayPath(choice.path) })) });
+    };
+    const entriesKey = await managedEntries(target.path).then(entries => JSON.stringify(entries), () => null);
+    if (cached && entriesKey === cached.entriesKey && choicesKey === cached.choicesKey && await footprintMatches(cached.footprint).catch(() => false)) {
+      return listResponse(structuredClone([...cached.items.values()]), cached.partial, cached.ownership, cached.completeness);
+    }
+    observations.delete(key);
+    const generation = inventoryGeneration;
+    const footprint = await browseFootprint(roots).catch(() => null);
+    return withInventory(preset, workspace, signal, async (items, partial, _options, ownership, completeness) => {
+      if (!partial && ownership === 'ready' && entriesKey !== null && !signal.aborted
+        && await footprintMatches(footprint).catch(() => false) && generation === inventoryGeneration) {
+        observations.set(key, { footprint, roots: footprint.filter(([path]) => roots.includes(path)), entriesKey, choicesKey, files: new Map(footprint),
+          items: new Map(items.map(({ provider, ...item }) => [item.key, structuredClone(item)])), partial, ownership, completeness });
+        if (observations.size > inventoryLimit) observations.delete(observations.keys().next().value);
+      }
+      return listResponse(items, partial, ownership, completeness);
+    }, choices);
   }
+
   function policyExclusion(item, operation) {
     if (!item?.public.state?.canSetPolicy) return 'unavailable';
     const state = item.public.state;
@@ -653,6 +815,11 @@ export async function apply(ctx) {
           let input;
           try { input = JSON.parse(text); } catch { return Response.json({ error: 'request' }, { status: 400 }); }
           if (!input || typeof input !== 'object' || Array.isArray(input)) return Response.json({ error: 'request' }, { status: 400 });
+          if (['directories', 'install', 'create', 'remove', 'policy', 'update'].includes(action)) {
+            observations.clear();
+            policyHashes.clear();
+            inventoryGeneration++;
+          }
           if (action === 'directories') return await updateDirectories(input);
           if (action === 'open-configuration' || action === 'open-directory') {
             if(process.platform!=='darwin')return Response.json({error:'unavailable'},{status:409});

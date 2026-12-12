@@ -121,17 +121,24 @@ export function useCodexManagement({detailPluginId,active,catalogActive=true,dir
     if(working||checkRead.current!==null||!latest.current||latest.current.unavailableReason)return;
     const plugins=filterCodexPluginPage(latest.current.plugins,false,'all','all').filter(plugin=>plugin.canCheckUpdates);
     const id=++checkGeneration.current;checkRead.current=id;setCheckingUpdates(true);setChecks({});
-    const failures:string[]=[];
+    const failures: string[] = [];
+    let next = 0;
     try {
-      for(const plugin of plugins){
-        if(id!==checkGeneration.current)return;
-        try{
-          const check=await invoke<CodexPluginCheck>('upstream_codex_check_plugin',{target,pluginId:plugin.id});
-          if(id!==checkGeneration.current)return;
-          setChecks(current=>({...current,[plugin.id]:check}));
-        }catch(error){if(id!==checkGeneration.current)return;failures.push(`${plugin.name}: ${String(error)}`);}
-      }
-      if(failures.length)setError(failures.join('\n'),zh?'部分插件更新检查失败，请重新检查。':'Some plugin updates could not be checked. Try again.');
+      await Promise.all(Array.from({ length: Math.min(plugins.length, 4) }, async () => {
+        while (id === checkGeneration.current && next < plugins.length) {
+          const index = next++;
+          const plugin = plugins[index];
+          try {
+            const check = await invoke<CodexPluginCheck>('upstream_codex_check_plugin', { target, pluginId: plugin.id });
+            if (id !== checkGeneration.current) return;
+            setChecks(current => ({ ...current, [plugin.id]: check }));
+          } catch (error) {
+            failures[index] = `${plugin.name}: ${String(error)}`;
+          }
+        }
+      }));
+      if (id !== checkGeneration.current) return;
+      if(failures.length)setError(failures.filter(Boolean).join('\n'),zh?'部分插件更新检查失败，请重新检查。':'Some plugin updates could not be checked. Try again.');
       else notifySuccess(zh?'更新检查完成':'Update check complete');
     }finally{if(id===checkGeneration.current){checkRead.current=null;setCheckingUpdates(false);}}
   }

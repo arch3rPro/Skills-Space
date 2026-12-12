@@ -11,10 +11,10 @@ pub(super) fn app_binary(engine: &Engine) -> Option<PathBuf> {
         for root in roots {
             for name in ["Codex.app", "ChatGPT.app"] {
                 let app = root.join(name);
-                let Some(metadata) = bundle(&app) else {
+                let Some(metadata) = super::super::detection::bundle_metadata(&app) else {
                     continue;
                 };
-                if metadata["CFBundleIdentifier"] != "com.openai.codex" {
+                if metadata.get("CFBundleIdentifier").and_then(plist::Value::as_string) != Some("com.openai.codex") {
                     continue;
                 }
                 // Only traverse this identified application's resources, with bounded work.
@@ -34,13 +34,13 @@ pub(super) fn app_binary(engine: &Engine) -> Option<PathBuf> {
                             continue;
                         }
                         if path.extension().is_some_and(|ext| ext == "app") {
-                            let Some(metadata) = bundle(&path) else {
+                            let Some(metadata) = super::super::detection::bundle_metadata(&path) else {
                                 continue;
                             };
-                            if metadata["CFBundleIdentifier"] != "com.openai.codex.cli" {
+                            if metadata.get("CFBundleIdentifier").and_then(plist::Value::as_string) != Some("com.openai.codex.cli") {
                                 continue;
                             }
-                            let Some(name) = metadata["CFBundleExecutable"].as_str() else {
+                            let Some(name) = metadata.get("CFBundleExecutable").and_then(plist::Value::as_string) else {
                                 continue;
                             };
                             if Path::new(name).file_name().and_then(|part| part.to_str())
@@ -66,23 +66,4 @@ pub(super) fn app_binary(engine: &Engine) -> Option<PathBuf> {
     #[cfg(not(target_os = "macos"))]
     let _ = engine;
     None
-}
-
-#[cfg(target_os = "macos")]
-fn bundle(path: &Path) -> Option<Value> {
-    let plist = path.join("Contents/Info.plist");
-    if fs::metadata(&plist).ok()?.len() > 1024 * 1024 {
-        return None;
-    }
-    let output = run_process_with_timeout(
-        Command::new("/usr/bin/plutil")
-            .args(["-convert", "json", "-o", "-"])
-            .arg(plist),
-        Duration::from_secs(2),
-    )
-    .ok()?;
-    if !output.success {
-        return None;
-    }
-    serde_json::from_str(&output.stdout).ok()
 }

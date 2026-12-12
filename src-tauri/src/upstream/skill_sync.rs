@@ -1317,20 +1317,6 @@ pub(super) fn has_relations(engine: &Engine, names: &[String]) -> Result<bool, S
     Ok(read(engine).is_ok_and(|data| data.records.iter().any(|r| names.contains(&r.name))))
 }
 
-pub(super) fn lifecycle_inventory(
-    engine: &Engine,
-    target: &Target,
-    action: &str,
-) -> Result<Inventory, String> {
-    let mut inventory = engine.inventory(target)?;
-    if action == "update" {
-        inventory
-            .skills
-            .retain(|s| s.source_type.as_deref() != Some("local-sync"));
-    }
-    Ok(inventory)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

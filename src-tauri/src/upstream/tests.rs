@@ -1,4 +1,74 @@
 use super::*;
+
+#[test]
+#[ignore = "isolated performance benchmark"]
+fn performance_benchmark() {
+    use std::time::Instant;
+
+    fn sample(label: &str, iterations: usize, mut action: impl FnMut()) {
+        let mut samples: Vec<_> = (0..iterations)
+            .map(|_| {
+                let start = Instant::now();
+                action();
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        samples.sort_by(f64::total_cmp);
+        println!("PERF {label} p50={:.3}ms p95={:.3}ms n={iterations}", samples[(iterations - 1) / 2], samples[(iterations * 95).div_ceil(100) - 1]);
+    }
+
+    let fixture = TemporaryDirectory::new().unwrap();
+    let home = fixture.0.join("home");
+    let root = fixture.0.join("source");
+    fs::create_dir_all(&home).unwrap();
+    let e = engine(&home);
+    let names: Vec<_> = (0..60).map(|index| format!("bench-{index:02}")).collect();
+    for name in &names {
+        source(&root.join(name), name);
+        fs::write(root.join(name).join("reference.txt"), "Benchmark reference\n".repeat(256)).unwrap();
+    }
+    let mut install = addition(&root, global(), true);
+    install.agents = vec!["claude-code".into()];
+    install.skills = names.clone();
+    for _ in 0..5 {
+        let home = TemporaryDirectory::new().unwrap();
+        let cold = engine(&home.0);
+        let args = operation_args(&cold, &install).unwrap();
+        let result = cold.cli(&args, &install.target).unwrap();
+        assert!(result.success, "{}", result.stderr);
+        sample("inventory-cold", 1, || {
+            assert_eq!(cold.inventory_context(&global(), None).unwrap().skills.len(), 60);
+        });
+    }
+    let args = operation_args(&e, &install).unwrap();
+    let result = e.cli(&args, &global()).unwrap();
+    assert!(result.success, "{}", result.stderr);
+    let inventory = e.inventory_context(&global(), None).unwrap();
+    assert_eq!(inventory.skills.len(), 60);
+    let mut remove = install;
+    remove.action = "remove".into();
+    remove.source = None;
+    remove.skills = vec![names[0].clone()];
+    let path = inventory.skills[0].path.clone();
+    let paths: Vec<_> = inventory.skills.iter().map(|skill| skill.path.clone()).collect();
+    sample("inventory-warm", 15, || assert_eq!(e.inventory_context(&global(), None).unwrap().skills.len(), 60));
+    sample("document", 15, || assert!(!read_inventory_document(&e, &global(), path.clone(), None, None, None).unwrap().content.is_empty()));
+    sample("local-states", 15, || assert_eq!(update_local_states(&e, &global(), &names).unwrap().len(), 60));
+    sample("removal-plan", 15, || assert_eq!(plan_removal(&e, &remove).unwrap().len(), 1));
+    sample("documents-60", 15, || assert_eq!(e.documents(&paths).unwrap().len(), 60));
+    remove.removals = Some(plan_removal(&e, &remove).unwrap());
+    sample("apply-remove", 1, || {
+        let result = apply(&e, &remove).unwrap();
+        assert!(result.items.iter().all(|item| item.status == "complete"));
+    });
+    assert_eq!(e.inventory_context(&global(), None).unwrap().skills.len(), 59);
+    let changed = Path::new(&paths[1]).join("SKILL.md");
+    fs::write(&changed, "---\nname: bench-renamed\ndescription: Updated benchmark skill\n---\n").unwrap();
+    assert!(e.inventory_context(&global(), None).unwrap().skills.iter().any(|skill| skill.name == "bench-renamed"));
+    let other = TemporaryDirectory::new().unwrap();
+    let isolated = engine(&other.0);
+    assert!(isolated.inventory_context(&global(), None).unwrap().skills.is_empty());
+}
 pub(super) fn file_url(path: &Path) -> String {
     reqwest::Url::from_file_path(path).unwrap().to_string()
 }
@@ -121,6 +191,7 @@ pub(super) fn engine(home: &Path) -> Engine {
         node,
         resources: base.join("resources/upstream"),
         home: home.into(),
+        app_cache: None,
         isolated: true,
         progress: None,
     }

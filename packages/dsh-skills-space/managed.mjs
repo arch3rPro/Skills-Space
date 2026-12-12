@@ -12,10 +12,10 @@ import { repository, skillName } from './marketplace.mjs';
 
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
+const { parseDocument, isAlias } = createRequire(require.resolve('skills/package.json'))('yaml');
 export function skillVersion(content) {
   const frontmatter = content.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/)?.[1];
   if (!frontmatter) return null;
-  const { parseDocument, isAlias } = createRequire(require.resolve('skills/package.json'))('yaml');
   const document = parseDocument(frontmatter);
   if (document.errors.length) return null;
   return declaredSkillVersion(document, document.toJS({ maxAliasCount: 50 }), isAlias);
@@ -86,35 +86,39 @@ async function fileInfo(path) {
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
 
-async function contentHash(directory) {
+async function hashableFiles(directory) {
   const files = [];
   async function collect(path) {
     for (const entry of await readdir(path, { withFileTypes: true })) {
       if (entry.name === '.git' || entry.name === 'node_modules') continue;
       const child = join(path, entry.name);
       if (entry.isDirectory()) await collect(child);
-      else if (entry.isFile()) files.push([relative(directory, child).split('\\').join('/'), await readFile(child)]);
+      else if (entry.isFile()) files.push(child);
       if (files.length > 5000) throw new InstallRejection('update-unavailable');
     }
   }
   await collect(directory);
+  return files.map(file => [relative(directory, file).split('\\').join('/'), file]);
+}
+
+async function contentHash(directory) {
+  const files = (await hashableFiles(directory)).sort(([a], [b]) => a.localeCompare(b));
   const digest = createHash('sha256');
-  for (const [path, bytes] of files.sort(([a], [b]) => a.localeCompare(b))) digest.update(path).update(bytes);
+  for (let start = 0; start < files.length; start += 8) {
+    const batch = await Promise.all(files.slice(start, start + 8).map(async ([name, path]) => [name, await readFile(path)]));
+    for (const [name, bytes] of batch) digest.update(name).update(bytes);
+  }
   return digest.digest('hex');
 }
 
 async function fileHashes(directory) {
+  const files = await hashableFiles(directory);
   const result = new Map();
-  async function collect(path) {
-    for (const entry of await readdir(path, { withFileTypes: true })) {
-      if (entry.name === '.git' || entry.name === 'node_modules') continue;
-      const child = join(path, entry.name);
-      if (entry.isDirectory()) await collect(child);
-      else if (entry.isFile()) result.set(relative(directory, child).split('\\').join('/'), createHash('sha256').update(await readFile(child)).digest('hex'));
-      if (result.size > 5000) throw new InstallRejection('update-unavailable');
-    }
+  for (let start = 0; start < files.length; start += 8) {
+    const batch = await Promise.all(files.slice(start, start + 8).map(async ([name, path]) =>
+      [name, createHash('sha256').update(await readFile(path)).digest('hex')]));
+    for (const [name, hash] of batch) result.set(name, hash);
   }
-  await collect(directory);
   return result;
 }
 
@@ -148,34 +152,46 @@ async function compareContents(original, current, revision, version) {
   const names = [...new Set([...original.keys(), ...current.keys()])].sort();
   const changed = names.filter(name => !original.get(name)?.equals(current.get(name) ?? Buffer.alloc(0)) || !current.has(name));
   if (changed.length > 100) throw new InstallRejection('diff-unavailable');
+  const files = changed.map(name => {
+    const before = original.get(name), after = current.get(name);
+    const binary = [before, after].filter(Boolean).some(bytes => {
+      if (bytes.includes(0)) return true;
+      try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); return false; }
+      catch { return true; }
+    });
+    return { path: name, status: !before ? 'added' : !after ? 'deleted' : 'modified', binary, diff: '' };
+  });
+  const text = new Map(files.filter(file => !file.binary).map(file => [file.path, file]));
+  if (!text.size) return { revision, version, files };
   const directory = await mkdtemp(join(tmpdir(), 'dsh-skills-diff-'));
   try {
-    const files = [];
-    for (const name of changed) {
-      const before = original.get(name), after = current.get(name);
-      const binary = [before, after].filter(Boolean).some(bytes => {
-        if (bytes.includes(0)) return true;
-        try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); return false; }
-        catch { return true; }
-      });
-      const status = !before ? 'added' : !after ? 'deleted' : 'modified';
-      let diff = '';
-      if (!binary) {
-        const oldPath = join(directory, 'old'), newPath = join(directory, 'new');
-        if (before) await writeFile(oldPath, before);
-        if (after) await writeFile(newPath, after);
-        try {
-          const output = await execute('git', ['-c', 'core.quotepath=false', 'diff', '--no-index', '--no-ext-diff', '--no-textconv', '--no-color', '--', before ? oldPath : devNull, after ? newPath : devNull], { timeout: 10000, maxBuffer: 2 * 1024 * 1024 });
-          diff = output.stdout;
-        } catch (error) {
-          if (error.code !== 1) throw error;
-          diff = error.stdout;
-        }
-        diff = diff.slice(diff.indexOf('@@ '));
-        if (before) await rm(oldPath);
-        if (after) await rm(newPath);
+    for (const [side, contents] of [['a', original], ['b', current]]) {
+      await mkdir(join(directory, side));
+      for (const name of text.keys()) {
+        if (!contents.has(name)) continue;
+        const path = join(directory, side, name);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, contents.get(name));
       }
-      files.push({ path: name, status, binary, diff });
+    }
+    let output;
+    try {
+      output = (await execute('git', ['-c', 'core.quotepath=false', 'diff', '--no-index', '--no-renames',
+        '--no-prefix', '--no-ext-diff', '--no-textconv', '--no-color', '--', 'a', 'b'],
+      { cwd: directory, timeout: 10000, maxBuffer: 2 * 1024 * 1024 })).stdout;
+    } catch (error) {
+      if (error.code !== 1) throw error;
+      output = error.stdout;
+    }
+    for (const chunk of output.split(/^diff --git /m).slice(1)) {
+      const hunk = chunk.search(/^@@ /m);
+      if (hunk < 0) continue;
+      const header = chunk.slice(0, hunk);
+      const path = [...header.matchAll(/^(?:---|\+\+\+) (.+)$/gm)].map(match => match[1]).filter(value => value !== '/dev/null').at(-1);
+      if (!path) continue;
+      const raw = path.startsWith('"') ? JSON.parse(path) : path.replace(/\t$/, '');
+      const file = text.get(raw.slice(2));
+      if (file) file.diff = chunk.slice(hunk);
     }
     return { revision, version, files };
   } finally { await rm(directory, { recursive: true, force: true }); }

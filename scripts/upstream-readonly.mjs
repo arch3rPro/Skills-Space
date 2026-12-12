@@ -52,14 +52,14 @@ export async function readProjectLock(directory, read, diagnostics) {
 }
 
 export function skillFolderHashes(upstream) {
-  return async (directory) => {
-    const hashers = runInNewContext(
+  const hashers = runInNewContext(
       upstream.block('const EXCLUDE_FILES =', 'const AGENTS_DIR$1 =')
       + upstream.block('async function computeLegacySkillFolderHash(', 'async function getLockedSkillState(')
       + '\n({computeSkillFolderHash,computeLegacySkillFolderHash});',
       { Buffer, createHash, join, relative, sep, stat, realpath, readdir, readFile },
       { timeout: 1000 },
-    );
+  );
+  return async (directory) => {
     const hash = await hashers.computeSkillFolderHash(directory);
     const legacyHash = await hashers.computeLegacySkillFolderHash(directory).catch(() => null);
     return { hash, legacyHash };
