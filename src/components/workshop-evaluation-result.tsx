@@ -5,8 +5,8 @@ import {Collapsible,CollapsibleContent,CollapsibleTrigger} from './ui/collapsibl
 import {ReportMarkdown,WorkshopReportScore} from './workshop-report';
 import type {EvaluationRecord, EvaluationResult, EvaluationIssue} from '@/lib/workshop';
 
-function Disclosure({label,detail,children}:{label:string;detail?:string;children:ReactNode}){
-  return <Collapsible><CollapsibleTrigger asChild><Button variant="plain" size="xs" className="workshop-activity-toggle group min-w-0 justify-start text-muted-foreground">
+export function WorkshopDisclosure({label,detail,children,onOpenChange}:{label:string;detail?:string;children:ReactNode;onOpenChange?:(open:boolean)=>void}){
+  return <Collapsible onOpenChange={onOpenChange}><CollapsibleTrigger asChild><Button variant="plain" size="xs" className="workshop-activity-toggle group min-w-0 justify-start text-muted-foreground">
     <ChevronRightIcon aria-hidden="true" className="motion-safe:transition-transform group-data-[state=open]:rotate-90"/><span className="font-medium text-foreground">{label}</span>
     {detail&&<span className="min-w-0 truncate text-xs tabular-nums">{detail}</span>}
   </Button></CollapsibleTrigger><CollapsibleContent className="workshop-report-reading ms-2 flex min-w-0 flex-col gap-4 py-3 ps-3">{children}</CollapsibleContent></Collapsible>;
@@ -30,8 +30,12 @@ function usabilityHeadline(result:EvaluationResult, zh:boolean) {
   return zh?'这次试跑满足了已检查的要求':'This trial met the requirements checked';
 }
 
-export function WorkshopEvaluationResult({record,zh,onEvidence}:{
-  record:EvaluationRecord;zh:boolean;onEvidence?:(path:string)=>void;
+export function canImproveIssue(record:EvaluationRecord,issue?:EvaluationIssue){
+  return !!issue && (issue.nextStep==='revise_skill'||(!issue.nextStep&&(record.result?.schemaVersion??1)<2));
+}
+
+export function WorkshopEvaluationResult({record,zh,onEvidence,onImprove}:{
+  record:EvaluationRecord;zh:boolean;onEvidence?:(path:string)=>void;onImprove?:(issue:EvaluationIssue)=>void;
 }){
   const t=(cn:string,en:string)=>zh?cn:en;
   const result=record.result;
@@ -59,7 +63,7 @@ export function WorkshopEvaluationResult({record,zh,onEvidence}:{
   return <section className="flex min-w-0 flex-col items-stretch gap-3 text-sm leading-6 [overflow-wrap:anywhere]" aria-label={t('评估结果','Evaluation result')}>
     <h3 className="text-base leading-snug font-semibold">{inlineText(headline)}</h3>
     {explanation!==headline&&<ReportMarkdown text={explanation} zh={zh}/>}
-    <Disclosure label={t('评估目标','Evaluation target')}>
+    <WorkshopDisclosure label={t('评估目标','Evaluation target')}>
       <div className="grid min-w-0 gap-4 rounded-xl bg-muted/50 p-4">
         <section className="grid min-w-0 gap-1.5">
           <h4 className="text-sm font-semibold">{t('评估重点','Evaluation focus')}</h4>
@@ -77,15 +81,16 @@ export function WorkshopEvaluationResult({record,zh,onEvidence}:{
           {output?<ReportMarkdown text={output} zh={zh}/>:<p className="text-muted-foreground">{t('本次没有记录技能答复。','No skill response was recorded.')}</p>}
         </section>
       </div>
-    </Disclosure>
-    {notes.length>0&&<Disclosure label={t('注意事项','Points to note')} detail={zh?`${notes.length} 项`:String(notes.length)}>
+    </WorkshopDisclosure>
+    {notes.length>0&&<WorkshopDisclosure label={t('注意事项','Points to note')} detail={zh?`${notes.length} 项`:String(notes.length)}>
       <ol className="grid list-decimal gap-3 ps-5 marker:font-medium">{notes.map((note,i)=><li key={i} className="ps-1">
         {note.source&&<div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
           <span>{sources[note.source]}</span>{note.path&&onEvidence&&<Button variant="link" size="xs" onClick={()=>{if(note.path)onEvidence(note.path);}}>{note.path}</Button>}
         </div>}
         <ReportMarkdown text={note.text} zh={zh}/>
+        {onImprove&&canImproveIssue(record,result.issues[i])&&<Button variant="link" size="xs" onClick={()=>onImprove(result.issues[i])}>{t('改进这一点','Improve this point')}</Button>}
       </li>)}</ol>
-    </Disclosure>}
-    <Disclosure label={t('评分依据','Scoring evidence')}><WorkshopReportScore result={result} zh={zh} showSummary={false}/></Disclosure>
+    </WorkshopDisclosure>}
+    <WorkshopDisclosure label={t('评分依据','Scoring evidence')}><WorkshopReportScore result={result} zh={zh} showSummary={false}/></WorkshopDisclosure>
   </section>;
 }

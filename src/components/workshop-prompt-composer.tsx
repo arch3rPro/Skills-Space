@@ -17,6 +17,7 @@ type ComposerProps = {
   model?:WorkshopModel|null;
   onModel:(model:WorkshopModel|null)=>void;
   agentDisabled?: boolean;
+  modelDisabled?: boolean;
   onAgent: (id: WorkshopAgentId) => void;
   id: string;
   inputRef?: Ref<HTMLTextAreaElement>;
@@ -35,7 +36,7 @@ type ComposerProps = {
 };
 
 export function WorkshopPromptComposer({
-  zh, agents, agent, agentLabel, agentDisabled, onAgent, model,onModel,id, inputRef, inputLabel,
+  zh, agents, agent, agentLabel, agentDisabled, modelDisabled=agentDisabled, onAgent, model,onModel,id, inputRef, inputLabel,
   placeholder, value, maxLength, onInput, busy, canSubmit, submitLabel, showSubmitLabel, onSubmit, context, leading,
 }: ComposerProps) {
   return <Card variant="composer" size="sm" className="workshop-composer"><CardContent className="flex flex-col gap-2">
@@ -61,7 +62,7 @@ export function WorkshopPromptComposer({
         </Select>
       </div>
       <div className="flex min-w-0 items-center justify-end gap-2">
-        {agent&&<WorkshopModelPicker key={agent} agent={agent} agentName={agents.find(item => item.id === agent)?.name} value={model} onChange={onModel} zh={zh} disabled={busy||!!agentDisabled||!agents.some(a=>a.id===agent&&a.available)}/>}
+        {agent&&<WorkshopModelPicker key={agent} agent={agent} agentName={agents.find(item => item.id === agent)?.name} value={model} onChange={onModel} zh={zh} disabled={busy||!!modelDisabled||!agents.some(a=>a.id===agent&&a.available)}/>}
         <Hint text={submitLabel + ' · Enter'}><Button className="shrink-0" size={showSubmitLabel ? "sm" : "icon"} aria-label={submitLabel} disabled={busy || !canSubmit} onClick={onSubmit}>
         {busy ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none"/> : !showSubmitLabel && <ArrowUpIcon/>}
         {showSubmitLabel && submitLabel}

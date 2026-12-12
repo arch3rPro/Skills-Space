@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode, type KeyboardEve
 import { BoxIcon, MessageCircleQuestionIcon, ArrowRightIcon, ArrowLeftIcon, ChevronRightIcon, CheckIcon, MessageSquareTextIcon, CircleDashedIcon, BanIcon, GlobeIcon, FilesIcon, CircleXIcon, PencilIcon, TerminalIcon, CopyIcon, FileTextIcon, FolderTreeIcon, LoaderCircleIcon, RefreshCwIcon, ArrowUpIcon, SquareIcon, XIcon } from 'lucide-react';
 import { SkillDiffView } from '@/components/skill-diff-view';
 import type { SkillDiff } from '@/lib/upstream';
-import { workshop, type CreationProposal,type WorkshopModel } from '@/lib/workshop';
+import { workshop, type CreationProposal,type WorkshopModel,type WorkshopExample } from '@/lib/workshop';
 import { BackButton } from '@/components/back-button';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -25,7 +25,7 @@ export type WorkbenchWorkspace = { file: string; filesOpen: boolean };
 export type WorkshopQuestion = { token: string; questions: { id:string; question:string; isOther?:boolean; options?:{label:string;description:string}[] }[] };
 type WorkshopTool = {id:string;label?:string;path?:string;url?:string;command?:string;status:string;output?:string};
 type WorkshopChange = {path:string;kind:'added'|'modified'|'removed'};
-export type WorkbenchMessage = { actualModel?:WorkshopModel;modelChange?:{from:WorkshopModel|null;to:WorkshopModel|null}; id: string; role: 'user' | 'assistant'; text: string; skill?:'creator'|'evaluator'|'optimizer';agent?:'codex'|'pi'|'claude-code'|'sarvam-code';skillVersion?:string; files?: string[]; updates?: string[]; choices?: string[]; question?:string; plan?:boolean; preview?:boolean; clarification?:boolean; sample?:CreationProposal; creating?:boolean; created?:boolean; creationTrial?:boolean; evaluationPreparation?:boolean; runId?:string; startedAt?:number; finishedAt?:number; failed?:boolean; tools?:WorkshopTool[]; changes?:WorkshopChange[] };
+export type WorkbenchMessage = { actualModel?:WorkshopModel;modelChange?:{from:WorkshopModel|null;to:WorkshopModel|null}; id: string; revisionTrial?:boolean;revisionComparison?:{original:WorkshopExample;revised:WorkshopExample};evaluationIssue?:{title:string;evidence:string}; role: 'user' | 'assistant'; text: string; skill?:'creator'|'evaluator'|'optimizer';agent?:'codex'|'pi'|'claude-code'|'sarvam-code';skillVersion?:string; files?: string[]; updates?: string[]; choices?: string[]; question?:string; plan?:boolean; preview?:boolean; clarification?:boolean; sample?:CreationProposal; creating?:boolean; created?:boolean; creationTrial?:boolean; evaluationPreparation?:boolean; runId?:string; startedAt?:number; finishedAt?:number; failed?:boolean; tools?:WorkshopTool[]; changes?:WorkshopChange[] };
 export type WorkbenchFile = { path: string; readable?: boolean };
 type TreeNode = { name: string; path: string; file?: WorkbenchFile; children: TreeNode[] };
 
@@ -277,10 +277,10 @@ function ProposalContent({sample,zh,onOpenExternal}:{sample:CreationProposal;zh:
   </div>;
 }
 
-export function WorkshopWorkbench({ renderEvaluation, id, agent, agentName, messages, files, workspace, onWorkspace, content, fileLoading = false, fileError = false, onFileRetry, onRefreshFiles, refreshing = false, notice, input, onInput, onSend, onStop, onConfirm, confirmLabel, evaluationActions, creationActions, onReviewResult, composerReplacement, onReviewPlan, promptEditor, composerFiles, attachButton, modelPicker, hasPromptContent, sendDisabled = false, onInputKeyDown, running = false, activity, question, onAnswer, disabled = false, onCopy, onOpenExternal, zh, scrolls }: {
+export function WorkshopWorkbench({ renderPastComparison, renderEvaluation, id, agent, agentName, messages, files, workspace, onWorkspace, content, fileLoading = false, fileError = false, onFileRetry, onRefreshFiles, refreshing = false, notice, input, onInput, onSend, onStop, onConfirm, confirmLabel, evaluationActions, creationActions, revisionActions, revisionContent, composerReplacement, onReviewPlan, promptEditor, composerFiles, attachButton, modelPicker, hasPromptContent, sendDisabled = false, onInputKeyDown, running = false, activity, question, onAnswer, disabled = false, onCopy, onOpenExternal, zh, scrolls }: {
   id: string; agent: string; agentName?: string; messages: WorkbenchMessage[]; files: WorkbenchFile[]; workspace: WorkbenchWorkspace;
   onWorkspace: (value: Partial<WorkbenchWorkspace>) => void; content: string; fileLoading?: boolean; fileError?: boolean; onFileRetry?: () => void; onRefreshFiles: () => void; refreshing?: boolean; notice?: ReactNode; input: string;
-  renderEvaluation?:(message:WorkbenchMessage)=>ReactNode; evaluationActions?:WorkshopAction[]; creationActions?:WorkshopAction[]; sendDisabled?:boolean; hasPromptContent?:boolean; promptEditor?: ReactNode; composerFiles?:ReactNode; attachButton?:ReactNode; modelPicker?:ReactNode; onReviewResult?: () => void; composerReplacement?: ReactNode; onReviewPlan?: () => void; confirmLabel?: string; onInputKeyDown?:(event:KeyboardEvent<HTMLElement>)=>boolean;
+  renderPastComparison?:(message:WorkbenchMessage)=>ReactNode;renderEvaluation?:(message:WorkbenchMessage)=>ReactNode; evaluationActions?:WorkshopAction[]; creationActions?:WorkshopAction[]; sendDisabled?:boolean; hasPromptContent?:boolean; promptEditor?: ReactNode; composerFiles?:ReactNode; attachButton?:ReactNode; modelPicker?:ReactNode; revisionActions?:WorkshopAction[]; revisionContent?:ReactNode; composerReplacement?: ReactNode; onReviewPlan?: () => void; confirmLabel?: string; onInputKeyDown?:(event:KeyboardEvent<HTMLElement>)=>boolean;
   onInput: (text: string) => void; onSend: () => void; onStop: () => void; onConfirm?: () => void; running?: boolean;
   question?:WorkshopQuestion; onAnswer?:(answers:Record<string,string>)=>Promise<void>;
   activity?: string; disabled?: boolean; onCopy: (content: string) => void; onOpenExternal: (url: string) => void; zh: boolean;
@@ -389,7 +389,7 @@ export function WorkshopWorkbench({ renderEvaluation, id, agent, agentName, mess
   } else if (!running && evaluationActions?.length) {
     reminder=<ActionReminder key={id+'evaluation'+lastMessage?.id} title={t('评估完成，接下来想做什么？','Evaluation complete. What would you like to do next?')} zh={zh} actions={evaluationActions}/>;
   } else if (!running && onConfirm) {
-    const title=currentPlan?.sample?t('按这个方案创建技能吗？','Create the skill as proposed?'):t('按这个方案继续吗？','Proceed with this plan?');
+    const title=currentPlan?.skill==='optimizer'?t('生成修改版？当前仍使用原版','Generate a revision? The original stays in use.'):currentPlan?.sample?t('按这个方案创建技能吗？','Create the skill as proposed?'):t('按这个方案继续吗？','Proceed with this plan?');
     const actions:WorkshopAction[]=[
       {label:confirmLabel??t('按方案构建','Build this plan'), onSelect:onConfirm, disabled:disabled||sendDisabled||!!input.trim()||!!composerFiles},
       {label:t('需要调整，继续讨论','Make changes in the conversation'), dismiss:true, disabled,
@@ -398,9 +398,9 @@ export function WorkshopWorkbench({ renderEvaluation, id, agent, agentName, mess
     if(onReviewPlan) actions.push({label:t('查看完整方案','View full plan'),onSelect:()=>{setDiff(undefined);onReviewPlan();}});
     reminder=<ActionReminder key={id+'confirm'+(currentPlan?.id??'')} title={title} zh={zh} actions={actions}
       note={input.trim()||composerFiles?t('先发送输入框里的修改意见，再确认。','Send your edits before confirming.'):undefined}/>;
-  } else if (!running && onReviewResult) {
-    reminder=<ActionReminder key={id+'review'+(lastMessage?.id??'')} title={t('本轮优化已完成，要查看结果吗？','Optimization is complete. Review the results?')} zh={zh}
-      actions={[{label:t('查看优化结果','Review optimization results'),onSelect:onReviewResult}]}/>;
+  } else if (!running && revisionActions?.length) {
+    reminder=<ActionReminder key={id+'review'+(lastMessage?.id??'')} title={revisionActions.length>1?t('修改版待决定 · 当前仍使用原版','Review revision · Original still in use'):t('本次优化 · 当前仍使用原版','Optimization · Original still in use')} zh={zh}
+      actions={revisionActions}/>;
   } else if (!running && creationActions) {
     reminder=<ActionReminder key={id+'created'+(lastMessage?.id??'')} title={t('技能已创建，接下来想做什么？','Your skill is ready. What would you like to do next?')} zh={zh} actions={creationActions}/>;
   }
@@ -512,7 +512,7 @@ export function WorkshopWorkbench({ renderEvaluation, id, agent, agentName, mess
               const working=message===activeReply&&!question;
               const preparation=!!message.evaluationPreparation;
               const assessment=message.role==='assistant'&&message.skill==='evaluator'&&!message.creationTrial&&!preparation;
-              const evaluation=assessment?renderEvaluation?.(message):null;
+              const evaluation=message.revisionTrial?renderPastComparison?.(message):assessment?renderEvaluation?.(message):null;
               const tools=message.tools??[];
               const steps=tools.length+updates.length;
               const copyText=message.sample?.output ?? message.text;
@@ -531,7 +531,7 @@ export function WorkshopWorkbench({ renderEvaluation, id, agent, agentName, mess
                 </div>}
                 <div className="min-w-0 max-w-[85%] self-end rounded-xl bg-muted/60 px-3.5 py-2 [overflow-wrap:anywhere]">
               {message.question&&<p className="mb-1.5 border-l-2 border-border pl-2 text-sm text-muted-foreground">{message.question}</p>}
-              <p className="workshop-message-body whitespace-pre-wrap">{message.text}</p>
+              {message.evaluationIssue?<Collapsible><CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="max-w-full whitespace-normal">{t('来自评估','From evaluation')} · {message.evaluationIssue.title}</Button></CollapsibleTrigger><CollapsibleContent className="pt-2 text-sm">{message.evaluationIssue.evidence}</CollapsibleContent></Collapsible>:<p className="workshop-message-body whitespace-pre-wrap">{message.text}</p>}
               {!!message.files?.length&&<div className="mt-1 flex flex-wrap gap-1">{message.files.map(file=>
                 <Button key={file} variant="ghost" size="xs" className="max-w-full" onClick={()=>selectFile(file)}>
                   <FileTextIcon/><span className="truncate">{file.split('/').pop()}</span>
@@ -543,7 +543,7 @@ export function WorkshopWorkbench({ renderEvaluation, id, agent, agentName, mess
                     <AgentLogo name={message.agent??agent} size={14}/>
                     <span className="font-medium text-foreground">{speakerName}</span>
                     <span aria-hidden="true">·</span>
-                    {preparation?t('评估准备','Evaluation preparation'):message.creationTrial?t('试用','Trial'):message.skill==='evaluator'?t('评估','Evaluation'):message.skill==='optimizer'?t('优化','Optimization'):t('创建','Creation')}
+                    {preparation?t('评估准备','Evaluation preparation'):message.revisionTrial?t('同例试跑','Revision trial'):message.creationTrial?t('试用','Trial'):message.skill==='evaluator'?t('评估','Evaluation'):message.skill==='optimizer'?t('优化','Optimization'):t('创建','Creation')}
                   </span>
                 </Hint>
                 {elapsed}
@@ -560,7 +560,7 @@ export function WorkshopWorkbench({ renderEvaluation, id, agent, agentName, mess
                 </div>
               </section>}
               {evaluation}
-              {!preparation&&!evaluation&&(assessment&&working?null:message.sample?<>{message===currentPlan?<ProposalContent sample={message.sample} zh={zh} onOpenExternal={onOpenExternal}/>:<Collapsible>
+              {!message.revisionTrial&&!preparation&&!evaluation&&(assessment&&working?null:message.sample?<>{message===currentPlan?<ProposalContent sample={message.sample} zh={zh} onOpenExternal={onOpenExternal}/>:<Collapsible>
                 <CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="group"><ChevronRightIcon className="group-data-[state=open]:rotate-90"/>{t('之前的方案','Previous plan')}</Button></CollapsibleTrigger>
                 <CollapsibleContent className="pt-2"><ProposalContent sample={message.sample} zh={zh} onOpenExternal={onOpenExternal}/></CollapsibleContent>
               </Collapsible>}
@@ -586,6 +586,7 @@ export function WorkshopWorkbench({ renderEvaluation, id, agent, agentName, mess
             })}
             {!activeReply&&status}
 
+            {revisionContent}
             {notice}
 
           </div>

@@ -1,7 +1,7 @@
-import { WorkshopOptimization } from '@/components/workshop-optimization';
+import { WorkshopOptimization, RevisionResult, AnswerComparison, revisionAnswer } from '@/components/workshop-optimization';
 import { WorkshopConversations } from '@/components/workshop-conversations';
 import { MessagesSquareIcon, Trash2Icon, WandSparklesIcon } from 'lucide-react';
-import { WorkshopEvaluationResult } from './workshop-evaluation-result';
+import { WorkshopEvaluationResult, canImproveIssue } from './workshop-evaluation-result';
 import { evaluationSubmission, initialEvaluation, WorkshopEvaluationForm } from '@/components/workshop-evaluation-form';
 import { WorkshopPrompt, invocationMarker } from "@/components/workshop-skill-picker";
 import { WorkshopEvaluation } from "@/components/workshop-evaluation";
@@ -33,7 +33,7 @@ import { OverflowText } from '@/components/overflow-text';
 import { Hint } from '@/components/hint';
 import { WorkshopWorkbench, type WorkbenchWorkspace } from '@/components/workshop-workbench';
 import { notifyError, notifySuccess } from '@/lib/notifications';
-import { workshop, workshopRunning, workshopAgentEligibility, type EvaluationRecord, type WorkshopEvaluationInput, type WorkshopModel, type WorkshopSkillId, type WorkshopAgentId, type WorkshopDraft, type WorkshopDeletionReview, type WorkshopDetail, type WorkshopAgent, type WorkshopScreen, type WorkshopSession } from '@/lib/workshop';
+import { workshop, workshopRunning, workshopAgentEligibility, type EvaluationIssue, type EvaluationRecord, type WorkshopEvaluationInput, type WorkshopModel, type WorkshopSkillId, type WorkshopAgentId, type WorkshopDraft, type WorkshopDeletionReview, type WorkshopDetail, type WorkshopAgent, type WorkshopScreen, type WorkshopSession } from '@/lib/workshop';
 
 type Form = { model?:WorkshopModel|null; attachments?:string[]; id?:string; title:string; description?:string; fileDescription?:string; fileDisplayName?:string|null; brief:string; agent:WorkshopAgent['id']|'' };
 const defaultWorkspace:WorkbenchWorkspace={file:'PLAN.md',filesOpen:false};
@@ -52,7 +52,9 @@ export function SkillWorkshop({zh,home,visibleAgentIds,session,onInstall,onWorkb
   const [selectedSkills,setSelectedSkills]=useState<Record<string,WorkshopSkillId>>(session.skills??{});
   const [sourceHash,setSourceHash]=useState<string|null>(null),[evaluationOpen,setEvaluationOpen]=useState(false);
   const [unsentModels,setUnsentModels]=useState<Record<string,WorkshopModel|null>>({});
+  const [optimizationChoices,setOptimizationChoices]=useState<Record<string,{agent:WorkshopAgentId;model:WorkshopModel|null}>>({});
   const [evaluationInputs,setEvaluationInputs]=useState<Record<string,WorkshopEvaluationInput>>(session.evaluationInputs??{});
+  const [revisionDecisionRequest,setRevisionDecisionRequest]=useState<{round:WorkshopDraft;adopt:boolean}|null>(null);
   const [deletion,setDeletion]=useState<{item:WorkshopDraft;scope:'creation'|'conversation'}|null>(null);
   const [removalReview,setRemovalReview]=useState<WorkshopDeletionReview|null>(null);
   const [removalError,setRemovalError]=useState('');
@@ -73,6 +75,7 @@ export function SkillWorkshop({zh,home,visibleAgentIds,session,onInstall,onWorkb
   }
   const running=drafts.find(workshopRunning), isWorkbench=screen?.view==='workbench';
   const optimizationOwner=drafts.find(item=>item.id===draft?.optimizationParent);
+  const decisionOwner=drafts.find(item=>item.id===revisionDecisionRequest?.round.optimizationParent);
   const optimizationTask=optimizationOwner?.optimization;
   const closedRound=!!draft?.optimizationParent&&(optimizationTask?.ended||optimizationTask?.rounds.slice(-1)[0]!==draft.id);
   const workspace=draft?workspaces[draft.id]??defaultWorkspace:defaultWorkspace;
@@ -101,7 +104,7 @@ export function SkillWorkshop({zh,home,visibleAgentIds,session,onInstall,onWorkb
       if(token!==detailRequest.current)return;
       setDetailContent(value.content);setReport(value.report);setDetailMetadata(value.metadata);setSourceHash(value.currentSourceHash);setDetailError(!!value.contentError);setReportError(!!value.reportError);
       if(value.contentError)notifyError(value.contentError,zh);if(value.reportError)notifyError(value.reportError,zh);
-    }).catch(reason=>{if(token===detailRequest.current){setDetailError(true);notifyError(String(reason),zh);}}).finally(()=>{if(token===detailRequest.current)setDetailLoading(false);});
+    }).catch(reason=>{if(token===detailRequest.current){setDetailError(true);setReportError(true);notifyError(String(reason),zh);}}).finally(()=>{if(token===detailRequest.current)setDetailLoading(false);});
     return()=>{detailRequest.current++;};
   },[screenId,isWorkbench,skillFile?.modified,reportFile?.modified,draft?.run?.phase,detailReload,zh]);
   useEffect(()=>{const token=++fileRequest.current;setFileContent('');setFileError(false);if(!draft||!isWorkbench||!workspace.filesOpen||!selectedFile?.readable){setFileLoading(false);return;}setFileLoading(true);
@@ -129,7 +132,7 @@ export function SkillWorkshop({zh,home,visibleAgentIds,session,onInstall,onWorkb
     const previousSkill=[...item.messages].reverse().find(turn=>turn.role==='user'&&(turn.skill==='optimizer'||turn.skill==='creator'))?.skill;
     const openCandidate=!item.optimizationParent&&!!item.skillFile&&kind==='chat'&&(explicitSkill??previousSkill)==='optimizer';
     const skill=openCandidate?'optimizer':explicitSkill;
-    if(kind==='build'&&skill==='optimizer')message=t('按当前方案开始优化。','Optimize using the current plan.');
+    if(kind==='build'&&skill==='optimizer')message=t('确认，生成修改版。','Generate the revision as proposed.');
     const agent=skill==='evaluator'?(options?.agent??item.agent):item.agent;
     const conversationTurn=clearInput&&kind==='chat'&&!options?.autoEvaluate;
     const files=options?.attachments??(conversationTurn?attachments[item.id]??[]:[]);
@@ -270,16 +273,22 @@ export function SkillWorkshop({zh,home,visibleAgentIds,session,onInstall,onWorkb
   async function optimizationAction(action:'optimization-start'|'optimization-open'|'optimization-apply'|'optimization-end',item:WorkshopDraft,round?:WorkshopDraft,suggestion?:string,evaluationId?:string,findingTitle?:string){
     setPending(true);
     try{
-      const id=await workshop<string|null>(action,{id:item.id,roundId:round?.id,candidateHash:round?.candidateHash,evaluationId,findingTitle});
+      const selection=action==='optimization-start'&&optimizationAgent?{agent:optimizationAgent,model:optimizationModel}:{};
+      const id=await workshop<string|null>(action,{...selection,id:item.id,roundId:round?.id,candidateHash:round?.candidateHash,evaluationId,findingTitle});
       if(id){
         setSelectedSkills(previous=>{const next={...previous,[id]:'optimizer' as const};session.skills=next;return next;});
         if(!suggestion)setInputs(previous=>{const next={...previous,[id]:invocationMarker+' '+(previous[id]?.split(invocationMarker).join('').trim()??'')};session.inputs=next;return next;});
         navigate({id:item.id,view:'detail',optimization:true});
         navigate({id,view:'workbench'});
         if(suggestion){
+          const inputKey='optimize:'+item.id;
+          const files=evaluationId?[]:attachments[inputKey]??[];
           updateInputForRetry(id,suggestion);
-          await workshop('send',{id,kind:'chat',skill:'optimizer',message:suggestion});
+          if(files.length)changeFiles(id,()=>files);
+          await workshop('send',{id,kind:'chat',skill:'optimizer',message:suggestion,attachments:files,conversationTurn:true});
           updateInputForRetry(id,'');
+          changeFiles(id,()=>[]);
+          if(!evaluationId){updateInputForRetry(inputKey,'');changeFiles(inputKey,()=>[]);}
         }
       }
       await load();
@@ -298,17 +307,27 @@ export function SkillWorkshop({zh,home,visibleAgentIds,session,onInstall,onWorkb
     ?draft?.evaluations?.find(record=>record.phase==='complete'&&record.result&&!record.resultError&&
       (record.id===lastMessage.runId||!!record.reportPath&&lastMessage.files?.includes(record.reportPath)))
     :undefined;
-  const evaluationActions=completedEvaluation&&draft?[
-    ...(!reviewId&&!draft.optimizationParent?(completedEvaluation.result?.issues??[]).filter(issue=>
-      issue.nextStep==='revise_skill'||(!issue.nextStep&&(completedEvaluation.result?.schemaVersion??1)<2)
-    ).map(issue=>({
-      label:t('优化：','Improve: ')+issue.title, disabled:pending||!!running||!canUseAgent(draft.agent),
-      onSelect:()=>void optimizationAction('optimization-open',draft,undefined,
-        [issue.title,issue.requirement,issue.impact,issue.path,issue.evidence,issue.suggestion].filter(Boolean).join('\n'),
-        completedEvaluation.id,issue.title)
+  function improve(record:EvaluationRecord,issue:EvaluationIssue){
+    if(!draft||reviewId||draft.optimizationParent||pending||running)return;
+    void optimizationAction('optimization-open',draft,undefined,issue.title,record.id,issue.title);
+  }
+  const evaluationActions=completedEvaluation&&draft&&!draft.optimizationParent?[
+    ...(!reviewId?(completedEvaluation.result?.issues??[]).filter(issue=>canImproveIssue(completedEvaluation,issue)).map(issue=>({
+      label:t('改进：','Improve: ')+issue.title,disabled:pending||!!running||!canUseAgent(draft.agent),onSelect:()=>improve(completedEvaluation,issue)
     })):[]),
     {label:t('重新评估','Evaluate again'),disabled:pending||!!running,onSelect:()=>configureEvaluation(completedEvaluation)}
   ]:undefined;
+  const optimizationInputKey='optimize:'+draft?.id;
+  const optimizationChoice=draft&&optimizationChoices[draft.id];
+  const preferredAgent=optimizationChoice?.agent??draft?.agent;
+  const optimizationAgent=preferredAgent&&canChooseAgent(preferredAgent)?preferredAgent:defaultAgent;
+  const optimizationModel=optimizationChoice&&optimizationChoice.agent===optimizationAgent
+    ?optimizationChoice.model:(optimizationAgent&&draft?.modelChoices?.[optimizationAgent])||null;
+  const revisionDecision=optimizationTask?.appliedRound===draft?.id&&optimizationTask?.appliedRound?'adopted':
+    optimizationTask?.ended&&optimizationTask.rounds.slice(-1)[0]===draft?.id?'kept':optimizationTask?.history?.find(h=>h.id===draft?.id)?.outcome;
+  const outcomeText=revisionDecision==='adopted'?t('已采用修改版，工坊技能已更新。','Revision adopted. Workshop skill updated.'):
+    revisionDecision==='kept'?t('已保留原版。','Original kept.'):undefined;
+  const currentReview=draft?.evaluations?.slice().reverse().find(r=>r.phase==='complete'&&r.sourceHash===sourceHash&&r.result);
   const previousView=screens[screens.length-2]?.view;
   const toolbar=<InventoryToolbar><div className="toolbar-filters flex min-w-0 flex-1 items-center gap-2"><Input autoComplete="off" type="search" aria-label={t('搜索创作','Search creations')} placeholder={t('搜索创作…','Search creations…')} value={query} onChange={event=>{setQuery(event.target.value);session.query=event.target.value;}}/><Button variant="ghost" disabled={loading} onClick={()=>void refresh()}><RefreshCwIcon data-icon="inline-start" className={loading?'animate-spin motion-reduce:animate-none':undefined}/>{t('刷新','Refresh')}</Button></div><div className="toolbar-actions ml-auto flex shrink-0 items-center gap-3">{runningLink}<Button variant="secondary" onClick={()=>navigate({id:'conversations',view:'conversations'})}><MessagesSquareIcon data-icon="inline-start"/>{t('所有对话','All conversations')}</Button><Button disabled={pending} onClick={()=>openForm({title:'',description:'',brief:'',agent:defaultAgent})}><PlusIcon data-icon="inline-start"/>{t('新建技能','New skill')}</Button></div></InventoryToolbar>;
   return <section className={isWorkbench?"workshop-page workshop-chat-page flex h-full min-h-0 min-w-0 flex-col":cn("workshop-page inventory-content flex min-w-0 flex-col gap-5",screen?.view==="conversations"&&"workshop-conversations-page min-h-0 flex-1")}>
@@ -330,21 +349,21 @@ export function SkillWorkshop({zh,home,visibleAgentIds,session,onInstall,onWorkb
         <BackButton label={reviewId?t('返回技能详情','Back to skill details'):previousView==='conversations'?t('返回所有对话','Back to conversations'):previousView==='detail'?t('返回技能详情','Back to skill details'):t('返回创意工坊','Back to Workshop')} onClick={reviewId?onExitReview:()=>navigate()}/>
         <h1><OverflowText text={draft.title} className="block truncate"/></h1>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {draft.optimizationParent&&(!candidateReady||closedRound||running)&&<Button variant="ghost" size="sm" onClick={()=>navigate({id:draft.optimizationParent!,view:'detail',optimization:true})}><WandSparklesIcon data-icon="inline-start"/>{t('优化结果','Optimization results')}</Button>}
+          {draft.optimizationParent&&!candidateReady&&!closedRound&&!running&&<Button variant="ghost" size="sm" onClick={()=>navigate({id:draft.optimizationParent!,view:'detail',optimization:true})}><WandSparklesIcon data-icon="inline-start"/>{t('技能优化','Skill optimization')}</Button>}
           {runningLink}
           {!reviewId&&draft.skillFile&&<Hint text={t('查看技能','View skill')}><Button variant="ghost" size="icon-sm" aria-label={t('查看技能','View skill')} onClick={()=>navigate({id:draft.id,view:'detail'})}><EyeIcon/></Button></Hint>}
           <Hint text={workspace.filesOpen?t('收起文件区','Hide files'):t('展开文件区','Show files')}><Button ref={fileToggle} variant="ghost" size="icon-sm" aria-label={workspace.filesOpen?t('收起文件区','Hide files'):t('展开文件区','Show files')} aria-expanded={workspace.filesOpen} aria-controls="workshop-files-panel" onClick={()=>updateWorkspace({filesOpen:!workspace.filesOpen})}><FolderIcon/></Button></Hint>
           {!reviewId&&folderAction(draft)}
         </div>
       </header>
-      <WorkshopWorkbench renderEvaluation={message=>{
+      <WorkshopWorkbench renderPastComparison={message=>message.revisionComparison&&message.runId!==draft.lastTrial?.id?<AnswerComparison {...message.revisionComparison} zh={zh}/>:null} renderEvaluation={message=>{
         const record=draft.evaluations?.find(report=>report.id===message.runId||!!report.reportPath&&message.files?.includes(report.reportPath));
         if(!record?.result||record.resultError)return null;
-        return <WorkshopEvaluationResult record={record} zh={zh}
+        return <WorkshopEvaluationResult record={record} zh={zh} onImprove={!reviewId&&!draft.optimizationParent&&!pending&&!running&&canUseAgent(draft.agent)?issue=>improve(record,issue):undefined}
           onEvidence={path=>void openEvaluationEvidence(draft,record,path)}/>;
       }} id={draft.id} agent={draft.agent} agentName={agents.find(agent=>agent.id===draft.agent)?.name} messages={draft.messages.map(message=>({...message,skill:message.skill??(draft.optimizationParent?'optimizer':'creator'),files:message.files??(!draft.sampleFirst&&message.role==='assistant'&&message===draft.messages[draft.messages.length-1]&&!workshopRunning(draft)?draft.files.filter(f=>f.path==='PLAN.md'||f.path===draft.skillFile).map(f=>f.path):undefined)}))} files={draft.files} onRefreshFiles={()=>{setFileReload(value=>value+1);void load(true);}} refreshing={loading||fileLoading} workspace={workspace} onWorkspace={updateWorkspace} content={fileContent} fileLoading={fileLoading} fileError={fileError} onFileRetry={()=>setFileReload(value=>value+1)} notice={closedRound?null:agentStatus==='ready'&&!canUseAgent(draft.agent)?<Alert><AlertTitle>{t('未找到所选智能体的命令','The selected Agent command was not found')}</AlertTitle><AlertDescription>{t('安装后刷新状态，再继续对话。','Install it, refresh its status, then continue.')}<Button variant="link" size="sm" onClick={()=>void loadAgents()}>{t('刷新状态','Refresh status')}</Button></AlertDescription></Alert>:agentStatus==='error'?<Alert><AlertTitle>{t('智能体读取失败','Could not read Agents')}</AlertTitle><AlertDescription><Button variant="link" size="sm" onClick={()=>void loadAgents()}>{t('重新检测智能体','Detect Agents again')}</Button></AlertDescription></Alert>:['failed','interrupted','stopped'].includes(draft.run?.phase??'')?<Alert><AlertTitle>{draft.run?.phase==='failed'?(draft.run.creationTrial?t('试用未完成','Trial did not finish'):draft.run.skill==='evaluator'?t('评估未完成','Evaluation did not finish'):t('本轮创作未完成','This turn did not finish')):draft.run?.phase==='stopped'?t('已停止','Stopped'):t('上次创作已中断','The previous task was interrupted')}</AlertTitle><AlertDescription>{draft.run?.error&&<p className="break-words">{draft.run.error}</p>}{draft.run?.creationTrial?t('点击「用刚才的例子试一下」可重试。','Choose Try the example to retry.'):draft.run?.skill==='evaluator'?t('可在技能详情的评估页查看结果并重试。','View the result and retry in the skill’s evaluation tab.'):t('现有文件已保留，可以继续对话。','Existing files were preserved. Continue the conversation when ready.')}</AlertDescription></Alert>:null} composerReplacement={reviewId?<div className="flex justify-end">{running?<Button variant="outline" onClick={()=>void stop()}>{t('停止评估','Stop evaluation')}</Button>:completedEvaluation?null:<Button variant="outline" onClick={()=>configureEvaluation()}>{t('重新评估','Evaluate again')}</Button>}</div>:closedRound&&optimizationOwner?<div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-muted-foreground">{t('正在查看历史对话','Viewing past conversation')}</span>
-        <Button disabled={pending||!!running} onClick={()=>void optimizationAction('optimization-open',optimizationOwner)}>{t('继续优化','Continue optimizing')}</Button>
+        <Button disabled={pending||!!running} onClick={()=>navigate({id:optimizationOwner.id,view:'detail',optimization:true})}>{t('返回技能优化','Back to skill optimization')}</Button>
       </div>:undefined}
       evaluationActions={evaluationActions}
       creationActions={draft.approvedSample&&draft.skillFile&&(draft.messages[draft.messages.length-1]?.created||draft.run?.creationTrial&&draft.messages.some(message=>message.created))?[
@@ -354,11 +373,17 @@ export function SkillWorkshop({zh,home,visibleAgentIds,session,onInstall,onWorkb
       onReviewPlan={!closedRound&&draft.stage==='planned'&&planFile&&!running?()=>updateWorkspace({file:'PLAN.md',filesOpen:true}):undefined}
       question={workshopRunning(draft)?draft.run?.question:undefined}
       onAnswer={async answers=>{if(!draft.run?.question)return;await workshop('answer',{id:draft.id,runId:draft.run.id,token:draft.run.question.token,answers});await load();}}
-      onReviewResult={candidateReady&&!closedRound&&!running&&optimizationOwner?()=>navigate({id:optimizationOwner.id,view:'detail',optimization:true}):undefined}
+      revisionActions={!closedRound&&!running&&optimizationOwner?[
+        ...(candidateReady?[{label:t('采用修改版','Adopt revision'),disabled:pending||!!draft.baselineExample&&!revisionAnswer(draft),onSelect:()=>setRevisionDecisionRequest({round:draft,adopt:true})}]:[]),
+        {label:t('保留原版','Keep original'),disabled:pending,onSelect:()=>setRevisionDecisionRequest({round:draft,adopt:false})}
+      ]:undefined}
+      revisionContent={candidateReady&&!running?<RevisionResult key={draft.id+draft.candidateHash} round={draft} decision={outcomeText} busy={pending} zh={zh}
+        onCompare={closedRound?undefined:exampleInput=>void send(draft,t('用同一份输入比较两版。','Compare both versions.'),'chat',false,{skill:'evaluator',compareExample:true,exampleInput})}
+        onRetry={closedRound?undefined:()=>void send(draft,t('重试本次比较。','Retry this comparison.'),'chat',false,{skill:'evaluator',agent:draft.baselineExample?.agent,retryExample:true})}/>:outcomeText?<p role="status">{outcomeText}</p>:undefined}
       composerFiles={selectedFiles.length>0&&<AttachmentChips paths={selectedFiles} home={home} zh={zh} disabled={pending} onRemove={path=>changeFiles(draft.id,files=>files.filter(file=>file!==path))}/>}
       modelPicker={<WorkshopModelPicker key={draft.id} agent={draft.agent} agentName={agents.find(item => item.id === draft.agent)?.name} value={chatModel(draft)} onChange={model=>setUnsentModels(previous=>({...previous,[draft.id]:model}))} zh={zh} disabled={pending||!!running||closedRound||!canUseAgent(draft.agent)}/>}
       attachButton={<AttachButton zh={zh} disabled={pending||!!running||closedRound} onClick={()=>void addAttachments(draft.id)}/>}
- sendDisabled={promptMenuOpen} hasPromptContent={hasPromptContent} promptEditor={<WorkshopPrompt hasContent={hasPromptContent} placeholder={canConfirmPlan?t('告诉我方案哪里需要调整…','Tell me what to change in the plan…'):undefined} onMenuOpenChange={setPromptMenuOpen} key={draft.id} value={inputs[draft.id]??''} skill={selectedSkills[draft.id]} onChange={(value,skill)=>{updateInput(value);chooseSkill(draft,skill);}} disabled={closedRound||pending||!!running&&running.id!==draft.id||!canUseAgent(draft.agent)} hasSkill={!!draft.skillFile} zh={zh} running={workshopRunning(draft)} onSend={()=>void send(draft,inputs[draft.id]??'')}/>} confirmLabel={creationConfirmation?t('确认并创建','Confirm and create'):draft.pendingSkill==='optimizer'?t('按方案优化','Optimize this plan'):undefined} input={inputs[draft.id]??''} onInput={updateInput} onSend={()=>void send(draft,inputs[draft.id]??'')} onStop={()=>void stop()} onConfirm={canConfirmPlan?()=>void send(draft,creationConfirmation?t('确认当前方案，创建技能。','Create the skill as proposed.'):t('按当前方案开始构建。','Build the current plan.'),'build'):undefined} running={workshopRunning(draft)} activity={draft.run?.phase==='stopping'?t('正在停止…','Stopping…'):draft.run?.skill==='evaluator'&&!draft.run.creationTrial?(draft.run.exampleRun?(draft.lastTrial?.input?t('正在试用技能…','Trying the skill…'):t('正在准备试跑用例…','Preparing the trial case…')):t('正在核对评估依据…','Reviewing the evidence…')):undefined} disabled={closedRound||pending||!!running&&running.id!==draft.id||!canUseAgent(draft.agent)} onCopy={content=>{void navigator.clipboard.writeText(content).then(()=>notifySuccess(t('已复制','Copied'))).catch(reason=>notifyError(String(reason),zh));}} onOpenExternal={url=>void openUrl(url).catch(reason=>notifyError(String(reason),zh))} zh={zh} scrolls={session.scrolls}/>
+ sendDisabled={promptMenuOpen} hasPromptContent={hasPromptContent} promptEditor={<WorkshopPrompt hasContent={hasPromptContent} placeholder={canConfirmPlan?t('告诉我方案哪里需要调整…','Tell me what to change in the plan…'):undefined} onMenuOpenChange={setPromptMenuOpen} key={draft.id} value={inputs[draft.id]??''} skill={selectedSkills[draft.id]} onChange={(value,skill)=>{updateInput(value);chooseSkill(draft,skill);}} disabled={closedRound||pending||!!running&&running.id!==draft.id||!canUseAgent(draft.agent)} hasSkill={!!draft.skillFile} zh={zh} running={workshopRunning(draft)} onSend={()=>void send(draft,inputs[draft.id]??'')}/>} confirmLabel={creationConfirmation?t('确认并创建','Confirm and create'):draft.pendingSkill==='optimizer'?t('生成修改版','Generate revision'):undefined} input={inputs[draft.id]??''} onInput={updateInput} onSend={()=>void send(draft,inputs[draft.id]??'')} onStop={()=>void stop()} onConfirm={canConfirmPlan?()=>void send(draft,creationConfirmation?t('确认当前方案，创建技能。','Create the skill as proposed.'):t('按当前方案开始构建。','Build the current plan.'),'build'):undefined} running={workshopRunning(draft)} activity={draft.run?.phase==='stopping'?t('正在停止…','Stopping…'):draft.run?.comparing?t('正在对照两版答复…','Comparing answers…'):draft.optimizationParent&&draft.run?.exampleRun?t('正在用原输入试跑修改版…','Trying the revision on the original input…'):draft.run?.skill==='evaluator'&&!draft.run.creationTrial?(draft.run.exampleRun?(draft.lastTrial?.input?t('正在试用技能…','Trying the skill…'):t('正在准备试跑用例…','Preparing the trial case…')):t('正在核对评估依据…','Reviewing the evidence…')):undefined} disabled={closedRound||pending||!!running&&running.id!==draft.id||!canUseAgent(draft.agent)} onCopy={content=>{void navigator.clipboard.writeText(content).then(()=>notifySuccess(t('已复制','Copied'))).catch(reason=>notifyError(String(reason),zh));}} onOpenExternal={url=>void openUrl(url).catch(reason=>notifyError(String(reason),zh))} zh={zh} scrolls={session.scrolls}/>
     </>:<SkillDetail><SkillDetailHeader title={draft.title} description={detailMetadata?.description||skillDescription(draft)||t('暂无描述','No description')} backLabel={screens[screens.length-2]?.view==='workbench'?t('返回工作台','Back to workbench'):t('返回创意工坊','Back to Workshop')} onBack={()=>navigate()} actions={<><Button variant="outline" onClick={()=>start(draft)}><AppWindowIcon data-icon="inline-start"/>{t('工作台','Workbench')}</Button>{draft.skillDirectory&&!draft.optimizationParent?<Button disabled={workshopRunning(draft)} onClick={()=>onInstall(draft.skillDirectory??'',[],(detailMetadata?.name||draft.metadata?.name)?[detailMetadata?.name||draft.metadata?.name||'']:undefined)}><PackagePlusIcon data-icon="inline-start"/>{t('安装技能','Install skill')}</Button>:null}</>}/><SkillDetailMetadata>
       <SkillMetadataField label={t('显示名称','Display name')} icon={<TypeIcon className="size-4" aria-hidden="true" />}>{draft.title}</SkillMetadataField>
       <SkillMetadataField label={t('创作来源','Created with')} icon={<BotIcon className="size-4" aria-hidden="true" />}>
@@ -371,14 +396,27 @@ export function SkillWorkshop({zh,home,visibleAgentIds,session,onInstall,onWorkb
       </SkillMetadataField>
       {detailMetadata?.license && <SkillMetadataField label={t('许可证','License')} icon={<ScaleIcon className="size-4" aria-hidden="true" />}>{detailMetadata.license}</SkillMetadataField>}
       {detailMetadata?.compatibility && <SkillMetadataField label={t('兼容要求','Compatibility')} icon={<InfoIcon className="size-4" aria-hidden="true" />}>{detailMetadata.compatibility}</SkillMetadataField>}
-    </SkillDetailMetadata>{draft.skillFile||detailLoading||detailError||report||reportError?<SkillDocument key={`${draft.id}:${screen.optimization?'optimization':screen.review?'review':'preview'}`} content={detailContent} contentError={detailError?<Empty><EmptyHeader><EmptyTitle>{t('技能内容读取失败','Could not read the skill')}</EmptyTitle></EmptyHeader><EmptyContent><Button variant="outline" onClick={()=>setDetailReload(value=>value+1)}>{t('重新读取','Read again')}</Button></EmptyContent></Empty>:undefined} loading={detailLoading} zh={zh} defaultView={screen.optimization?'optimization':screen.review?'review':undefined} additionalViews={[...(draft.skillFile||report||reportError?[{id:'review',label:t('评估','Evaluation'),icon:<ClipboardCheckIcon aria-hidden="true"/>,content:<WorkshopEvaluation draft={draft} sourceHash={sourceHash} legacyReport={report} legacyError={reportError} zh={zh} onStart={configureEvaluation} onStop={()=>void stop()} onRetry={()=>setDetailReload(v=>v+1)} onConversation={()=>start(draft)}/>}]:[]),...(!draft.optimizationParent&&draft.skillFile?[{
+    </SkillDetailMetadata>{draft.skillFile||detailLoading||detailError||report||reportError?<SkillDocument key={`${draft.id}:${screen.optimization?'optimization':screen.review?'review':'preview'}`} content={detailContent} contentError={detailError?<Empty><EmptyHeader><EmptyTitle>{t('技能内容读取失败','Could not read the skill')}</EmptyTitle></EmptyHeader><EmptyContent><Button variant="outline" onClick={()=>setDetailReload(value=>value+1)}>{t('重新读取','Read again')}</Button></EmptyContent></Empty>:undefined} loading={detailLoading} zh={zh} defaultView={screen.optimization?'optimization':screen.review?'review':undefined} additionalViews={[...(draft.skillFile||report||reportError?[{id:'review',label:t('评估','Evaluation'),icon:<ClipboardCheckIcon aria-hidden="true"/>,content:<WorkshopEvaluation draft={draft} sourceHash={sourceHash} legacyReport={report} legacyError={reportError} loading={detailLoading} zh={zh} onImprove={!reviewId&&!draft.optimizationParent&&!pending&&!running&&canUseAgent(draft.agent)?improve:undefined} onStart={configureEvaluation} onStop={()=>void stop()} onRetry={()=>setDetailReload(v=>v+1)} onConversation={()=>start(draft)}/>}]:[]),...(!reviewId&&!draft.optimizationParent&&draft.skillFile?[{
       id:'optimization',label:t('优化','Optimization'),icon:<WandSparklesIcon aria-hidden="true"/>,
-      content:<WorkshopOptimization draft={draft} rounds={drafts.filter(item=>item.optimizationParent===draft.id)} zh={zh} busy={pending||!!running}
-        onStart={()=>void optimizationAction('optimization-start',draft)} onContinue={round=>{navigate({id:draft.id,view:'detail',optimization:true});start(round);}}
-        onRetryExample={round=>void send(round,t('用原例重试修改版。','Retry the revised version on the saved example.'),'chat',false,{skill:'evaluator',agent:round.baselineExample?.agent,retryExample:true})}
-        onCompare={(round,exampleInput,expectation)=>void send(round,t('用同一个例子比较两版回答。','Compare both answers using the same example.'),'chat',false,{skill:'evaluator',compareExample:true,exampleInput,expectation})}
-        onApply={round=>optimizationAction('optimization-apply',draft,round)} onEnd={()=>optimizationAction('optimization-end',draft)}/>
+      content:<WorkshopOptimization draft={draft} rounds={drafts.filter(r=>r.optimizationParent===draft.id)} zh={zh} onContinue={start} busy={pending||!!running} onEnd={round=>setRevisionDecisionRequest({round,adopt:false})}
+        findings={currentReview?.result?.issues.filter(issue=>canImproveIssue(currentReview,issue)).map(issue=><Button key={issue.title} variant="link" size="sm" className="h-auto whitespace-normal text-start" disabled={!canUseAgent(draft.agent)||pending||!!running} onClick={()=>improve(currentReview,issue)}>{issue.title}</Button>)}
+        composer={<WorkshopPromptComposer zh={zh} id="optimization-request" agents={agents.filter(a=>visibleAgentIds.includes(a.id))} agent={optimizationAgent} agentDisabled={agentStatus!=='ready'}
+          agentLabel={t('优化智能体','Optimization Agent')} onAgent={agent=>setOptimizationChoices(old=>({...old,[draft.id]:{agent,model:draft.modelChoices?.[agent]??null}}))}
+          model={optimizationModel} onModel={model=>{if(optimizationAgent)setOptimizationChoices(old=>({...old,[draft.id]:{agent:optimizationAgent,model}}));}}
+          inputLabel={t('优化需求','Improvement request')} placeholder={t('描述你希望它怎样改进…','Describe the change you want…')} maxLength={16000}
+          value={inputs[optimizationInputKey]??''} onInput={v=>updateInputForRetry(optimizationInputKey,v)} busy={pending||!!running}
+          canSubmit={canChooseAgent(optimizationAgent)&&!!inputs[optimizationInputKey]?.trim()} submitLabel={t('开始优化','Start optimization')} showSubmitLabel
+          onSubmit={()=>void optimizationAction('optimization-start',draft,undefined,inputs[optimizationInputKey]?.trim())}
+          leading={<AttachButton zh={zh} disabled={pending||!!running} onClick={()=>void addAttachments(optimizationInputKey)}/>}
+          context={<AttachmentChips zh={zh} home={home} paths={attachments[optimizationInputKey]??[]} disabled={pending||!!running} onRemove={path=>changeFiles(optimizationInputKey,files=>files.filter(f=>f!==path))}/>}
+        />}/>
     }]:[])]} onOpenExternal={url=>void openUrl(url).catch(reason=>notifyError(String(reason),zh))}/>:<Empty><EmptyHeader><EmptyTitle>{t('尚未构建技能','No skill yet')}</EmptyTitle><EmptyDescription>{t('进入工作台继续创作。','Continue creating in the workbench.')}</EmptyDescription></EmptyHeader></Empty>}</SkillDetail>}
+    {revisionDecisionRequest&&decisionOwner&&<AlertDialog open onOpenChange={open=>{if(!open&&!pending)setRevisionDecisionRequest(null);}}><AlertDialogContent>
+      <AlertDialogHeader><AlertDialogTitle>{revisionDecisionRequest.adopt?t('采用修改版？','Adopt this revision?'):t('保留原版并结束本次优化？','Keep the original and end this revision?')}</AlertDialogTitle>
+        <AlertDialogDescription>{revisionDecisionRequest.adopt?t('将更新工坊作品「'+decisionOwner.title+'」。','Update the workshop skill “'+decisionOwner.title+'”.'):t('本次修改和试跑结果会保留在对话记录中。','This revision and its results will remain in the conversation.')}</AlertDialogDescription></AlertDialogHeader>
+      <AlertDialogFooter><AlertDialogCancel disabled={pending}>{t('取消','Cancel')}</AlertDialogCancel>
+        <AlertDialogAction disabled={pending} onClick={async e=>{e.preventDefault();if(await optimizationAction(revisionDecisionRequest.adopt?'optimization-apply':'optimization-end',decisionOwner,revisionDecisionRequest.round))setRevisionDecisionRequest(null);}}>{revisionDecisionRequest.adopt?t('采用修改版','Adopt revision'):t('保留原版','Keep original')}</AlertDialogAction></AlertDialogFooter>
+    </AlertDialogContent></AlertDialog>}
     {evaluationOpen&&draft&&evaluationValue&&<WorkshopEvaluationForm key={draft.id} zh={zh} draft={draft} home={home} busy={pending||!!running} value={evaluationValue}
       agents={agents.filter(a=>visibleAgentIds.includes(a.id)||a.id===draft.agent||a.id===evaluationValue.agent)}
       onChange={patchEvaluation} onClose={()=>setEvaluationOpen(false)} onSubmit={()=>void evaluate()}/>}

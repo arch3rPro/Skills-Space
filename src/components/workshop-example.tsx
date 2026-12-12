@@ -40,8 +40,6 @@ export function WorkshopExampleAnswers({original,revised,compare=false,running=f
         :<p role="status" className="text-muted-foreground">{running?t('正在运行这个例子…','Running this example…'):t('尚未取得回答','No answer available yet')}</p>}
     </section>)}</div>
     {compare&&answers[0].model&&answers[1].model&&(answers[0].model.id!==answers[1].model.id||answers[0].model.provider!==answers[1].model.provider)&&<p className="text-muted-foreground">{t('两次试跑使用了不同模型，回答差异也可能来自模型。','The trials used different models, which may also explain differences in their answers.')}</p>}
-    {compare&&original.output&&revised?.output&&<p role="status" className="font-medium">{original.output===revised.output
-      ?t('两版的回答相同。你仍可以查看规则改动，再决定是否采用。','Both answers are identical. Review the rule changes before deciding.')
-      :t('两版的回答有差异。请对照原始材料判断哪一版更合适。','The answers differ. Compare them with the input before deciding.')}</p>}
+
   </section>;
 }
