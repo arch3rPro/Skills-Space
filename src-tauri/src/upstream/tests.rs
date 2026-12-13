@@ -3245,3 +3245,34 @@ fn agent_metadata_matches_inventory_agents_with_counted_original_runtime_baselin
         println!("AGENT_METADATA_BASELINE scope={} metadata_ms={:.3} first_inventory_ms={:.3} metadata_runtime_calls=0 inventory_skills_list={} inventory_codex_processes={} inventory_pi_inspections={}", target.scope, metadata_ms, inventory_ms, skills_list, codex_calls, pi_inspect);
     }
 }
+
+#[test]
+fn shared_install_single_dedicated_target_uses_one_entity_and_preserves_local_edits() {
+    let _serial = TEST_SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let fixture = TemporaryDirectory::new().unwrap();
+    let home = fixture.0.join("home");
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    let engine = engine(&home);
+    let incoming = fixture.0.join("incoming");
+    source(&incoming, "fixture-skill");
+    let mut add = addition(&incoming, global(), false);
+    add.agents = vec!["claude-code".into(), "universal".into()];
+    let result = apply(&engine, &add).unwrap();
+    assert_eq!(result.items[0].status, "complete", "{}", result.logs);
+    let shared = home.join(".agents/skills/fixture-skill");
+    let link = home.join(".claude/skills/fixture-skill");
+    assert!(link.is_symlink());
+    assert_eq!(fs::canonicalize(&link).unwrap(), fs::canonicalize(&shared).unwrap());
+    fs::write(shared.join("local.md"), "my changes").unwrap();
+    assert!(matches!(apply(&engine, &add), Err(reason) if reason == "shared-install-conflict"));
+    assert_eq!(fs::read_to_string(link.join("local.md")).unwrap(), "my changes");
+    let mut remove = Operation { action: "remove".into(), agents: vec!["claude-code".into()], ..add };
+    remove.removals = Some(plan_removal(&engine, &remove).unwrap());
+    let plan = &remove.removals.as_ref().unwrap()[0];
+    assert!(plan.paths.iter().any(|p| p.kind == "link" && p.selected));
+    assert!(!plan.shared && !plan.cleanup_possible);
+    let removed = apply(&engine, &remove).unwrap();
+    assert_eq!(removed.items[0].status, "complete", "{}", removed.logs);
+    assert!(link.symlink_metadata().is_err());
+    assert!(shared.join("local.md").is_file());
+}

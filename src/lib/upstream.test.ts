@@ -1,4 +1,4 @@
-import { installationName, installDirectories } from "./install-name.ts";
+import { installAgentIds, installationName, installDirectories } from "./install-name.ts";
 import { groupProjectResults } from "./project-operation-results.ts";
 import { groupPaths, recheckSourceRemoval, retryableSkills } from "./operation-results.ts";
 import type { DependencyResult, RestoreResult, Operation, OperationResult, Target } from "./upstream.ts";
@@ -29,6 +29,15 @@ test("installation name keeps source selection separate and previews the actual 
   ]);
   assert.deepEqual(installDirectories("Review Tools", project, "/home", agents.slice(1), "copy", []), ["/work/.claude/skills/review-tools"]);
   assert.deepEqual(installDirectories("review-team", { host: "local", scope: "global", projectPath: null }, "C:\\Home", [{ id: "deepseek-harness" }], "copy", []), ["C:\\Home\\.agents\\skills\\review-team"]);
+});
+
+test("shared installation requests one canonical root and sync links directly to the source", () => {
+  const catalog = [{id:"claude-code",sharedDirectory:false},{id:"codex",sharedDirectory:true}];
+  assert.deepEqual(installAgentIds(["claude-code"], catalog, false), ["claude-code", "universal"]);
+  assert.deepEqual(installAgentIds(["codex", "claude-code"], catalog, false), ["codex", "claude-code"]);
+  assert.deepEqual(installAgentIds(["claude-code"], catalog, true), ["claude-code"]);
+  assert.deepEqual(installAgentIds(["eve"], catalog, false), ["eve"]);
+  assert.deepEqual(installDirectories("test", { host:"local",scope:"global",projectPath:null }, "/h", [{id:"claude-code",path:"/h/.claude/skills"}], "symlink", [], true), ["/h/.claude/skills/test"]);
 });
 
 const inventory: Inventory = {

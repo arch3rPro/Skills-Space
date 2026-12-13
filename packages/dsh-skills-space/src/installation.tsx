@@ -129,7 +129,7 @@ export function Installation({ config, start, preview, install, chooseDirectory,
         <Field orientation="horizontal"><FieldContent><FieldTitle>Agent</FieldTitle></FieldContent><span className="flex items-center gap-2"><AgentLogo name="deepseek-harness" size={22} />DeepSeek Harness</span></Field>
       {!eligible && <Alert variant="destructive"><AlertDescription role="alert">{t('当前目标与共享目录或 Git 根目录不一致，请选择其他安装位置。', 'This destination differs from the shared directory or Git root. Choose another destination.')}</AlertDescription></Alert>}
       </FieldGroup>}
-      {step === 3 && <InstallReview name={installName} onNameChange={value => setDraft({ value })} busy={busy} source={source} target={installTarget} skills={chosen} agents={agents} mode="copy" home={config.userHome} zh={zh} eveSubagents={[]} />}
+      {step === 3 && <InstallReview name={installName} onNameChange={value => setDraft({ value })} busy={busy} source={source} target={installTarget} skills={chosen} agents={agents.map(agent => ({ ...agent, sharedDirectory: true }))} mode="copy" home={config.userHome} zh={zh} eveSubagents={[]} />}
       {step === 4 && operationResult && <OperationResults result={operationResult} operation={null} home={config.userHome} zh={zh} busy={busy} inventoryExpected={false} />}
       {message && <Alert variant="destructive"><AlertDescription role="alert">{message}</AlertDescription></Alert>}
       <ModalActions>

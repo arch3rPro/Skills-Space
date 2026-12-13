@@ -2595,6 +2595,27 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
             expected.insert(skill.name, skill.signature.map(|bytes| TreeDigest::from(Sha256::digest(bytes))));
         }
     }
+    // A newly requested shared root must not silently absorb an existing copy.
+    // Existing identical shared content can supply new links without a second entity.
+    if operation.action == "add" && !operation.copy && operation.agents.iter().any(|id| id == "universal") {
+        let root = operation.target.directory(&engine.home)?.join(".agents/skills");
+        for (name, signature) in &expected {
+            let folder = restoration::folder_name(name);
+            let shared = root.join(&folder);
+            if shared.symlink_metadata().is_ok() && (shared.is_symlink() || signature.is_none()
+                || tree_digest(&shared) != *signature)
+            {
+                return Err("shared-install-conflict".into());
+            }
+            for agent in initial.agents.iter().filter(|a| !a.shared_directory && a.id != "eve" && operation.agents.contains(&a.id)) {
+                let path = Path::new(&agent.path).join(&folder);
+                if path.symlink_metadata().is_ok() && (!path.is_symlink() || !shared.is_dir()
+                    || dunce::canonicalize(&path).ok() != dunce::canonicalize(&shared).ok()) {
+                    return Err("shared-install-conflict".into());
+                }
+            }
+        }
+    }
     // Arguments and the preview refer to source names. Everything observed
     // after the CLI runs (including preservation checks) uses installed names.
     let original = operation.rename.as_ref().map(|_| operation.skills[0].as_str());
@@ -3102,13 +3123,26 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                 removal_details = Some(removal_report(after_lock, plan, false));
             }
         }
+        let mut message = message;
+        let mut copies = Vec::new();
+        if status == "complete" && operation.action == "add" && !operation.copy
+            && operation.agents.iter().any(|id| before.agents.iter().any(|a| &a.id == id && a.shared_directory))
+        {
+            let folder = restoration::folder_name(name);
+            copies = before.agents.iter().filter(|a| !a.shared_directory && a.id != "eve" && operation.agents.contains(&a.id))
+                .filter(|a| Path::new(&a.path).join(&folder).symlink_metadata().is_ok_and(|m| m.is_dir() && !m.is_symlink()))
+                .map(|a| a.id.clone()).collect();
+            if !copies.is_empty() {
+                message = "link-fallback-copy";
+            }
+        }
         items.push(ItemResult {
             skill: name.clone(),
             status: status.into(),
             message: message.into(),
             removal: removal_details,
             destination: None,
-            agents: vec![],
+            agents: copies,
             eve_paths: if has_eve && single.action != "remove" {
                 let paths = if single.action == "add" {
                     eve::paths(&single, &engine.home, name).unwrap_or_default()

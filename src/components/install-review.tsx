@@ -6,14 +6,19 @@ import { AgentLogo } from "@/components/agent-logo";
 import { Badge } from "@/components/ui/badge";
 import { displayHomePath, type Agent, type Inspection, type InstallMode, type Target } from "@/lib/upstream";
 
-export function InstallReview({ source, target, skills, agents, mode, home, zh, eveSubagents, overwrites = [], name, onNameChange, busy }: {
+export function InstallReview({ source, target, skills, agents, mode, home, zh, eveSubagents, overwrites = [], name, onNameChange, busy, readers = [], sync = false }: {
+  readers?: Pick<Agent, "id" | "name">[];
+  sync?: boolean;
   name?: ReturnType<typeof installationName>;
   onNameChange?: (value: string) => void;
   busy?: boolean;
-  source: string; target: Target; skills: Array<Pick<Inspection["skills"][number], "name" | "description"> & Partial<Inspection["skills"][number]>>; agents: (Pick<Agent, "id" | "name"> & Partial<Pick<Agent, "path">>)[]; mode: InstallMode; home: string; zh: boolean; eveSubagents: string[]; overwrites?: string[] }) {
+  source: string; target: Target; skills: Array<Pick<Inspection["skills"][number], "name" | "description"> & Partial<Inspection["skills"][number]>>; agents: (Pick<Agent, "id" | "name"> & Partial<Pick<Agent, "path" | "sharedDirectory">>)[]; mode: InstallMode; home: string; zh: boolean; eveSubagents: string[]; overwrites?: string[] }) {
   const t = (cn: string, en: string) => zh ? cn : en;
   const path = (value: string) => displayHomePath(value, home);
   const eve = agents.some(agent => agent.id === "eve");
+  const dedicated = agents.some(agent => agent.id !== "eve" && !agent.sharedDirectory);
+  const shared = agents.some(agent => agent.sharedDirectory) || (!sync && mode === "symlink" && dedicated);
+  const otherReaders = readers.filter(reader => !agents.some(a => a.id === reader.id)).map(a => a.name);
   const inputId = useId();
   const error = name?.issue === "occupied" ? t("安装名已被占用，请换一个名称。", "This installation name is taken. Choose another name.")
     : name?.issue === "empty" ? t("请输入安装名。", "Enter an installation name.")
@@ -25,16 +30,22 @@ export function InstallReview({ source, target, skills, agents, mode, home, zh, 
     <dl className="grid gap-3 rounded-lg bg-muted/30 p-4 sm:grid-cols-2">
       <div className="flex min-w-0 items-start gap-4 sm:col-span-2"><dt className="shrink-0 text-muted-foreground">{t("安装来源", "Installation source")}</dt><dd className="min-w-0 break-all">{path(source)}</dd></div>
       <div className="flex min-w-0 items-start gap-4"><dt className="shrink-0 text-muted-foreground">{t("安装范围", "Scope")}</dt><dd className="min-w-0 break-all">{target.scope === "global" ? t("全局", "Global") : path(target.projectPath ?? "")}</dd></div>
-      <div className="flex min-w-0 items-start gap-4"><dt className="shrink-0 text-muted-foreground">{t("安装方式", "Mode")}</dt><dd>{mode === "copy" ? t("文件复制", "File copies") : t("符号链接", "Symbolic links")}{eve && mode === "symlink" && <span className="mt-1 block text-xs text-muted-foreground">{t("Eve 使用文件复制", "Eve uses file copies")}</span>}</dd></div>
+      <div className="flex min-w-0 items-start gap-4"><dt className="shrink-0 text-muted-foreground">{t("安装方式", "Mode")}</dt><dd>{!sync && shared && !dedicated && !eve ? t("共享目录", "Shared folder") : mode === "copy" ? t("文件复制", "File copies") : t("符号链接", "Symbolic links")}{eve && mode === "symlink" && <span className="mt-1 block text-xs text-muted-foreground">{t("Eve 使用文件复制", "Eve uses file copies")}</span>}</dd></div>
       {name && <div className="flex min-w-0 items-start gap-4 sm:col-span-2"><dt className="shrink-0 text-muted-foreground">{t("来源名", "Source name")}</dt><dd className="break-all">{name.original}</dd></div>}
     </dl>
+    {shared && <p className="text-sm text-muted-foreground">
+      {sync ? t("同步到共享目录，读取此目录的 Agent 都会受到影响。", "Sync affects all Agents that read the shared folder.")
+        : mode === "symlink" && dedicated ? t("技能保存在共享目录，专属目录通过链接使用同一份文件。", "Dedicated folders link to one installation in the shared folder.")
+        : t("读取共享目录的 Agent 共用一份文件。", "Agents reading the shared folder use the same files.")}
+      {otherReaders.length > 0 && t(` 也可供 ${otherReaders.join("、")} 使用。`, ` Also available to ${otherReaders.join(", ")}.`)}
+    </p>}
     {name && onNameChange ? <Field data-invalid={!!error}>
       <FieldLabel htmlFor={inputId}>{t("安装名", "Installation name")}</FieldLabel>
       <Input id={inputId} value={name.value} onChange={event => onNameChange(event.target.value)}
         autoComplete="off" spellCheck={false} disabled={busy} aria-invalid={!!error} aria-describedby={inputId + "-detail"} />
       {error ? <FieldError id={inputId + "-detail"}>{error}</FieldError> :
         <FieldDescription id={inputId + "-detail"}>{t("安装目录", "Installation folders")}
-          {installDirectories(name.value, target, home, agents, mode, eveSubagents).map(directory =>
+          {installDirectories(name.value, target, home, agents, mode, eveSubagents, sync).map(directory =>
             <span className="block break-all font-mono text-xs" key={directory}>{path(directory)}</span>)}
         </FieldDescription>}
     </Field> : <section className="flex flex-col gap-3"><h3 className="font-medium">{t(`技能 ${skills.length}`, `Skills ${skills.length}`)}</h3><div className="flex flex-wrap gap-2">{skills.map(skill => <Badge key={skill.name} variant="secondary" className="h-auto min-h-5 max-w-full whitespace-normal break-all">{skill.name}</Badge>)}</div></section>}

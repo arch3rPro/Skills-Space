@@ -20,16 +20,23 @@ export function installationName(selected: string[], draft: NameDraft | undefine
   return { original, value, rename, issue };
 }
 
+// The CLI copies for one physical target. Include the reviewed shared root
+// alongside dedicated targets, without inventing a second destination for Eve.
+export function installAgentIds(selected: string[], catalog: Pick<Agent, "id" | "sharedDirectory">[], copy: boolean) {
+  if (copy || !selected.some(id => id !== "eve") || catalog.some(a => a.sharedDirectory && selected.includes(a.id))) return selected;
+  return [...selected, "universal"];
+}
+
 function join(root: string, relative: string) {
   const separator = root.includes("\\") ? "\\" : "/";
   return root.replace(/[\\/]+$/, "") + separator + relative.split("/").join(separator);
 }
 
-export function installDirectories(name: string, target: Target, home: string, agents: InstallAgent[], mode: InstallMode, slots: string[]) {
+export function installDirectories(name: string, target: Target, home: string, agents: InstallAgent[], mode: InstallMode, slots: string[], sync = false) {
   const root = target.scope === "global" ? home : target.projectPath ?? "";
   const shared = join(root, ".agents/skills");
   const bases = new Set<string>();
-  if (mode === "symlink" && agents.some(agent => agent.id !== "eve")) bases.add(shared);
+  if (!sync && mode === "symlink" && agents.some(agent => agent.id !== "eve")) bases.add(shared);
   for (const agent of agents) {
     if (agent.id === "eve") {
       for (const slot of slots) bases.add(join(root, slot === "root" ? "agent/skills" : "agent/subagents/" + slot + "/skills"));

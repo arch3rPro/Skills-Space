@@ -36,6 +36,7 @@ export function RemovalReview({ operation, agents, home, zh, busy, onIncludeCopi
   const copies = paths.filter(path => (operation.removalSource || path.shared) && !path.selected && path.kind === "copy" && path.agents.some(id => agents.some(agent => agent.id === id && agent.detected)));
   const shared = plans.some(plan => plan.shared);
   const cleanup = plans.some(plan => plan.cleanupPossible);
+  const linksOnly = paths.some(path => path.selected) && paths.every(path => !path.selected || path.kind === "link");
   const eve = plans.some(plan => plan.agents.includes("eve"));
   return <div className="flex flex-col gap-3 text-sm">
     {operation.removalSource && <div className="flex flex-col gap-2">
@@ -47,7 +48,9 @@ export function RemovalReview({ operation, agents, home, zh, busy, onIncludeCopi
     </section>
     {(listedAgents.length > 0 || shared || cleanup) && <p className="text-xs leading-5 text-muted-foreground">
       {listedAgents.length > 0 && t(`移除 ${listedAgents.map(agent=>agent.name).join("、")} 的所选安装。`, `Remove the selected installations for ${listedAgents.map(agent=>agent.name).join(", ")}.`)}
-      {shared ? t("共用这些内容的其他 Agent 也会受到影响。", "Other Agents sharing this content are also affected.") : cleanup ? t("同时可能清理无人引用的共享内容。", "Unreferenced shared content may also be removed.") : ""}
+      {shared ? t("将移除共享实体及指向它的关联，直接读取共享目录的 Agent 不能单独卸载。", "The shared installation and its associated links will be removed. Direct readers cannot uninstall it separately.")
+        : cleanup ? t("移除最后一个引用时，共享目录中的技能也可能被清理。", "Removing the last reference may also remove the shared installation.")
+        : linksOnly ? t("将解除所选链接，其他关联保持不变。", "Only the selected links will be removed.") : ""}
     </p>}
     {copies.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted-foreground">{t(`${copies.length} 个独立副本未选择，共享内容可能保留。`, `${copies.length} independent copies are unselected; shared content may remain.`)}</p><Button variant="outline" size="sm" disabled={busy} onClick={() => onIncludeCopies([...new Set(copies.flatMap(path => path.agents))])}>{t("一并卸载副本", "Include copies")}</Button></div>}
     {eve && <p className="text-xs text-destructive">{t("Eve 将移除项目根 Agent 及所有子 Agent 中的同名技能。", "Eve removes matching skills from the project root Agent and every subagent.")}</p>}
