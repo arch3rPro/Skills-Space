@@ -89,6 +89,8 @@ pub fn run() {
             upstream::pi_removal::upstream_pi_removal_plan,
             upstream::pi_removal::upstream_pi_trash,
             upstream::upstream_inspect,
+            upstream::shared_installs::upstream_shared_review,
+            upstream::shared_installs::upstream_consolidate_skills,
             upstream::skill_sync::upstream_skill_sync_review,
             upstream::skill_sync::upstream_skill_sync_targets,
             upstream::inspection_session::upstream_inspection_release,

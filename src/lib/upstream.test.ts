@@ -1,3 +1,4 @@
+import { reviewedRows, copyNotice, type SharedReview } from "./shared-installs.ts";
 import { installAgentIds, installationName, installDirectories } from "./install-name.ts";
 import { groupProjectResults } from "./project-operation-results.ts";
 import { groupPaths, recheckSourceRemoval, retryableSkills } from "./operation-results.ts";
@@ -703,4 +704,24 @@ test("source checks replace only requested results and bind updates to the chose
   assert.deepEqual(selectedUpdates([shared, peer], [{ ...record, status: "current" }]), {});
   assert.deepEqual(selectedUpdates([shared, copy], checked).review.paths, [shared.path, copy.path]);
   assert.equal(canUpdate([shared, { ...copy, updateOrigin: { ...updateOrigin, id: "different" } }], [shared.name]), false);
+});
+
+test("reviewed copies collapse only the exact verified set and preserve real action targets", () => {
+  const shared: InstalledSkill = {name:"shared", path:"/base/shared", agents:["codex"], description:"", source:"sample", sourceUrl:null};
+  const copy = {...shared, agents:["claude-code"], path:"/agent/shared"};
+  const rows = [copy, shared];
+  const review: SharedReview = {name:shared.name, shared:shared.path, revision:"preview", state:"ready",
+    locations:[shared, copy].map(({path,agents}, i) => ({path,agents,action:i ? "link" : "shared",differences:[]}))};
+  const groups = new Map([[shared.name,review]]);
+  assert.deepEqual(reviewedRows(rows,groups), [shared]);
+  assert.equal(copyNotice(review,true),null);
+  assert.deepEqual(removalTargetAgents(shared,""),["codex"]);
+  assert.deepEqual(reviewedRows([copy],groups),[copy]);
+  const changed = [shared, {...copy,path:"/different/shared"}];
+  assert.deepEqual(reviewedRows(changed,groups),changed);
+  for (const state of ["source","different","unknown","protected"] as const) {
+    const distinct = {...review,state};
+    assert.deepEqual(reviewedRows(rows,new Map([[shared.name,distinct]])),rows);
+    assert.ok(copyNotice(distinct,true));
+  }
 });

@@ -20,6 +20,7 @@ mod provider;
 use progress::InstallationProgress;
 use tauri::ipc::{Channel, JavaScriptChannelId};
 pub mod restoration;
+pub mod shared_installs;
 pub mod skill_sync;
 pub mod source_removal;
 mod update_scope;
@@ -1473,6 +1474,11 @@ fn visit_signature(root: &Path, profile: u8, mut sink: impl FnMut(&[u8])) -> Opt
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
             let kind = entry.file_type().ok()?;
+            // Consolidation moves the whole folder. Never compare a filtered subset.
+            if profile == 3 && (entry.file_name() == ".git" || entry.file_name() == "node_modules"
+                || entry.file_name().to_str().is_none() || !(kind.is_dir() || kind.is_file())) {
+                return None;
+            }
             if (profile < 2 || profile == 2 && kind.is_dir()) && entry.file_name() == ".git"
                 || profile < 2 && entry.file_name() == "node_modules"
             {

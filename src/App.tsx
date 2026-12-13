@@ -103,6 +103,8 @@ import {managedSkillEnabled,managedSkillSourceLabel} from '@/lib/managed-skill-f
 import {createFilterSession,filterContext,useViewFilters} from '@/lib/filter-session';
 
 import {useLocalDirectories} from '@/hooks/use-local-directories';
+import { SharedInstalls, useSharedReviews } from "@/components/shared-installs";
+import { copyNotice, reviewedRows } from "@/lib/shared-installs";
 import {DirectoryLink} from '@/components/directory-link';
 import {SkillDirectoryMenu} from '@/components/skill-directory-menu';
 
@@ -374,8 +376,15 @@ function App() {
   const t = useCallback((chinese: string, english: string) => zh ? chinese : english, [zh]);
   const labels: Record<Page, string> = { installed: t("技能空间", "Skill Space"), discover: t("技能商店", "Skills Store"), agents: "Agents", workshop: t("创意工坊", "Workshop"), settings: t("设置", "Settings") };
   const filter = page === "agents" ? selectedAgent : agentFilter;
+  const [organize, setOrganize] = useState<{name:string|null; scope:string}|null>(null);
+  const scopeKey = inventoryKey(target);
+  const duplicateReview = useSharedReviews((page === "installed" || page === "agents") && inventoryContext.current === scopeKey ? inventory : null, target);
+  const reviewGroups = duplicateReview.groups;
+  const grouped = page === "installed" && !filter && !bulkSelectionMode;
+  const displayInventory = useMemo(() => inventory && grouped && reviewGroups.size
+    ? {...inventory, skills:reviewedRows(inventory.skills, reviewGroups)} : inventory, [inventory, grouped, reviewGroups]);
   const deferredQuery = useDeferredValue(query);
-  const filteredRows = useMemo(() => page === "agents" && !selectedAgent ? [] : visibleSkills(inventory, deferredQuery, filter), [inventory, deferredQuery, filter, page, selectedAgent]);
+  const filteredRows = useMemo(() => page === "agents" && !selectedAgent ? [] : visibleSkills(displayInventory, deferredQuery, filter), [displayInventory, deferredQuery, filter, page, selectedAgent]);
   const dshAgentView=page==='agents'&&selectedAgent==='deepseek-harness';
   const dshNativeInventory=useMemo(()=>inventory?{...inventory,skills:dshDiscoveredSkills(inventory)}:null,[inventory]);
   const dshVisibleRows=useMemo(()=>dshAgentView?filterDshSkills(visibleSkills(dshNativeInventory,deferredQuery,'deepseek-harness'),dshFileFilter,dshPresetFilter):[],[dshAgentView,dshNativeInventory,deferredQuery,dshFileFilter,dshPresetFilter]);
@@ -386,7 +395,7 @@ function App() {
   const dshNativeBatch = activeSkillAgent === "deepseek-harness";
   const codexNative = activeSkillAgent === "codex";
   const hermesNative = activeSkillAgent === "hermes-agent";
-  const allRows=useMemo(()=>page==="agents"&&!selectedAgent?[]:dshAgentView?visibleSkills(dshNativeInventory,"",selectedAgent):visibleSkills(inventory,"",filter),[page,selectedAgent,dshAgentView,dshNativeInventory,inventory,filter]);
+  const allRows=useMemo(()=>page==="agents"&&!selectedAgent?[]:dshAgentView?visibleSkills(dshNativeInventory,"",selectedAgent):visibleSkills(displayInventory,"",filter),[page,selectedAgent,dshAgentView,dshNativeInventory,displayInventory,filter]);
   const sourceRows=useMemo(()=>dshAgentView?filterDshSkills(allRows,dshFileFilter,dshPresetFilter):allRows,[dshAgentView,allRows,dshFileFilter,dshPresetFilter]);
   const sourceOptions=useMemo(()=>{
     const choices=new Map<string,{value:string;label:string}>();
@@ -1256,9 +1265,13 @@ function App() {
     const update = !builtIn && matchesUpdate(skill, checkedUpdate, bySource) ? checkedUpdate : undefined;
     const updateable = !builtIn && !native && canUpdate(inventory?.skills ?? [], [skill.name]);
     const sourceLabel = builtIn ? builtIn.publisher : skillSourceLabel(skill,zh,activeSkillAgent??undefined);
-    const skillAgents = detectedSkillAgents(skill, catalog);
+    const review = reviewGroups.get(skill.name);
+    const combined = grouped && review?.state === "ready" && review.locations[0]?.path === skill.path;
+    const skillAgents = detectedSkillAgents(combined ? {...skill, agents:review.locations.flatMap(item => item.agents)} : skill, catalog);
     const agents = [...skillAgents].sort((a, b) => Number(isVisible(b)) - Number(isVisible(a)));
-    const duplicateNotice = ambiguous.has(skill.name) ? sameNameNotice(dshNativeBatch?nativeSourceSkills:inventory?.skills??[], skill.name, zh, activeSkillAgent) : null;
+    const duplicateNotice = !ambiguous.has(skill.name) ? null
+      : dshNativeBatch || activeSkillAgent === "pi" && inventory?.skills.some(s => s.name === skill.name && s.piState?.reason === "shadowed") ? sameNameNotice(dshNativeBatch ? nativeSourceSkills : inventory?.skills ?? [], skill.name, zh, activeSkillAgent)
+      : review ? copyNotice(review, zh) : duplicateReview.failed ? t("未能比对副本，可在详情中重试。", "Could not compare copies. Retry in details.") : null;
     const cardAgentState = skillAgentState(skill,activeSkillAgent);
     const cardHermesState = cardAgentState.hermes;
     const dshNotice = cardAgentState.dsh ? dshSkillNotice(cardAgentState.dsh,zh) : null;
@@ -1287,12 +1300,12 @@ function App() {
           {cardAgentState.codex&&<SkillInvocationStatus automatic={cardAgentState.codex.allowImplicitInvocation} zh={zh}/>}
           {cardAgentState.dsh&&<DshPolicyChannels state={cardAgentState.dsh} name={displayName} project={target.scope==='project'} disabled={busy} zh={zh} onChange={action=>void cardActions.current.changeDshPolicy([skill],action)}/>}
           {!builtIn && page !== "agents" && <div className="flex shrink-0 [&>*+*]:-ml-1.5">{agents.slice(0, 4).map((agent) => <Hint stable text={agent.name} disabled={busy} key={agent.id}><button type="button" aria-label={t(`查看 ${agent.name} 的技能`, `View ${agent.name} skills`)} disabled={busy} className="flex size-6 items-center justify-center rounded-full bg-card hover:z-10 focus-visible:z-10" onClick={() => cardActions.current.selectAgent(agent.id)}><AgentLogo name={agent.id} size={20} /></button></Hint>)}{agents.length > 4 && <Hint stable text={agents.slice(4).map((agent) => agent.name).join(", ")} focusable><span className="z-10 flex size-6 items-center justify-center rounded-full bg-muted text-[10px] font-medium">+{agents.length - 4}</span></Hint>}</div>}
-          <Tooltip><TooltipTrigger asChild>{!builtIn && !native ? <Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={canRemove(inventory?.skills ?? [], [skill.name], removalTargetAgents(skill, filter))} disabled={busy || !canRemove(inventory?.skills ?? [], [skill.name], removalTargetAgents(skill, filter))} aria-label={`${t("卸载", "Uninstall")} ${displayName}`} onClick={() => cardActions.current.prepare("remove", [skill.name], removalTargetAgents(skill, filter))}><Trash2Icon aria-hidden="true" /></Button> : <Button type="button" variant="ghost" size="icon-sm" data-preserve-appearance={true} disabled={busy} aria-label={`${t("打开目录", "Open folder")} ${displayName}`} onClick={()=>void cardActions.current.openDirectory(skill.path)}><FolderOpenIcon aria-hidden="true" /></Button>}</TooltipTrigger><TooltipContent>{!builtIn && !native?t("卸载","Uninstall"):t("打开目录","Open folder")}</TooltipContent></Tooltip>
+          {combined ? <Hint stable text={t("整理重复技能","Consolidate duplicate skills")} disabled={busy}><Button size="sm" variant="ghost" disabled={busy} onClick={() => setOrganize({name:skill.name, scope:scopeKey})}>{t(`${review.locations.length} 份安装`, `${review.locations.length} copies`)}</Button></Hint> : <Tooltip><TooltipTrigger asChild>{!builtIn && !native ? <Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={canRemove(inventory?.skills ?? [], [skill.name], removalTargetAgents(skill, filter))} disabled={busy || !canRemove(inventory?.skills ?? [], [skill.name], removalTargetAgents(skill, filter))} aria-label={`${t("卸载", "Uninstall")} ${displayName}`} onClick={() => cardActions.current.prepare("remove", [skill.name], removalTargetAgents(skill, filter))}><Trash2Icon aria-hidden="true" /></Button> : <Button type="button" variant="ghost" size="icon-sm" data-preserve-appearance={true} disabled={busy} aria-label={`${t("打开目录", "Open folder")} ${displayName}`} onClick={()=>void cardActions.current.openDirectory(skill.path)}><FolderOpenIcon aria-hidden="true" /></Button>}</TooltipTrigger><TooltipContent>{!builtIn && !native?t("卸载","Uninstall"):t("打开目录","Open folder")}</TooltipContent></Tooltip>}
           {native && canAgentSkillAction(skill,activeSkillAgent,"dsh-trash") && <Hint stable text={t("卸载","Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={true} disabled={busy} aria-label={`${t("卸载","Uninstall")} ${displayName}`} onClick={()=>void cardActions.current.prepareDshRemoval(skill)}><Trash2Icon aria-hidden="true"/></Button></Hint>}
           {native && canAgentSkillAction(skill,activeSkillAgent,"pi-trash") && <Hint stable text={t("卸载", "Uninstall")} disabled={busy}><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" data-preserve-appearance={true} disabled={busy} aria-label={`${t("卸载", "Uninstall")} ${displayName}`} onClick={()=>void cardActions.current.preparePiRemoval(skill)}><Trash2Icon aria-hidden="true" /></Button></Hint>}
 </InventoryCardFooter>
     </InventoryCard>;
-  }, [activeSkillAgent, ambiguous, builtin.checks, builtinActionBusy, bulkSelectionMode, busy, bySource,
+  }, [activeSkillAgent, ambiguous, grouped, reviewGroups, duplicateReview.failed, scopeKey, builtin.checks, builtinActionBusy, bulkSelectionMode, busy, bySource,
     canSelectSkill, canSetPiInvocation, catalog, codex.snapshot, codexNative, dshNativeBatch, filter,
     hermesSettings, inventory, isVisible, nativeSourceSkills, page, piSettings, t, target.scope, updatesBySkill, zh]);
 
@@ -1363,6 +1376,9 @@ function App() {
               exists: true,
               annotation: item.state === "piActive" ? t("Pi · 当前生效", "Pi · Active") : item.state === "piShadowed" ? t("Pi · 被覆盖", "Pi · Overridden") : item.state === "piDisabled" ? t("Pi · 已停用", "Pi · Disabled") : item.state === "piUnknown" ? "Pi" : undefined,
             }))} home={home} zh={zh} disabled={busy} onOpen={path => void openDirectory(path)} /> : <DirectoryLink path={builtinDetail?.directory ?? detailDeclaredPath ?? detail.path} home={home} zh={zh} onOpen={path => void openDirectory(path)} />}
+            {detailPaths.length > 1 && !builtinDetail && !dshNativeBatch && <Button variant="outline" size="sm" disabled={busy} onClick={() => setOrganize({name:detail.name, scope:scopeKey})}>
+              {reviewGroups.get(detail.name)?.state === "different" ? t("查看副本差异","Compare copies") : t(`管理 ${detailPaths.length} 份安装`, `Manage ${detailPaths.length} installations`)}
+            </Button>}
           </SkillMetadataField>
           {detailConfiguredDirectory && <SkillMetadataField label={t("附加技能目录", "Additional skill directories")}>
             <DirectoryLink path={detailConfiguredDirectory} home={home} zh={zh} onOpen={path => void openDirectory(path)} />
@@ -1412,6 +1428,7 @@ function App() {
             {hasCliSkills&&<InventoryToolbarCheckUpdates label={bySource ? t("检查此来源", "Check source") : t("检查更新", "Check updates")} scope={bySource ? activeSource?.label : undefined} checking={checkingUpdates} disabled={busy || checkingUpdates || loading || !inventory || checkIds?.length === 0} onClick={() => void checkUpdates()} />}
             <InventoryToolbarBatchSelect label={t("批量选择", "Select multiple")} cancelLabel={t("取消选择", "Cancel selection")} selecting={bulkSelectionMode} disabled={busy || loading || !rows.some(canSelectSkill)} onClick={() => { setBulkSelectionMode(!bulkSelectionMode); setSelected([]); }} />
             <ActionMenu fitContent={page === "installed" || target.scope === "project"} label={t("更多技能操作", "More skill actions")} disabled={busy || loading} groups={[
+              page === "installed" && ambiguous.size > 0 ? [{label:t("整理重复技能", "Consolidate duplicate skills"), icon:<FolderOpenIcon aria-hidden="true" />, run:() => setOrganize({name:null, scope:scopeKey})}] : [],
               showSkillAuthoringActions ? [{label:t("技能测试", "Test skill"),run:() => startUse(),disabled:!inventory,icon:<TerminalIcon aria-hidden="true" />}] : [],
               [...(showSkillAuthoringActions && page === "installed" ? [{label:t("创建技能", "Create skill"),run:startCreation,icon:<FilePlusIcon aria-hidden="true" />}] : []),...(target.scope === "project" ? [{label:t("项目导入", "Project import"),run:startDependencies,icon:<PackagePlusIcon aria-hidden="true" />},{label:t("重新安装", "Reinstall"),run:startRestore,icon:<RotateCcwIcon aria-hidden="true" />}] : [])],
             ]} />
@@ -1454,6 +1471,15 @@ function App() {
       </Suspense>
     </div></main></SidebarInset>
     {projectEditor && <ProjectEditor project={projectEditor} projects={preferences.projects} home={home} zh={zh} busy={saving} onSave={saveProject} onClose={() => setProjectEditor(null)} />}
+    {organize && organize.scope === scopeKey && <SharedInstalls name={organize.name} target={target} review={duplicateReview}
+      agents={catalog} home={home} zh={zh} onDirectory={path => void openDirectory(path)} onClose={() => setOrganize(null)}
+      onChanged={async () => {
+        setDetail(null);
+        setSelected([]);
+        setBulkSelectionMode(false);
+        acceptInventoryMutation();
+        await refresh(target);
+      }} />}
     <Modal bodyStep={dependencyFlow?.step} busy={busy || useBusy} title={t("项目导入", "Project import")} description={t("查找项目依赖中提供的技能，选择智能体后安装。", "Find skills provided by project dependencies, then choose Agents to install them.")} open={!!dependencyFlow} onClose={closeProjectFlow}>{dependencyFlow && <div className="flex min-w-0 flex-col gap-5 text-sm">
       <StepIndicator steps={zh ? ["检查技能", "选择智能体", "确认", "结果"] : ["Skills", "Agents", "Review", "Result"]} current={dependencyFlow.step} />
       <p className="break-all font-mono text-xs text-muted-foreground">{displayPath(dependencyFlow.target.projectPath ?? "")}</p>

@@ -2059,7 +2059,7 @@ fn changed_preview_is_rejected_before_installation() {
         .contains("changed since preview"));
     assert!(!fixture.0.join(".agents/skills").exists());
 }
-static TEST_SERIAL: Mutex<()> = Mutex::new(());
+pub(super) static TEST_SERIAL: Mutex<()> = Mutex::new(());
 
 #[test]
 fn source_directory_links_require_an_existing_recorded_local_directory() {

@@ -482,7 +482,7 @@ pub async fn upstream_skill_sync_targets(
 }
 
 // Reuse bounded directory rules; never follow internal links or copy generated dependency trees.
-fn copy_directory(source: &Path, target: &Path) -> Result<(), String> {
+pub(super) fn copy_directory(source: &Path, target: &Path) -> Result<(), String> {
     fs::create_dir(target).map_err(|e| e.to_string())?;
     if source.is_file() {
         fs::copy(source, target.join("SKILL.md")).map_err(|e| e.to_string())?;
@@ -1276,16 +1276,25 @@ pub(super) fn update_args(
         .collect();
     let source = originals.iter().find_map(|skill| skill.install_source.clone())
         .ok_or("Original update source is missing.")?;
+    // A retained copy-mode lock must not turn linked consumers back into copies.
+    // Only the physical shared folder is an update target for these associations.
+    let canonical = op.target.directory(&engine.home)?.join(".agents/skills")
+        .join(restoration::folder_name(name));
+    let shared = canonical.symlink_metadata().is_ok_and(|m| m.is_dir() && !m.is_symlink())
+        .then(|| dunce::canonicalize(&canonical).ok()).flatten();
     let mut agents: Vec<_> = originals
         .iter()
-        .flat_map(|s| s.cli_agents.iter())
-        .filter(|id| {
+        .flat_map(|s| {
+            let physical = s.shared && shared.as_deref() == Some(Path::new(&s.path));
+            s.cli_agents.iter().map(move |id| (id, physical))
+        })
+        .filter(|(id, _)| {
             !relations
                 .iter()
                 .any(|r| r.target == op.target && r.name == *name && r.agents.contains(id))
         })
-        .map(|id| {
-            if inventory.agents.iter().any(|a| &a.id == id && a.shared_directory) {
+        .map(|(id, physical)| {
+            if physical || inventory.agents.iter().any(|a| &a.id == id && a.shared_directory) {
                 "universal".to_owned()
             } else {
                 id.clone()
