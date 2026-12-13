@@ -13,6 +13,12 @@
   min-height: 0;
 }
 
+/* The embedded detail keeps the host's reading width. */
+.dsh-skills-surface .skill-detail-page {
+  max-width: 56rem;
+  margin-inline: auto;
+}
+
 /* Keep dialogs inside the plugin pane, including narrow DSH windows. The
    portal sits outside the inventory scroller so its content is not clipped. */
 .dsh-skills-overlay-host {

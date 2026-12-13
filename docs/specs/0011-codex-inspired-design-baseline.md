@@ -8,13 +8,19 @@ Apply the approved visual language to the existing store, skill inventories, glo
 
 Existing data, Agent brands and explicit user appearance selections are preserved. Codex is a new local palette; new/missing appearance values default to Codex and the system font. Other palettes and font/size/mode selectors remain available. Shared geometry and elevation are independent of imported palette colors. This changes appearance defaults, not the preference schema or installation behavior.
 
+## 自适应页面宽度（2026-12-13）
+
+- 用户在技能空间、商店、Agent 插件、工坊与设置之间切换，打开子页面或详情再返回时，同一窗口和侧栏状态下的页面左右边界保持一致。标题、选项卡、工具栏、内容和分页共用[桌面页面宽度规范](../design/ui-system.md#desktop-page-width)。
+- 窗口缩放、全屏或收起侧栏后，按剩余空间重排卡片、详情元数据、Agent 设置和主题预览。默认字号、侧栏展开时，960、1280、1920、2560px 窗口的技能网格应分别显示 2、3、5、7 列。加载、空态和读取失败使用同一外框，重试和返回保持原有行为。
+- 宽屏下正文与对话保留适合阅读的行宽，源码、差异、表格和文件面板可用满所在区域。窄窗下工具栏优先收起次要操作的文字。仍放不下时仅工具栏可横向滚动，筛选与操作不重叠，卡片焦点边框可见。保留分页偏好、侧栏、弹窗和 DSH 宿主布局。
+
 ## Implementation
 
 - `src/lib/theme-presets.json`: additive Codex palette matching the approved neutral light/dark sample.
 - `src/lib/appearance.ts` and native appearance validation/defaults: select/apply/persist the new palette, retain explicit saved choices, and leave shared geometry/elevation in CSS.
 - `src/components/ui/`: centralized pill actions/navigation, input surfaces/focus, quiet cards, menu elevation, blue/accent switches, and rounded dialog surfaces. Radix interfaces and behavioral props are retained.
 - `src/components/modal.tsx`: shared padding and same-surface header/actions; one body scroll region and existing close/pending/focus behavior.
-- `src/index.css`, `src/App.tsx` and existing page owners: common wide inventory/store measure, narrower settings/details, metadata grouping, readable Markdown and matched inventory/loading spacing.
+- `src/index.css`, `src/App.tsx` and existing page owners: one fluid desktop page frame, responsive metadata and card grids, local reading widths and matched loading spacing.
 - `docs/design/ui-system.md`: active design authority. The standalone `design-preview.html` remains a reference with in-memory sample data, not a production navigation entry.
 
 No new runtime dependency, lifecycle backend or generic UI framework is introduced. No commit or push is included.
