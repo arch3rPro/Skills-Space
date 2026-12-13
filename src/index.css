@@ -173,8 +173,8 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 
 /* Approved Codex-inspired page composition; native titlebar safety rules stay below. */
-.app-page { max-width: 78rem; padding: 1rem 3rem 3rem; }
-.app-page-wide { max-width: 92.5rem; }
+.desktop-content > .app-content { scrollbar-gutter: stable; }
+.app-page { container: page / inline-size; padding: 1rem clamp(1.5rem, 3%, 4rem) 3rem; }
 .app-page :where(h1) { font-size: 1.75rem; font-weight: 500; line-height: 1.3; letter-spacing: -.035em; }
 .page-heading { margin-bottom: 2rem; }
 .skill-detail-metadata { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem 2rem; padding-bottom: 1.75rem; border-bottom: 1px solid var(--border); }
@@ -183,8 +183,12 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .skill-detail-metadata [data-slot="directory-link"] { gap: .75rem; line-height: 1.25rem; padding-block: 0; vertical-align: top; }
 .skill-detail-metadata [data-slot="directory-link"] > svg { color: var(--muted-foreground); }
 .skill-detail-metadata > div { min-width: 0; }
-@media (max-width: 1150px) { .app-page { padding-inline: 2rem; } }
-@media (max-width: 760px) { .app-page { padding-inline: 1.5rem; } }
+@container page (width < 46rem) {
+    .skill-detail-metadata { grid-template-columns: minmax(0,1fr); }
+}
+@container page (min-width: 72rem) {
+    .skill-detail-metadata { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
 
 /* Page tabs and option controls have distinct visual roles. */
 .page-tabs { max-width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; flex-shrink: 0; }
@@ -204,6 +208,11 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 @container skill-inventory (min-width: 1160px) {
     .skill-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+/* Five 18rem cards plus four gaps. The embedded DSH grid keeps its four-column limit. */
+@container skill-inventory (min-width: 94rem) {
+    .app-page .skill-grid { grid-template-columns: repeat(auto-fill,minmax(18rem,1fr)); }
+}
+.plugin-directory-grid { grid-template-columns: repeat(auto-fill,minmax(min(100%,22rem),1fr)); }
 
 .agent-picker > label { content-visibility: auto; contain-intrinsic-size: auto 56px; }
 
@@ -239,6 +248,7 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 
 /* Compact inventory and settings surfaces retain the active palette and type scale. */
 
+.settings-page :is([data-slot="input"], [data-slot="textarea"]) { max-inline-size: 56rem; }
 .settings-fields { gap: 0; }
 .settings-fields > [data-slot="field"] { padding-block: 1rem; align-items: center; justify-content: space-between; gap: 1.5rem; }
 .agent-management { container: agent-management / inline-size; }
@@ -255,6 +265,12 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 @container agent-management (max-width: 700px) {
     .agent-management-list { grid-template-columns: minmax(0,1fr); }
     .agent-management-toolbar { flex-wrap: wrap; }
+}
+@container agent-management (min-width: 68rem) {
+    .agent-management-list { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@container agent-management (min-width: 90rem) {
+    .agent-management-list { grid-template-columns: repeat(4,minmax(0,1fr)); }
 }
 @container field-group (max-width: 540px) {
     .settings-fields > [data-slot="field"] { align-items: flex-start; flex-direction: column; gap: .75rem; }
@@ -284,6 +300,9 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
     .subtle-scrollbar { scrollbar-width: auto; }
 }
 /* Card grids scroll in both WebKit and Chromium without different native scrollbar tracks. */
+/* Keep the focus ring inside the scroller without indenting the cards and pagination. */
+.app-page > .store-page { overflow: visible; }
+.app-page .inventory-card-scrollbar { margin-inline: -.25rem; }
 .inventory-card-scrollbar { scrollbar-width: none; }
 .inventory-card-scrollbar::-webkit-scrollbar { display: none; }
 .inventory-card-scrollbar:has(> .inventory-pagination) {
@@ -300,16 +319,14 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .appearance-settings .settings-fields > [data-slot="field"] { padding-block: .75rem; }
 .appearance-theme-group { display: grid; grid-template-columns: 8rem minmax(0,1fr); gap: 1.5rem; padding-block: .75rem; }
 .appearance-theme-group > span { padding-top: .25rem; }
-.theme-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.theme-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr)); }
 @container appearance (max-width: 720px) {
     .appearance-theme-group { grid-template-columns: 1fr; gap: 1rem; padding-block: .75rem; }
-}
-@container appearance (max-width: 520px) {
-    .theme-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 
 
 /* Protect input/filter/primary widths; compact only secondary action labels. */
+.inventory-page .toolbar-search { width: 14rem; flex: none; }
 .inventory-toolbar-frame { height: calc(2rem + 4px); }
 .layout-toolbar { min-width: 0; min-height: 2rem; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; padding-block: 2px; scrollbar-width: thin; }
 .responsive-toolbar:not([data-compact="0"]) [data-toolbar-priority="1"],
@@ -347,6 +364,7 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 
 /* Markdown uses the same theme and page scroll; only wide tables/code scroll sideways. */
 .skill-markdown { min-width: 0; color: var(--foreground); font-size: .875rem; line-height: 1.85; overflow-wrap: anywhere; }
+.app-page .skill-markdown > :is(p,ul,ol,blockquote,h1,h2,h3,h4,h5,h6) { max-inline-size: 56rem; }
 /* Conversation replies follow the app’s type scale; document views retain their reading scale. */
 .workshop-chat-page { -webkit-font-smoothing: antialiased; }
 .workshop-chat-header {
@@ -597,6 +615,6 @@ body[data-design-preview] {
 :is(.filter-trigger, .choice-fit) [data-slot="filter-sizer"] > span { grid-area: 1 / 1; white-space: nowrap; }
 
 /* These pages keep their navigation visible while their lists scroll. */
-.app-page:has(> :is(.store-page, .inventory-page, .workshop-conversations-page)) { height: 100%; display: flex; flex-direction: column; padding-bottom: 1rem; }
+.app-page:has(> :is(.store-page, .inventory-page, .workshop-conversations-page, .workshop-chat-page)) { height: 100%; display: flex; flex-direction: column; padding-bottom: 1rem; }
 
 .app-page:has(> .inventory-page) > .page-heading { flex-shrink: 0; }

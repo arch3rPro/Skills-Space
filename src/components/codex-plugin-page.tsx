@@ -62,7 +62,7 @@ export function CodexPluginPage({checkingUpdates=false,onOpenDirectory,plugin,ch
     [t('插件市场','Marketplace'),plugin.marketplace],[t('来源','Source'),plugin.sourcePath?displayHomePath(plugin.sourcePath,home):null],
   ];
   const title = <h1 className="min-w-0 break-words text-2xl font-medium tracking-tight">{plugin.name}</h1>;
-  return <section className="mx-auto flex min-w-0 w-full max-w-4xl flex-col gap-6" aria-label={t('插件详情','Plugin details')}>
+  return <section className="flex w-full min-w-0 flex-col gap-6" aria-label={t('插件详情','Plugin details')}>
     <header className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex min-w-0 flex-1 basis-72 items-start gap-3">
         <BackButton disabled={disabled} label={t('返回','Back')} onClick={onBack}/>
@@ -76,7 +76,7 @@ export function CodexPluginPage({checkingUpdates=false,onOpenDirectory,plugin,ch
       </div>
     </header>
     {error&&<div className="flex flex-col items-start gap-3"><FlowError message={error} help={t('未能读取插件信息，请重试。','Could not read plugin information. Retry.')} zh={zh}/><Button variant="outline" disabled={disabled} onClick={()=>setRetry(value=>value+1)}>{t('重试','Retry')}</Button></div>}
-    {(details?.description||plugin.description)&&<p className="whitespace-pre-wrap break-words text-sm leading-6">{details?.description||plugin.description}</p>}
+    {(details?.description||plugin.description)&&<p className="max-w-4xl whitespace-pre-wrap break-words text-sm leading-6">{details?.description||plugin.description}</p>}
     {!!details?.examples.length&&<section aria-label={t('示例','Examples')} className="relative isolate overflow-hidden rounded-xl bg-muted p-6 sm:p-8">
       {plugin.icon&&failedIcon!==plugin.icon&&<img src={plugin.icon} alt="" width={640} height={240} aria-hidden="true" onError={()=>setFailedIcon(plugin.icon??null)} className="pointer-events-none absolute inset-0 -z-10 size-full scale-125 object-cover opacity-40 blur-3xl"/>}
       <div aria-hidden="true" onError={()=>setFailedIcon(plugin.icon??null)} className="pointer-events-none absolute inset-0 -z-10 bg-linear-to-br from-primary/15 via-transparent to-primary/20"/>

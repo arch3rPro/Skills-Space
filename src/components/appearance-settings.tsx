@@ -31,7 +31,7 @@ export function AppearanceSettings({ preferences, disabled, onChange }: { prefer
       <FieldLegend className="sr-only" variant="label">{t("配色主题", "Color theme")}</FieldLegend>
       <div className="appearance-theme-group">
       <span className="text-sm font-medium" aria-hidden="true">{t("配色主题", "Color theme")}</span>
-      <div className="theme-grid grid grid-cols-2 gap-3">
+      <div className="theme-grid grid gap-3">
         {themePresets.map(preset => {
           const colors = dark ? preset.dark : preset.light;
           const selected = preferences.colorTheme === preset.id;

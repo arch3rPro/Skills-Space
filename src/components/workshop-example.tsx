@@ -33,7 +33,7 @@ export function WorkshopExampleAnswers({original,revised,compare=false,running=f
     <h3 className="font-medium">{t('这次用的例子','Example used')}</h3>
     <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{original.input}</p>
     {original.expected&&<p className="whitespace-pre-wrap text-muted-foreground">{t('想检查的结果','Expected result')} · {original.expected}</p>}
-    <div className={compare?'grid min-w-0 gap-4 md:grid-cols-2':'grid min-w-0 gap-4'}>{answers.map(({label,model,output})=><section key={label} className="flex min-w-0 flex-col gap-2">
+    <div className={compare?'grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-4':'grid min-w-0 gap-4'}>{answers.map(({label,model,output})=><section key={label} className="flex min-w-0 flex-col gap-2">
       <h4 className="font-medium">{label}</h4>
       {model&&<span className="text-xs text-muted-foreground">{t('模型','Model')} · {model.provider?model.provider+' / ':''}{model.label}</span>}
       {output&&(/^(?:---\s|\s*<)/.test(output))?<pre className="whitespace-pre-wrap [overflow-wrap:anywhere]">{output}</pre>:output?<div className="min-w-0 overflow-x-auto"><SkillMarkdown content={output} zh={zh} allowRemoteImages={false} onOpenExternal={url=>void openUrl(url).catch(e=>notifyError(String(e),zh))}/></div>

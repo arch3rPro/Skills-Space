@@ -8,7 +8,7 @@ import { VersionValue, type VersionReadState } from '@/components/version-value'
 import { displayHomePath } from '@/lib/upstream';
 
 export function SkillDetail({ children }: { children: ReactNode }) {
-  return <section className="skill-detail-page mx-auto flex max-w-4xl flex-col gap-6">{children}</section>;
+  return <section className="skill-detail-page flex w-full min-w-0 flex-col gap-6">{children}</section>;
 }
 export function SkillDetailHeader({ title, description, backLabel, onBack, backDisabled, backRef, actions }: {
   title: string; description?: string; backLabel: string; onBack: () => void; backDisabled?: boolean; backRef?: Ref<HTMLButtonElement>; actions: ReactNode;
