@@ -855,7 +855,7 @@ export async function apply(ctx) {
             const target = await installationTarget(input);
             if (!target) return Response.json({ error: 'destination' }, { status: 409 });
             const result = action === 'preview' ? await managed.preview(input.source, target, request.signal, { includeInternal: input.includeInternal === true })
-              : await managed.install(input.token, input.names, target);
+              : await managed.install(input.token, input.names, target, input.rename);
             return Response.json(result);
           }
           const next = input.placement;

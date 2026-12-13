@@ -364,8 +364,8 @@ export function managedLifecycle(withFileLock) {
   }
   function installedEntry(plan, current, name) {
     const entry = current[name];
-    return Object.hasOwn(current, name) && (!plan.git || entry.commit === plan.git.commit
-      && entry.ref === plan.git.ref && (entry.skillName ?? name) === (plan.alias?.from ?? name)
+    return Object.hasOwn(current, name) && (entry.skillName ?? name) === (plan.alias?.from ?? name)
+      && (!plan.git || entry.commit === plan.git.commit && entry.ref === plan.git.ref
       && (!plan.entry?.skillPath || entry.skillPath === plan.entry.skillPath));
   }
   async function mutate(root, work) {
@@ -409,17 +409,18 @@ export function managedLifecycle(withFileLock) {
           const downloaded = await execute(process.execPath, [downloader, parsed.url, directory, packagePath], options);
           checkout = JSON.parse(downloaded.stdout).rootDir;
         } else {
-          const skills = published.filter(skill => (!parsed.skillFilter || parsed.skillFilter === skill.name) && (skill.internal !== true || includeInternal)).map(skill => ({ name: skill.name, description: skill.description, internal: skill.internal }));
+          const skills = published.filter(skill => (!parsed.skillFilter || parsed.skillFilter === (alias?.from ?? skill.name)) && (skill.internal !== true || includeInternal)).map(skill => ({ name: skill.name, description: skill.description, internal: skill.internal }));
           if (!skills.length) throw new InstallRejection('source');
           const names = new Set(skills.map(skill => skill.name));
           const hashes = new Map(published.map(skill => [skill.name, contentHashMap(new Map(skill.files.map(([path, hex]) => [path, Buffer.from(hex, 'hex')])))]));
+          const selections = new Map(published.map(skill => [skill.name, skill.selectionFingerprint]));
           const upstreamHashes = new Map(published.map(skill => [skill.name, skill.fingerprint]));
           const digests = new Map(published.map(skill => [skill.name, skill.digest]));
           const fileDetails = new Map(published.map(skill => [skill.name, new Map(skill.files.map(([path, hex]) => [path, createHash('sha256').update(Buffer.from(hex, 'hex')).digest('hex')]))]));
           const token = randomUUID();
           const contents = captureName && published.find(skill => skill.name === captureName)?.files;
           if (contents && (contents.length > 100 || contents.reduce((size, [, hex]) => size + hex.length / 2, 0) > 8 * 1024 * 1024)) throw new InstallRejection('diff-unavailable');
-          plans.set(token, { kind: 'install', source: parsed.url, alias, files: new Map(), hashes, upstreamHashes, digests, fileDetails, contents: contents ? new Map(contents.map(([path, hex]) => [path, Buffer.from(hex, 'hex')])) : null, target, names, expires: Date.now() + previewLifetime, website: true, download: false });
+          plans.set(token, { kind: 'install', source: parsed.url, alias, files: new Map(), hashes, selections, upstreamHashes, digests, fileDetails, contents: contents ? new Map(contents.map(([path, hex]) => [path, Buffer.from(hex, 'hex')])) : null, target, names, expires: Date.now() + previewLifetime, website: true, download: false });
           return { token, skills, skillFilter: null, warnings: [] };
         }
       }
@@ -442,6 +443,7 @@ export function managedLifecycle(withFileLock) {
       const names = new Set();
       const files = new Map();
       const hashes = new Map();
+      const selections = new Map();
       const sourceRevisions = new Map();
       const fileDetails = new Map();
       let contents = null;
@@ -461,7 +463,9 @@ export function managedLifecycle(withFileLock) {
         if (local) files.set(metadata.name, { path, revision: await reviewRevision(path, { name: metadata.name }) });
         const renamed = alias && await (await originalSkillHashes)(path, alias.to);
         const document = renamed && Buffer.from(renamed.content);
-        hashes.set(metadata.name, await contentHash(path, document));
+        const originalHash = await contentHash(path);
+        selections.set(metadata.name, originalHash);
+        hashes.set(metadata.name, document ? await contentHash(path, document) : originalHash);
         const recorded = checkRevisions?.get(metadata.name);
         if (/^[a-f\d]{40}$/i.test(recorded ?? '')) sourceRevisions.set(metadata.name, [await gitTreeHash(path)]);
         else if (/^[a-f\d]{64}$/i.test(recorded ?? '')) {
@@ -482,19 +486,26 @@ export function managedLifecycle(withFileLock) {
       for (const [key, plan] of plans) if (plan.expires <= now) plans.delete(key);
       if (plans.size >= 16) plans.delete(plans.keys().next().value);
       const token = randomUUID();
-      plans.set(token, { kind: 'install', source: parsed.type === 'well-known' ? parsed.url : source, git, alias, files, hashes, sourceRevisions, fileDetails, contents, sourceTree, sourceLockHashes, target, names, expires: now + previewLifetime, website: parsed.type === 'well-known', download: parsed.type === 'well-known' });
+      plans.set(token, { kind: 'install', source: parsed.type === 'well-known' ? parsed.url : source, git, alias, files, hashes, selections, sourceRevisions, fileDetails, contents, sourceTree, sourceLockHashes, target, names, expires: now + previewLifetime, website: parsed.type === 'well-known', download: parsed.type === 'well-known' });
       return { token, skills, skillFilter: parsed.skillFilter ?? null, warnings };
     } finally { await rm(directory, { recursive: true, force: true }); }
   }
-  async function install(token, names, target) {
-    const plan = plans.get(token);
+  async function install(token, names, target, rename) {
+    let plan = plans.get(token);
     if (plan?.kind !== 'install' || plan.expires <= Date.now() || JSON.stringify(plan.target) !== JSON.stringify(target)) throw new InstallRejection('preview-expired');
     if (!Array.isArray(names) || !names.length || names.length !== new Set(names).size || names.some(name => !plan.names.has(name))) throw new InstallRejection('selection');
+    if (rename !== undefined && (names.length !== 1 || !skillName(rename) || rename === names[0])) throw new InstallRejection('selection');
+    const alias = rename ? { from: names[0], to: rename } : null;
+    const installedNames = alias ? [alias.to] : names;
     const root = target.path ?? homedir();
     return mutate(root, async () => {
-      plans.delete(token);
       await checkTarget(root);
       const entries = await managedEntries(target.path);
+      for (const name of installedNames) {
+        if (Object.hasOwn(entries, name) || await fileInfo(join(root, '.agents/skills', name))) throw new InstallRejection('occupied');
+      }
+      // A collision has not consumed the preview. A submission that proceeds does.
+      plans.delete(token);
       for (const name of names) {
         const file = plan.files.get(name);
         if (file) {
@@ -503,36 +514,21 @@ export function managedLifecycle(withFileLock) {
           catch { throw new InstallRejection('preview-expired'); }
           if (current !== file.revision) throw new InstallRejection('preview-expired');
         }
-        if (Object.hasOwn(entries, name) || await fileInfo(join(root, '.agents/skills', name))) throw new InstallRejection('occupied');
       }
-      if (plan.website) {
-        const reviewDirectory = await mkdtemp(join(tmpdir(), 'dsh-skills-source-check-'));
-        try {
-          const options = { cwd: reviewDirectory, env: gitEnvironment(reviewDirectory), timeout: 60000, maxBuffer: 2 * 1024 * 1024 };
-          if (plan.download) {
-            const prepared = await execute(process.execPath, [downloader, plan.source, reviewDirectory, require.resolve('skills/package.json')], options);
-            const directory = JSON.parse(prepared.stdout).rootDir;
-            const discovered = await execute(process.execPath, [discover, directory, directory, 'true', '', require.resolve('skills/package.json')], options);
-            const { parse } = createRequire(require.resolve('skills/package.json'))('yaml');
-            const current = new Map();
-            for (const path of JSON.parse(discovered.stdout).paths) {
-              const content = await readFile(join(path, 'SKILL.md'), 'utf8');
-              const frontmatter = content.match(/^\uFEFF?---\s*\r?\n([\s\S]*?)\r?\n---(?:\s|$)/)?.[1];
-              const name = frontmatter && parse(frontmatter)?.name;
-              if (skillName(name)) current.set(name, await contentHash(path));
-            }
-            if (names.some(name => current.get(name) !== plan.hashes.get(name))) throw new InstallRejection('preview-expired');
-          } else {
-            const checked = await execute(process.execPath, [providerInspector, plan.source, '', '', '', require.resolve('skills/package.json')], options);
-            const published = JSON.parse(checked.stdout);
-            if (!Array.isArray(published)) throw new InstallRejection('preview-expired');
-            const current = new Map(published.map(skill => [skill.name, contentHashMap(new Map(skill.files.map(([path, hex]) => [path, Buffer.from(hex, 'hex')])))]));
-            if (names.some(name => current.get(name) !== plan.hashes.get(name))) throw new InstallRejection('preview-expired');
-          }
-        } finally { await rm(reviewDirectory, { recursive: true, force: true }); }
+      if (alias || plan.website) {
+        // Reuse the same source inspection and upstream document rewrite as updates.
+        // Compare published bytes by source name, then verify installed bytes by alias.
+        const checked = await preview(plan.source, target, AbortSignal.timeout(60000), { includeInternal: true, alias });
+        const current = plans.get(checked.token);
+        plans.delete(checked.token);
+        if (!current || current.git?.commit !== plan.git?.commit || current.download !== plan.download ||
+            names.some((name, index) => current.selections.get(installedNames[index]) !== plan.selections.get(name))) {
+          throw new InstallRejection('preview-expired');
+        }
+        plan = current;
       }
       const directory = await mkdtemp(join(tmpdir(), 'dsh-skills-install-'));
-      const args = installArgs(plan, names);
+      const args = installArgs(plan, installedNames);
       const env = { ...gitEnvironment(directory), XDG_STATE_HOME: process.env.XDG_STATE_HOME };
       let processFailed = false;
       try { await execute(process.execPath, args, { cwd: root, env, timeout: 120000, maxBuffer: 2 * 1024 * 1024 }); }
@@ -540,8 +536,8 @@ export function managedLifecycle(withFileLock) {
       finally { await rm(directory, { recursive: true, force: true }); }
       const installed = [];
       const current = await managedEntries(target.path);
-      for (const name of names) {
-        if (!plan.download && !installedEntry(plan, current, name)) continue;
+      for (const name of installedNames) {
+        if ((!plan.download || alias) && !installedEntry(plan, current, name)) continue;
         if ((await fileInfo(join(root, '.agents/skills', name, 'SKILL.md')))?.isFile()
           && await contentHash(join(root, '.agents/skills', name)).catch(() => null) === plan.hashes.get(name)) installed.push(name);
       }

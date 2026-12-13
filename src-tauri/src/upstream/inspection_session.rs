@@ -165,6 +165,7 @@ fn scan(
     internal: bool,
     parsed: ParsedSource,
     session: &Session,
+    alias: Option<(&str, &str)>,
 ) -> Result<Inspection, String> {
     let root = session.checkout.0.join("repo");
     let path = match parsed.subpath.as_deref() {
@@ -172,7 +173,7 @@ fn scan(
         None => root.clone(),
     };
     // Always scan bytes again: a matching commit never authorizes trusting altered local files.
-    inspect_directory(engine, source, internal, parsed, &root, &path)
+    inspect_directory(engine, source, internal, parsed, &root, &path, alias)
 }
 pub(super) fn inspect(
     engine: &Engine,
@@ -226,7 +227,7 @@ pub(super) fn inspect(
             },
         )
     };
-    let mut inspection = scan(engine, source, internal, parsed, &session)?;
+    let mut inspection = scan(engine, source, internal, parsed, &session, None)?;
     session.touched = Instant::now();
     let mut sessions = SESSIONS
         .lock()
@@ -248,8 +249,9 @@ pub(super) fn inspect(
 }
 pub(super) fn recheck(engine: &Engine, operation: &Operation) -> Result<Inspection, String> {
     let source = operation.source.as_deref().ok_or("Missing source.")?.trim();
+    let alias = operation.rename.as_deref().map(|name| (operation.skills[0].as_str(), name));
     let Some(id) = operation.inspection_session.as_deref() else {
-        return inspect_with_options(engine, source, operation.include_internal);
+        return inspect_for_install(engine, source, operation.include_internal, alias);
     };
     let session = take(engine, id)?;
     if session.source != source {
@@ -259,7 +261,7 @@ pub(super) fn recheck(engine: &Engine, operation: &Operation) -> Result<Inspecti
     let location = parsed_git_location(&parsed)?;
     refresh(engine, &session.checkout.0.join("repo"), &location)?;
     // Consumed on apply, including validation failure; Drop releases the checkout.
-    scan(engine, source, operation.include_internal, parsed, &session)
+    scan(engine, source, operation.include_internal, parsed, &session, alias)
 }
 
 #[tauri::command]
@@ -345,6 +347,7 @@ mod tests {
             skills: vec!["alpha".into(), "beta".into()],
             agents: vec!["codex".into(), "claude-code".into()],
             copy,
+            rename: None,
             update_selection: None,
             source_hashes: Some(
                 preview
@@ -436,6 +439,37 @@ mod tests {
                 }
         }
     }
+    #[test]
+    fn install_name_validates_the_original_selection_and_stale_preview() {
+        let (fixture, engine, url) = setup();
+        let preview = inspect(&engine, &url, false, None).unwrap();
+        let mut op = operation(&engine, &url, &preview, false, false);
+        op.rename = Some("team-alpha".into());
+        assert!(operation_args(&engine, &op).is_err());
+        op.skills = vec!["alpha".into()];
+        for invalid in ["", "alpha", "../other", r"team\alpha", "team/alpha", "--all", "A", ".", "..", "a--b"] {
+            op.rename = Some(invalid.into());
+            assert!(operation_args(&engine, &op).is_err(), "{invalid:?}");
+        }
+        op.rename = Some("team-alpha".into());
+        let repo = fixture.0.join("repo");
+        fs::write(repo.join("skills/alpha/new.txt"), "changed").unwrap();
+        commit(&engine, &repo);
+        assert!(apply(&engine, &op).err().unwrap().contains("changed since preview"));
+        assert!(!engine.home.join(".agents/skills").exists());
+        let checked = inspect(&engine, &url, false, None).unwrap();
+        op.inspection_session = checked.session_id;
+        op.source_hashes = Some(checked.skills.into_iter().map(|s| (s.name, s.selection_fingerprint)).collect());
+        let result = apply(&engine, &op).unwrap();
+        assert_eq!(result.items[0].status, "complete", "{}", result.logs);
+        assert_eq!(engine.lock(&op.target).unwrap()["skills"]["team-alpha"]["skillName"], "alpha");
+        assert!(engine.home.join(".agents/skills/team-alpha/new.txt").is_file());
+        assert!(fs::symlink_metadata(engine.home.join(".claude/skills/team-alpha")).unwrap().is_symlink());
+        assert!(!engine.home.join(".agents/skills/alpha").exists());
+        op.action = "remove".into();
+        assert!(operation_args(&engine, &op).is_err());
+    }
+
     #[test]
     fn batch_recheck_rejects_changed_selected_content_but_accepts_unrelated_commits() {
         for selected_changed in [false, true] {

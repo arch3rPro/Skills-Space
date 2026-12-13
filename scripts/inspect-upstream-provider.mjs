@@ -130,7 +130,8 @@ if(process.argv[3]==="--document") {
     // A file cannot also be the parent directory of another file.
     for(const [path] of files) for(const [other] of files) if(other.startsWith(path+"/")) throw new Error("Conflicting download file paths.");
     const hash=createHash("sha256");
-    for(const [path,bytes] of [...files].sort((a,b)=>a[0].localeCompare(b[0]))) hash.update(path).update(bytes);
+    // Bind preview to the published bytes, even when the installed document is renamed.
+    for(const [path,bytes] of [...skill.files].sort((a,b)=>a[0].localeCompare(b[0]))) hash.update(path).update(bytes);
     const selectionHash=hash.digest("hex");
     const fingerprint=contract.hash(files.filter(([path])=>!contract.excluded(path)).map(([path,content])=>({path,content})));
     result.push({sourceIdentifier:provider.getSourceIdentifier(source),name:alias ?? skill.installName,description:skill.description,content:alias ? contract.setFrontmatterName(skill.content,alias) : skill.content,

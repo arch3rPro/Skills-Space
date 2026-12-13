@@ -15,15 +15,7 @@ struct Download {
     selection_fingerprint: String,
     files: Vec<(String, String)>,
 }
-pub(super) fn inspect(
-    engine: &Engine,
-    source: &str,
-    url: &str,
-    include_internal: bool,
-) -> Result<Inspection, String> {
-    inspect_with_alias(engine, source, url, include_internal, None)
-}
-fn inspect_with_alias(
+pub(super) fn inspect_with_alias(
     engine: &Engine,
     source: &str,
     url: &str,
@@ -46,7 +38,7 @@ fn inspect_with_alias(
     let response: serde_json::Value =
         serde_json::from_str(&output.stdout).map_err(|e| e.to_string())?;
     if response["directDownload"] == true {
-        return super::downloads::inspect(engine, source, url, include_internal);
+        return super::downloads::inspect_with_alias(engine, source, url, include_internal, alias);
     }
     let downloads: Vec<Download> = serde_json::from_str(&output.stdout)
         .map_err(|e| format!("Incomplete provider preview: {e}"))?;
@@ -694,6 +686,20 @@ if(kind==='tgz') {
         assert!(!e.home.join(".agents/skills/fixture-skill").exists());
         assert!(e.lock(&global()).unwrap()["skills"]["fixture-skill"].is_null());
     }
+    #[test]
+    fn install_name_provider_verifies_published_content_and_renamed_document() {
+        let (_f, engine, project) = fixture();
+        let server = Server::new();
+        server.legacy("fixture-skill", false);
+        let mut op = confirmed(&engine, &server.url, project.clone(), &["fixture-skill"], true);
+        op.agents = vec!["codex".into()];
+        op.rename = Some("alternate".into());
+        let result = apply(&engine, &op).unwrap();
+        assert_eq!(result.items[0].status, "complete", "{}", result.logs);
+        assert_eq!(engine.lock(&project).unwrap()["skills"]["alternate"]["skillName"], "fixture-skill");
+        assert_eq!(check_updates(&engine, &project).unwrap()[0].status, "current");
+    }
+
     #[test]
     fn original_well_known_digest_update_and_removed_skill_requires_user_uninstall() {
         for project_scope in [false, true] {

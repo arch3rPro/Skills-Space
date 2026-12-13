@@ -1557,16 +1557,32 @@ fn inspect_with_options(
     source: &str,
     include_internal: bool,
 ) -> Result<Inspection, String> {
+    inspect_for_install(engine, source, include_internal, None)
+}
+fn inspect_for_install(
+    engine: &Engine,
+    source: &str,
+    include_internal: bool,
+    alias: Option<(&str, &str)>,
+) -> Result<Inspection, String> {
     let source = source.trim();
     if source.is_empty() || source.starts_with('-') {
         return Err("Enter a skill source.".into());
     }
     let parsed = parsed_source(engine, source)?;
-    if parsed.source_type == "download" {
-        return downloads::inspect(engine, source, &parsed.url, include_internal);
-    }
-    if parsed.source_type == "well-known" {
-        let mut inspection = provider::inspect(engine, source, &parsed.url, include_internal)?;
+    if matches!(parsed.source_type.as_str(), "download" | "well-known") {
+        let mut inspection = if parsed.source_type == "download" {
+            downloads::inspect_with_alias(engine, source, &parsed.url, include_internal, alias)?
+        } else {
+            provider::inspect_with_alias(engine, source, &parsed.url, include_internal, alias)?
+        };
+        // Provider snapshots use installed names. Review still selects the source name.
+        if let Some((original, installed)) = alias {
+            inspection.skills.retain(|skill| skill.name == installed);
+            for skill in &mut inspection.skills {
+                skill.name = original.into();
+            }
+        }
         if let Some(filter) = parsed.skill_filter {
             inspection.skills.retain(|s| s.name.eq_ignore_ascii_case(&filter));
             if inspection.skills.len() != 1 {
@@ -1593,7 +1609,7 @@ fn inspect_with_options(
     } else {
         base.clone()
     };
-    inspect_directory(engine, source, include_internal, parsed, &base, &path)
+    inspect_directory(engine, source, include_internal, parsed, &base, &path, alias)
 }
 fn inspect_directory(
     engine: &Engine,
@@ -1602,6 +1618,7 @@ fn inspect_directory(
     parsed: ParsedSource,
     base: &Path,
     path: &Path,
+    alias: Option<(&str, &str)>,
 ) -> Result<Inspection, String> {
     engine.report_installation("checking", 0, 0);
     let path = dunce::canonicalize(path).map_err(|e| e.to_string())?;
@@ -1666,6 +1683,12 @@ fn inspect_directory(
         ));
     }
     for skill in &mut skills {
+        if let Some((_, installed)) = alias.filter(|(original, _)| skill.name == *original) {
+            // Keep the original selection fingerprint independent of the rewritten SKILL.md.
+            let (signature, hash) = renamed_document(engine, Path::new(&skill.path), installed, skill.signature.as_deref())?;
+            skill.signature = Some(signature);
+            skill.fingerprint = Some(hash);
+        }
         skill.path = relative_path_text(
             Path::new(&skill.path)
                 .strip_prefix(&path)
@@ -1700,6 +1723,8 @@ pub struct Operation {
     #[serde(default)]
     source_hashes: Option<BTreeMap<String, Option<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    rename: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     update_selection: Option<BTreeMap<String, update_scope::Selection>>,
     #[serde(default)]
     include_internal: bool,
@@ -1719,11 +1744,28 @@ fn explicit_skill_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
+fn validate_install_name(operation: &Operation) -> Result<(), String> {
+    let Some(name) = &operation.rename else { return Ok(()) };
+    if operation.action != "add" || operation.sync_origin.is_some() || operation.skills.len() != 1
+        || operation.skills[0] == *name || !restoration::safe_name(name)
+        || restoration::folder_name(name) != *name
+    {
+        return Err("Choose a valid installation name for one source skill.".into());
+    }
+    if operation.agents.iter().any(|id| id == dsh::ID)
+        && (name.len() > 64 || name.contains(['.', '_']))
+    {
+        return Err("Invalid DSH installation name.".into());
+    }
+    Ok(())
+}
+
 fn operation_args(engine: &Engine, operation: &Operation) -> Result<Vec<String>, String> {
     operation_args_with_agents(engine, operation, None)
 }
 fn operation_args_with_agents(engine: &Engine, operation: &Operation, agents: Option<&[Agent]>) -> Result<Vec<String>, String> {
     operation.target.directory(&engine.home)?;
+    validate_install_name(operation)?;
     if operation.skills.is_empty()
         || operation.skills.iter().any(|name| !explicit_skill_name(name))
     {
@@ -1774,6 +1816,9 @@ fn operation_args_with_agents(engine: &Engine, operation: &Operation, agents: Op
             args.push("--skill".into());
         }
         args.extend(operation.skills.clone());
+        if let Some(name) = &operation.rename {
+            args.extend(["--rename".into(), name.clone()]);
+        }
         args.push("--agent".into());
         args.extend(operation.agents.clone());
     }
@@ -2241,6 +2286,9 @@ fn apply(engine: &Engine, operation: &Operation) -> Result<OperationResult, Stri
     Ok(result)
 }
 fn apply_dispatch(engine: &Engine, operation: &Operation) -> Result<OperationResult, String> {
+    if operation.sync_origin.is_some() || operation.action != "add" {
+        validate_install_name(operation)?;
+    }
     if operation.update_selection.is_some() {
         return apply_unlocked(engine, operation, None);
     }
@@ -2304,6 +2352,75 @@ fn apply_dispatch(engine: &Engine, operation: &Operation) -> Result<OperationRes
     }
     apply_unlocked(engine, operation, Some(initial_sync))
 }
+// A name owns one lock entry across Agents in a scope. Only the original
+// source may reuse that entry for an ordinary reinstall.
+fn check_install_destination(
+    engine: &Engine,
+    operation: &Operation,
+    inventory: &Inventory,
+    lock: &serde_json::Value,
+    source: &ParsedSource,
+) -> Result<(), String> {
+    if operation.skills.len() != 1 || operation.sync_origin.is_some() {
+        return Ok(());
+    }
+    let original = &operation.skills[0];
+    let name = operation.rename.as_ref().unwrap_or(original);
+    let folder = restoration::folder_name(name);
+    let entry = &lock["skills"][name];
+    let occupied = "install-name-occupied";
+    if !entry.is_null() {
+        if operation.rename.is_some() || entry["skillName"].as_str().is_some_and(|s| s != original) {
+            return Err(occupied.into());
+        }
+        if let Some(origin) = update_scope::origin(&operation.target, name, entry) {
+            let same = if origin.kind == "local" && source.source_type == "local" {
+                let current = source.local_path.as_deref().unwrap_or(&source.url);
+                Path::new(&origin.address) == Path::new(current)
+                    || dunce::canonicalize(&origin.address).is_ok_and(|path| dunce::canonicalize(current).is_ok_and(|other| other == path))
+            } else {
+                origin.address.trim_end_matches('/').trim_end_matches(".git")
+                    == source.url.trim_end_matches('/').trim_end_matches(".git")
+            };
+            if !same {
+                return Err(occupied.into());
+            }
+        } else if entry["sourceType"] == "download" && entry["sourceUrl"] != source.url {
+            return Err(occupied.into());
+        }
+    }
+    if lock["skills"].as_object().is_some_and(|entries| entries.keys()
+        .any(|key| key != name && restoration::folder_name(key) == folder))
+    {
+        return Err(occupied.into());
+    }
+    if operation.rename.is_none() {
+        return Ok(());
+    }
+    if inventory.skills.iter().any(|skill| skill.name == *name) {
+        return Err(occupied.into());
+    }
+    let mut paths = std::collections::BTreeSet::new();
+    for agent in inventory.agents.iter().filter(|agent| operation.agents.contains(&agent.id)) {
+        if agent.id == "eve" {
+            paths.extend(eve::paths(operation, &engine.home, name)?);
+        } else {
+            paths.insert(Path::new(&agent.path).join(name));
+        }
+    }
+    if !operation.copy && paths.len() > 1 && operation.agents.iter().any(|agent| agent != "eve") {
+        paths.insert(operation.target.directory(&engine.home)?.join(".agents/skills").join(name));
+    }
+    for path in paths {
+        match fs::symlink_metadata(path) {
+            Ok(_) => return Err(occupied.into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(())
+}
+
 fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Inventory>) -> Result<OperationResult, String> {
     let initial_observed = match initial {
         Some(inventory) => inventory,
@@ -2388,17 +2505,16 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
     let mut expected_downloads = BTreeMap::new();
     let mut direct_downloads = BTreeMap::new();
     let mut provider_digests = BTreeMap::new();
-    let plugin_lock_expected = operation.action == "add"
-        && operation.target.scope == "global"
-        && parsed_source(
-            engine,
-            operation.source.as_deref().ok_or("Missing source.")?,
-        )?
-        .owner_repo
-        .is_some();
+    let mut plugin_lock_expected = false;
+    let mut alias_lock_expected = false;
     let mut eve_expected = BTreeMap::new();
     let mut eve_hashes = BTreeMap::new();
     if operation.action == "add" {
+        let source = parsed_source(engine, operation.source.as_deref().ok_or("Missing source.")?)?;
+        plugin_lock_expected = operation.target.scope == "global" && source.owner_repo.is_some();
+        alias_lock_expected = operation.rename.is_some() && (operation.target.scope == "project"
+            || plugin_lock_expected || matches!(source.source_type.as_str(), "local" | "well-known" | "download"));
+        check_install_destination(engine, operation, &initial, &initial_lock, &source)?;
         let inspection = inspection_session::recheck(engine, operation)?;
         if inspection.skills.iter().any(|s| s.download_url.is_some())
             && operation.agents.iter().any(|id| id == "eve")
@@ -2429,7 +2545,13 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
             }
         }
         dsh::validate_source(engine, operation, &inspection)?;
-        for skill in inspection.skills {
+        for mut skill in inspection.skills {
+            if !operation.skills.contains(&skill.name) {
+                continue;
+            }
+            if let Some(name) = &operation.rename {
+                skill.name = name.clone();
+            }
             if let Some(digest) = &skill.download_digest {
                 provider_digests.insert(skill.name.clone(), digest.clone());
             }
@@ -2455,26 +2577,34 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
             }
             expected_plugins.insert(skill.name.clone(), skill.plugin_name.clone());
             if operation.agents.iter().any(|id| id == "eve") {
-                if operation.skills.contains(&skill.name) {
-                    let signature = skill
-                        .signature
-                        .as_ref()
-                        .ok_or("Eve source exceeds verification limits.")?;
-                    eve_expected
-                        .insert(skill.name.clone(), Some(eve::signature(engine, signature)?));
-                    eve_hashes.insert(
-                        skill.name.clone(),
-                        skill
-                            .fingerprint
-                            .clone()
-                            .ok_or("Eve source hash is unavailable.")?,
-                    );
-                }
+                let signature = skill
+                    .signature
+                    .as_ref()
+                    .ok_or("Eve source exceeds verification limits.")?;
+                eve_expected
+                    .insert(skill.name.clone(), Some(eve::signature(engine, signature)?));
+                eve_hashes.insert(
+                    skill.name.clone(),
+                    skill
+                        .fingerprint
+                        .clone()
+                        .ok_or("Eve source hash is unavailable.")?,
+                );
             }
             use sha2::{Digest, Sha256};
             expected.insert(skill.name, skill.signature.map(|bytes| TreeDigest::from(Sha256::digest(bytes))));
         }
     }
+    // Arguments and the preview refer to source names. Everything observed
+    // after the CLI runs (including preservation checks) uses installed names.
+    let original = operation.rename.as_ref().map(|_| operation.skills[0].as_str());
+    let installed;
+    let operation = if let Some(name) = &operation.rename {
+        installed = Operation { skills: vec![name.clone()], ..operation.clone() };
+        &installed
+    } else {
+        operation
+    };
     let mut source_cache = SourceCache::default();
     let mut update_snapshots = BTreeMap::new();
     if operation.action == "update" {
@@ -2762,6 +2892,9 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                         let verified = match operation.action.as_str() {
                             "add" => {
                                 targets_preserved
+                                    && (!alias_lock_expected || after_lock.as_ref().is_ok_and(|lock| {
+                                        lock["skills"][name]["skillName"].as_str() == original
+                                    }))
                                     && batch.as_ref().is_none_or(|batch| {
                                         after_lock.as_ref().is_ok_and(|lock| {
                                             batch.lock["skills"].as_object().is_none_or(|entries| {

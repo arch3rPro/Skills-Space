@@ -1,13 +1,5 @@
 //! Original direct download into an owned preview tree, never installation paths.
 use super::*;
-pub(super) fn inspect(
-    engine: &Engine,
-    source: &str,
-    url: &str,
-    internal: bool,
-) -> Result<Inspection, String> {
-    inspect_with_alias(engine, source, url, internal, None)
-}
 pub(super) fn inspect_with_alias(
     engine: &Engine,
     source: &str,
@@ -125,9 +117,17 @@ mod tests {
                     .map(|s| (s.name.clone(), s.selection_fingerprint.clone()))
                     .collect(),
             );
+            if kind == "zip" {
+                op.rename = Some("direct-alternate".into());
+            }
             let result = apply(&e, &op).unwrap();
             assert_eq!(result.items[0].status, "complete", "{}", result.logs);
             let lock = e.lock(&target).unwrap();
+            if let Some(alias) = op.rename.take() {
+                assert_eq!(lock["skills"][&alias]["skillName"], name);
+                op.skills = vec![alias];
+            }
+            let name = op.skills[0].clone();
             assert_eq!(lock["skills"][&name]["sourceType"], "download");
             assert_eq!(lock["skills"][&name]["sourceUrl"], url);
             if kind != "md" {

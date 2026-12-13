@@ -1585,10 +1585,17 @@ mod tests {
             home.join(".gitconfig"),
             format!("[url \"{}\"]\n    insteadOf = {url}\n", crate::upstream::tests::file_url(&repo)),
         ).unwrap();
-        let args = ["add", &format!("{url}#main"), "--agent", "universal", "--skill", "original",
-            "--rename", "alternate", "--copy", "--yes"].map(str::to_owned);
-        let result = engine.cli(&args, &t).unwrap();
-        assert!(result.success, "{} {}", result.stdout, result.stderr);
+        let source_url = format!("{url}#main");
+        let preview = inspection_session::inspect(&engine, &source_url, false, None).unwrap();
+        let mut install = crate::upstream::tests::addition(Path::new(&source_url), t.clone(), true);
+        install.agents = vec!["universal".into()];
+        install.skills = vec!["original".into()];
+        install.inspection_session = preview.session_id;
+        install.source_hashes = Some(preview.skills.into_iter().map(|s| (s.name, s.selection_fingerprint)).collect());
+        install.rename = Some("alternate".into());
+        let result = apply(&engine, &install).unwrap();
+        assert_eq!(result.items[0].skill, "alternate");
+        assert_eq!(result.items[0].status, "complete", "{}", result.logs);
         let folder = project.join(".agents/skills/alternate");
         let read = || fs::read_to_string(folder.join("SKILL.md")).unwrap();
         let original = read();
@@ -1632,6 +1639,86 @@ mod tests {
         assert_eq!(removed.items[0].status, "complete", "{}", removed.logs);
         assert!(!folder.exists());
         assert!(engine.lock(&t).unwrap()["skills"]["alternate"].is_null());
+    }
+
+    #[test]
+    fn install_name_keeps_two_repositories_separate_through_restore_update_and_uninstall() {
+        let fixture = TemporaryDirectory::new().unwrap();
+        let home = fixture.0.join("home");
+        let project = fixture.0.join("project");
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        let engine = engine(&home);
+        let t = target(&project);
+        let mut config = String::new();
+        for team in ["first", "second"] {
+            let repo = fixture.0.join(team);
+            source(&repo.join("skills/shared"), "shared", team);
+            git(&engine, &repo, &["init", "-q", "-b", "main"]);
+            commit(&engine, &repo);
+            let url = format!("https://skills-fixture.invalid/{team}/skills.git");
+            config.push_str(&format!("[url \"{}\"]\n    insteadOf = {url}\n", crate::upstream::tests::file_url(&repo)));
+            fs::write(home.join(".gitconfig"), &config).unwrap();
+            let preview = inspection_session::inspect(&engine, &url, false, None).unwrap();
+            let mut op = crate::upstream::tests::addition(Path::new(&url), t.clone(), true);
+            op.skills = vec!["shared".into()];
+            op.agents = vec!["codex".into()];
+            op.inspection_session = preview.session_id;
+            op.source_hashes = Some(preview.skills.into_iter().map(|s| (s.name, s.selection_fingerprint)).collect());
+            if team == "second" {
+                let first = engine.lock(&t).unwrap();
+                assert_eq!(apply(&engine, &op).err().unwrap(), "install-name-occupied");
+                op.rename = Some("occupied".into());
+                fs::create_dir_all(project.join(".agents/skills/occupied")).unwrap();
+                assert_eq!(apply(&engine, &op).err().unwrap(), "install-name-occupied");
+                assert_eq!(engine.lock(&t).unwrap(), first);
+                op.rename = Some("shared-second".into());
+            }
+            let result = apply(&engine, &op).unwrap();
+            assert_eq!(result.items[0].status, "complete", "{}", result.logs);
+        }
+        let read = |name: &str| fs::read_to_string(project.join(".agents/skills").join(name).join("SKILL.md")).unwrap();
+        let first = read("shared");
+        let second = read("shared-second");
+        assert!(first.contains("first") && second.contains("second") && second.contains("name: shared-second"));
+        let lock = engine.lock(&t).unwrap();
+        assert_eq!(lock["skills"]["shared-second"]["skillName"], "shared");
+        for name in ["shared", "shared-second"] {
+            fs::remove_dir_all(project.join(".agents/skills").join(name)).unwrap();
+        }
+        let plan = prepare(&engine, &t).unwrap().plan;
+        let result = restore(&engine, &plan).unwrap();
+        assert_eq!(result.items.len(), 2);
+        assert!(result.items.iter().all(|item| item.status == "complete"), "{}", result.logs);
+        assert_eq!(read("shared"), first);
+        assert_eq!(read("shared-second"), second);
+        assert_eq!(engine.lock(&t).unwrap(), lock);
+        let repo = fixture.0.join("second");
+        source(&repo.join("skills/shared"), "shared", "revision two");
+        commit(&engine, &repo);
+        let checks = check_updates(&engine, &t).unwrap();
+        assert!(checks.iter().any(|item| item.skill == "shared" && item.status == "current"));
+        let checked = checks.iter().find(|item| item.skill == "shared-second").unwrap();
+        assert_eq!(checked.status, "available");
+        let mut op = crate::upstream::tests::addition(&repo, t.clone(), true);
+        op.skills = vec!["shared-second".into()];
+        op.action = "update".into();
+        op.source = None;
+        op.agents.clear();
+        let path = project.join(".agents/skills/shared-second");
+        op.update_selection = Some(crate::upstream::tests::reviewed_update(checked, vec![path.to_string_lossy().into_owned()]));
+        let updated = apply(&engine, &op).unwrap();
+        assert_eq!(updated.items[0].status, "complete", "{}", updated.logs);
+        assert!(read("shared-second").contains("revision two"));
+        assert_eq!(read("shared"), first);
+        op.action = "remove".into();
+        op.agents = vec!["universal".into()];
+        op.update_selection = None;
+        let removed = apply(&engine, &op).unwrap();
+        assert_eq!(removed.items[0].status, "complete", "{}", removed.logs);
+        assert!(!path.exists());
+        assert_eq!(read("shared"), first);
+        assert_eq!(engine.lock(&t).unwrap()["skills"]["shared"], lock["skills"]["shared"]);
     }
 
     #[test]

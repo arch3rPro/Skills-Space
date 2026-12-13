@@ -1,9 +1,35 @@
+import { installationName, installDirectories } from "./install-name.ts";
 import { groupProjectResults } from "./project-operation-results.ts";
 import { groupPaths, recheckSourceRemoval, retryableSkills } from "./operation-results.ts";
-import type { DependencyResult, RestoreResult, Operation, OperationResult } from "./upstream.ts";
+import type { DependencyResult, RestoreResult, Operation, OperationResult, Target } from "./upstream.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inspectInstalledSkill, skillReinstallSource, isNativeSkillForAgent, skillCollection, agentSkillOrigin, skillSourceKind, skillSourceUrl, ambiguousNames, skillInstallationPaths, sameNameNotice, removalTargetAgents, canRemove, canUpdate, availableUpdateSkills, remainingOperationSkills, detectedSkillAgents, installedSkillCounts, displayHomePath, expandHomePath, visibleSkills, type Agent, type Inventory, type InstalledSkill } from "./upstream.ts";
+
+test("installation name keeps source selection separate and previews the actual Agent directories", () => {
+  const original = ["Review Tools"];
+  assert.equal(installationName(original, undefined, false)?.rename, undefined);
+  assert.equal(installationName([...original, "other"], { value: "review-team" }, false), undefined);
+  for (const value of ["", "../other", "a/b", "a\\b", "-", ".foo", "a--b", "A", "a ", "a".repeat(201)]) {
+    assert.ok(installationName(original, { value }, false)?.issue, value);
+  }
+  assert.equal(installationName(original, { value: "team.tools_v2" }, false)?.issue, undefined);
+  assert.equal(installationName(original, { value: "team.tools_v2" }, true)?.issue, "dsh");
+  assert.equal(installationName(original, { value: "a".repeat(65) }, true)?.issue, "dsh");
+  assert.equal(installationName(original, { value: "review-team", occupied: true }, true)?.issue, "occupied");
+  const name = installationName(original, { value: "review-team" }, true);
+  assert.equal(name?.original, original[0]);
+  assert.equal(name?.rename, "review-team");
+  assert.equal(name?.issue, undefined);
+  const project = { host: "local", scope: "project", projectPath: "/work" } satisfies Target;
+  const agents = [{ id: "codex", path: "/work/.agents/skills" }, { id: "claude-code", path: "/work/.claude/skills" }];
+  assert.deepEqual(installDirectories("review-team", project, "/home", [...agents, { id: "eve" }], "symlink", ["root", "team"]), [
+    "/work/.agents/skills/review-team", "/work/.claude/skills/review-team",
+    "/work/agent/skills/review-team", "/work/agent/subagents/team/skills/review-team",
+  ]);
+  assert.deepEqual(installDirectories("Review Tools", project, "/home", agents.slice(1), "copy", []), ["/work/.claude/skills/review-tools"]);
+  assert.deepEqual(installDirectories("review-team", { host: "local", scope: "global", projectPath: null }, "C:\\Home", [{ id: "deepseek-harness" }], "copy", []), ["C:\\Home\\.agents\\skills\\review-team"]);
+});
 
 const inventory: Inventory = {
   version: "1.7.2", agents: [

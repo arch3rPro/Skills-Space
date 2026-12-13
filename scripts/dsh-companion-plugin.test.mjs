@@ -710,12 +710,26 @@ test("local source preview installs through the original CLI and rejects changed
     const internal = await lifecycle.preview(source, target, signal, { includeInternal: true });
     assert.equal(internal.skills.find(item => item.name === "internal-skill").internal, true);
     assert.deepEqual(await lifecycle.install(internal.token, ["internal-skill"], target), { installed: ["internal-skill"], failed: false });
+    const staleAlias = await lifecycle.preview(source, target, signal);
     const stale = await lifecycle.preview(source, target, signal);
     await writeFile(join(source, "local-second", "attachment.txt"), "Changed after preview");
     await assert.rejects(lifecycle.install(stale.token, ["local-second"], target), { message: "preview-expired" });
     await assert.rejects(readFile(join(project, ".agents/skills/local-second/SKILL.md")), { code: "ENOENT" });
+    await assert.rejects(lifecycle.install(staleAlias.token, ["local-second"], target, "stale-alias"), { message: "preview-expired" });
+    await assert.rejects(lstat(join(project, ".agents/skills/stale-alias")), { code: "ENOENT" });
     const occupied = await lifecycle.preview(source, target, signal);
     await assert.rejects(lifecycle.install(occupied.token, ["local-first"], target), { message: "occupied" });
+    for (const alias of ["", null, "../team", "x/y", "x\\\\y", "TEAM", "t".repeat(65), "not_valid", "two--parts"]) {
+      await assert.rejects(lifecycle.install(occupied.token, ["local-second"], target, alias), { message: "selection" });
+    }
+    await assert.rejects(lifecycle.install(occupied.token, ["local-first", "local-second"], target, "multiple"), { message: "selection" });
+    await assert.rejects(lifecycle.install(occupied.token, ["local-second"], target, "local-first"), { message: "occupied" });
+    await mkdir(join(project, ".agents/skills/taken"));
+    await assert.rejects(lifecycle.install(occupied.token, ["local-second"], target, "taken"), { message: "occupied" });
+    assert.deepEqual(await lifecycle.install(occupied.token, ["local-second"], target, "team-second"), { installed: ["team-second"], failed: false });
+    assert.equal((await managedEntries(project))["team-second"].skillName, "local-second");
+    assert.equal(await readFile(join(project, ".agents/skills/team-second/SKILL.md"), "utf8"), document("team-second"));
+    await assert.rejects(lifecycle.install(occupied.token, ["local-second"], target, "again"), { message: "preview-expired" });
     const linked = await lifecycle.preview(source, { path: other }, signal);
     await symlink(join(project, ".agents"), join(other, ".agents"), "junction");
     await assert.rejects(lifecycle.install(linked.token, ["local-second"], { path: other }), /Linked or invalid installation directory/);
@@ -751,7 +765,7 @@ test("reviewed Git updates track the branch, retain explicit pins and aliases, a
     import { mkdir, readFile, writeFile } from "node:fs/promises";
     import { dirname, join } from "node:path";
     import { pathToFileURL } from "node:url";
-    const [root, module, cliPackage] = process.argv.slice(1);
+    const [root, module] = process.argv.slice(1);
     const { managedLifecycle, managedEntries, updateOrigin } = await import(module);
     const lifecycle = managedLifecycle((_path, write) => write());
     const repo = join(root, "source.git"), project = join(root, "project"), pin = join(root, "pinned");
@@ -769,9 +783,16 @@ test("reviewed Git updates track the branch, retain explicit pins and aliases, a
       return git("rev-parse", "HEAD");
     }
     const a = await commit("A");
+    const second = join(root, "other.git"), otherUrl = "https://other.invalid/team/source.git";
+    const otherGit = (...args) => execFileSync("git", args, { cwd: second, encoding: "utf8" }).trim();
+    await mkdir(second);
+    otherGit("init", "-q", "-b", "main");
+    await writeFile(join(second, "SKILL.md"), "---\nname: tracked\ndescription: Independent\n---\nKeep\n");
+    otherGit("add", ".");
+    otherGit("-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "-c", "commit.gpgSign=false", "commit", "-qm", "Independent");
     const executable = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
     await writeFile(join(root, "git"), '#!/bin/sh\nexport GIT_ALLOW_PROTOCOL=file\nexec "' + executable + '" -c "url.' +
-      pathToFileURL(repo).href + '.insteadOf=' + url + '" "$@"\n', { mode: 0o700 });
+      pathToFileURL(repo).href + '.insteadOf=' + url + '" -c "url.' + pathToFileURL(second).href + '.insteadOf=' + otherUrl + '" "$@"\n', { mode: 0o700 });
     process.env.PATH = root + ":" + process.env.PATH;
     const signal = AbortSignal.timeout(30000), target = { path: project };
     for (const [path, ref] of [[project, "main"], [pin, a]]) {
@@ -781,9 +802,10 @@ test("reviewed Git updates track the branch, retain explicit pins and aliases, a
       assert.equal(entry.commit, a);
       assert.equal(entry.ref, ref);
     }
-    const cli = join(dirname(cliPackage), "bin/cli.mjs");
-    execFileSync(process.execPath, [cli, "add", url + "#main", "--agent", "universal", "--skill", name,
-      "--rename", "alternate", "--yes", "--copy", "--full-depth"], { cwd: project });
+    const alternate = await lifecycle.preview(url + "#main", target, signal);
+    await assert.rejects(lifecycle.install(alternate.token, [name], target), { message: "occupied" });
+    assert.deepEqual(await lifecycle.install(alternate.token, [name], target, "alternate"), { installed: ["alternate"], failed: false });
+    assert.equal((await managedEntries(project)).alternate.skillName, name);
     const moved = await lifecycle.preview(url + "#main", {}, signal);
     const b = await commit("B");
     assert.equal((await lifecycle.install(moved.token, [name], {})).failed, true);
@@ -791,13 +813,15 @@ test("reviewed Git updates track the branch, retain explicit pins and aliases, a
     assert.equal((await lifecycle.checkUpdates({ path: pin }, [name], signal))[0].status, "current");
     await mkdir(join(root, "home/.claude"));
     const lockPath = join(project, "skills-lock.json");
-    const initial = JSON.parse(await readFile(lockPath, "utf8"));
-    const otherUrl = "https://other.invalid/team/source.git";
     const peer = join(project, ".agents/skills/elsewhere");
-    await mkdir(peer);
-    await writeFile(join(peer, "SKILL.md"), "---\nname: elsewhere\ndescription: Independent\n---\nKeep\n");
-    initial.skills.elsewhere = { ...initial.skills[name], sourceUrl: otherUrl, source: otherUrl };
-    await writeFile(lockPath, JSON.stringify(initial));
+    const otherPreview = await lifecycle.preview(otherUrl, target, signal);
+    await assert.rejects(lifecycle.install(otherPreview.token, [name], target), { message: "occupied" });
+    assert.deepEqual(await lifecycle.install(otherPreview.token, [name], target, "elsewhere"), { installed: ["elsewhere"], failed: false });
+    const initial = JSON.parse(await readFile(lockPath, "utf8"));
+    assert.equal(initial.skills.elsewhere.skillName, name);
+    const peerId = updateOrigin(target, "elsewhere", initial.skills.elsewhere).id;
+    const peerChecks = await lifecycle.checkUpdates(target, Object.keys(initial.skills), signal, [peerId]);
+    assert.deepEqual(peerChecks.map(item => [item.name, item.status]), [["elsewhere", "current"]]);
     const ids = [name, "alternate"].map(key => updateOrigin(target, key, initial.skills[key]).id);
     assert.equal(updateOrigin(target, "elsewhere", initial.skills.elsewhere).address, otherUrl);
     assert.equal(updateOrigin(target, name, { sourceType: "gitlab", source: "team/source" }), null);
@@ -838,6 +862,10 @@ test("reviewed Git updates track the branch, retain explicit pins and aliases, a
       assert.ok(content.includes("name: " + key + "\n") && content.endsWith("B\n"));
       await assert.rejects(readFile(join(project, ".claude/skills", key, "SKILL.md")), { code: "ENOENT" });
     }
+    const aliasRemoval = await lifecycle.reviewRemoval(target, [{ id: "alternate", name: "alternate", path: join(project, ".agents/skills/alternate/SKILL.md") }]);
+    assert.deepEqual(await lifecycle.remove(target, aliasRemoval), { removed: ["alternate"], failed: false });
+    assert.ok((await readFile(primary, "utf8")).includes("name: tracked"));
+    assert.equal((await managedEntries(project))[name].commit, b);
     const global = { path: null };
     const globalPlan = await lifecycle.preview(url + "#main", global, signal);
     assert.deepEqual(await lifecycle.install(globalPlan.token, [name], global), { installed: [name], failed: false });
@@ -922,10 +950,8 @@ test("website index and direct skill download preview through the pinned provide
     import assert from "node:assert/strict";
     import { createServer } from "node:http";
     import { mkdir, readFile, writeFile } from "node:fs/promises";
-    import { execFile } from "node:child_process";
-    import { promisify } from "node:util";
-    import { dirname, join } from "node:path";
-    const [root, module, cliPackage] = process.argv.slice(1);
+    import { join } from "node:path";
+    const [root, module] = process.argv.slice(1);
     const { managedLifecycle, managedEntries } = await import(module);
     const lifecycle = managedLifecycle((_path, write) => write());
     const project = join(root, "project"); await mkdir(project);
@@ -948,6 +974,9 @@ test("website index and direct skill download preview through the pinned provide
       assert.deepEqual(direct.skills.map(row => row.name), ["download-fixture"]);
       assert.deepEqual(await lifecycle.install(direct.token, ["download-fixture"], target), { installed: ["download-fixture"], failed: false, collection: "native" });
       assert.equal(await readFile(join(project, ".agents/skills/download-fixture/SKILL.md"), "utf8"), skill("download-fixture"));
+      const downloadAlias = await lifecycle.preview(origin + "/direct/SKILL.md", target, signal);
+      assert.deepEqual(await lifecycle.install(downloadAlias.token, ["download-fixture"], target, "download-other"), { installed: ["download-other"], failed: false, collection: "native" });
+      assert.equal(await readFile(join(project, ".agents/skills/download-other/SKILL.md"), "utf8"), skill("download-other"));
       indexed = true;
       await assert.rejects(lifecycle.preview(origin + "#@missing", target, signal), { message: "source" });
       const website = await lifecycle.preview(origin + "#@website-fixture", target, signal);
@@ -959,9 +988,9 @@ test("website index and direct skill download preview through the pinned provide
       const refreshed = await lifecycle.preview(origin, target, signal);
       assert.deepEqual(await lifecycle.install(refreshed.token, ["website-fixture"], target), { installed: ["website-fixture"], failed: false });
       assert.ok(Object.hasOwn(await managedEntries(project), "website-fixture"));
-      const cli = join(dirname(cliPackage), "bin/cli.mjs");
-      await promisify(execFile)(process.execPath, [cli, "add", origin, "--skill", "website-fixture", "--rename", "web-alias",
-        "--agent", "universal", "--yes", "--copy"], { cwd: project, timeout: 30000 });
+      const aliasPreview = await lifecycle.preview(origin + "#@website-fixture", target, signal);
+      assert.deepEqual(await lifecycle.install(aliasPreview.token, ["website-fixture"], target, "web-alias"), { installed: ["web-alias"], failed: false });
+      assert.equal((await managedEntries(project))["web-alias"].skillName, "website-fixture");
       websiteBody += "Version two\\n";
       const update = await lifecycle.reviewUpdate(target, "website-fixture", signal);
       assert.equal(update.changed, true);
@@ -1171,6 +1200,13 @@ test("official provider keeps undiscovered managed skills scoped and protects sh
     const installed = dir => readFile(join(dir, ".agents/skills/scope-fixture/SKILL.md"), "utf8");
     assert.match(await installed(project), /revised/);
     for (const dir of [home, other]) assert.doesNotMatch(await installed(dir), /revised/);
+    const inspectAlias = await post("preview", { preset: "fixture", workspace: "b", source: dirname(source) });
+    assert.equal(inspectAlias.status, 200);
+    const aliasRequest = { preset: "fixture", workspace: "b", names: ["scope-fixture"], token: (await inspectAlias.json()).token };
+    assert.deepEqual(await (await post("install", aliasRequest)).json(), { error: "occupied" });
+    assert.deepEqual(await (await post("install", { ...aliasRequest, rename: "other-copy" })).json(), { installed: ["other-copy"], failed: false });
+    assert.match(await readFile(join(other, ".agents/skills/other-copy/SKILL.md"), "utf8"), /name: other-copy/);
+    assert.doesNotMatch(await installed(other), /revised/);
     assert.equal(global.policy.status, "ready");
     assert.equal(global.items[0].state.canSetPolicy, true);
     const policyFile = join(dshHome, "skills-space/skill-policy.json");
@@ -1316,7 +1352,8 @@ test("official provider keeps undiscovered managed skills scoped and protects sh
       assert.ok(knownGlobal.items.some(item => item.source === knownSource && item.discoverable));
       const knownProject = await (await get({ preset: "fixture", workspace: "b" })).json();
       assert.equal(knownProject.items.find(item => item.source === "project-dsh").shadowed, false);
-      assert.equal(knownProject.items.find(item => item.source === "project-agents").shadowed, true);
+      assert.equal(knownProject.items.find(item => item.source === "project-agents" && item.name === "scope-fixture").shadowed, true);
+      assert.equal(knownProject.items.find(item => item.source === "project-agents" && item.name === "other-copy").shadowed, false);
       const native = knownProject.items.find(item => item.source === "project-dsh");
       const original = await (await get({ preset: "fixture", workspace: "b", skill: native.id })).json();
       assert.match(original.content, /^---\\nname: scope-fixture/, "Source view must retain original frontmatter");

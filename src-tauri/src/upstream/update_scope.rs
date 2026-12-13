@@ -6,8 +6,8 @@ use super::*;
 #[serde(rename_all = "camelCase")]
 pub(super) struct Origin {
     pub(super) id: String,
-    address: String,
-    kind: String,
+    pub(super) address: String,
+    pub(super) kind: String,
     commit: Option<String>,
     #[serde(rename = "ref")]
     reference: Option<String>,

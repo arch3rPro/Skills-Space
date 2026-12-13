@@ -707,7 +707,7 @@ function Space({ config, reload, failed, t, workspace, view, chooseDirectory, in
       : !config ? <Loading label={t("读取技能空间", "Loading Skills Space")} /> : <>
       {installation && <Installation config={config} start={installation} t={t} chooseDirectory={chooseDirectory} onClose={() => setInstallation(undefined)} onComplete={complete}
         preview={(source, destination, includeInternal) => writeRequest<InstallPreview>("preview", { source, ...destination, includeInternal })}
-        install={(token, names, destination) => writeRequest<InstallResult>("install", { token, names, ...destination }).finally(onMutation)} />}
+        install={(token, names, destination, rename) => writeRequest<InstallResult>("install", { token, names, ...destination, rename }).finally(onMutation)} />}
       <div className={detailOpen ? undefined : "flex min-h-0 flex-1 flex-col"}><Tabs value={scope} onValueChange={changeScope} className={detailOpen ? undefined : "min-h-0 flex-1 overflow-hidden"}>
         {!detailOpen && <TabsList variant="quiet" className="page-tabs" aria-label={t("技能空间范围", "Skills Space scope")}>
           <TabsTrigger data-skill-scope-tab="global" value="global"><GlobeIcon aria-hidden="true" />{t("全局管理", "Global")}{counts.global !== null && <span className="text-xs tabular-nums text-muted-foreground">{counts.global}</span>}</TabsTrigger>

@@ -3,6 +3,7 @@ import { AgentLogo } from "@/components/agent-logo";
 import { Modal, ModalActions } from "@/components/modal";
 import { InstallSourceStep, InstallSelectionStep } from "@/components/install-steps";
 import { InstallModeField } from "@/components/install-mode-field";
+import { installationName, type NameDraft } from "@/lib/install-name";
 import { InstallReview } from "@/components/install-review";
 import { OperationResults } from "@/components/operation-results";
 import { StepIndicator } from "@/components/step-indicator";
@@ -22,7 +23,7 @@ export type InstallResult = { installed: string[]; failed: boolean; collection?:
 export function Installation({ config, start, preview, install, chooseDirectory, onClose, onComplete, t }: {
   config: Bootstrap; start: InstallationStart;
   preview: (source: string, destination: Destination, includeInternal: boolean) => Promise<InstallPreview>;
-  install: (token: string, names: string[], destination: Destination) => Promise<InstallResult>;
+  install: (token: string, names: string[], destination: Destination, rename?: string) => Promise<InstallResult>;
   chooseDirectory: () => Promise<string | null>;
   onClose: () => void; onComplete: (target: Destination, collection: 'managed' | 'native') => void; t: Translate;
 }) {
@@ -45,7 +46,12 @@ export function Installation({ config, start, preview, install, chooseDirectory,
   const [result, setResult] = useState<InstallResult>();
   const workspace = config.workspaces.find(item => item.id === destination.workspace);
   const eligible = destination.workspace === null ? config.installGlobal : workspace?.installable === true;
-  const remaining = result ? selected.filter(name => !result.installed.includes(name)) : [];
+  const [draft, setDraft] = useState<NameDraft>();
+  const installName = installationName(selected, draft, true);
+  const installedNames = installName?.rename ? [installName.rename] : selected;
+  const remaining = result ? selected.filter((_, index) => !result.installed.includes(installedNames[index])) : [];
+  const disabled = busy || step === 4 || step === 0 && !source.trim() || (step === 1 || step === 3) && !selected.length
+    || (step === 2 || step === 3) && !eligible || step === 3 && !!installName?.issue;
   const installTarget: Target = { host: "local", scope: destination.workspace ? "project" : "global", projectPath: workspace ? expandHomePath(workspace.path, config.userHome) : null };
   const chosen = plan?.skills.filter(skill => selected.includes(skill.name)) ?? [];
   const agents = [{ id: "deepseek-harness", name: "DeepSeek Harness" }];
@@ -53,20 +59,21 @@ export function Installation({ config, start, preview, install, chooseDirectory,
   const operationResult: OperationResult | undefined = result && {
     inventory: null,
     logs: result.failed && !remaining.length ? t("已确认技能存在，安装命令返回异常。", "The skills were found, but the install command reported an error.") : "",
-    items: selected.map(name => ({ skill: name, status: result.installed.includes(name) ? "complete" : "failed", message: result.installed.includes(name) ? "" : t("安装未完成，请重新检查。", "Installation did not finish. Check again.") })),
+    items: installedNames.map(name => ({ skill: name, status: result.installed.includes(name) ? "complete" : "failed", message: result.installed.includes(name) ? "" : t("安装未完成，请重新检查。", "Installation did not finish. Check again.") })),
   };
-  function reset(preferred: string[] = []) {
+  function reset(preferred: string[] = [], keepName = false) {
+    if (!keepName) setDraft(undefined);
     setPlan(undefined); setResult(undefined); setMessage(""); setUncertain(false); setRequested(preferred); setStep(0);
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || step === 4 || step === 0 && !source.trim() || (step === 1 || step === 3) && !selected.length || (step === 2 || step === 3) && !eligible) return;
+    if (disabled) return;
     if (step === 1) { setStep(2); return; }
     if (step === 2 && plan && planDestination?.workspace === destination.workspace) { setStep(3); return; }
     setBusy(true); setMessage(""); setUncertain(false);
     try {
       if (step === 3 && plan) {
-        const response = await install(plan.token, selected, destination);
+        const response = await install(plan.token, selected, destination, installName?.rename);
         setResult(response); setStep(4);
         if (response.failed) setUncertain(true);
         if (!response.failed) notifySuccess(t(`已安装 ${response.installed.length} 项。`, `Installed ${response.installed.length} skills.`));
@@ -82,6 +89,10 @@ export function Installation({ config, start, preview, install, chooseDirectory,
       }
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
+      if (step === 3 && code === "occupied" && installName) {
+        setDraft({ value: installName.value, occupied: true });
+        return;
+      }
       const known = ['occupied', 'preview-expired', 'selection', 'installation-busy', 'destination'].includes(code);
       if (plan) setRequested(selected);
       setUncertain(step === 3 && !known);
@@ -104,7 +115,7 @@ export function Installation({ config, start, preview, install, chooseDirectory,
         onChange={value => { setSource(expandHomePath(value, config.userHome)); reset(selected.length ? selected : requested); }}
         onBrowse={() => { void chooseDirectory().then(path => { if (path) { setSource(path); reset(selected.length ? selected : requested); } }).catch(() => notifyError(t("目录选择器无法打开，请直接输入路径。", "Could not open the folder picker. Enter the path directly."), zh)); }}
         includeInternal={includeInternal} onIncludeInternal={include => { setIncludeInternal(include); reset(selected.length ? selected : requested); }}/>}
-      {step === 1 && plan && <InstallSelectionStep skills={plan.skills} selected={selected} onSelect={setSelected}
+      {step === 1 && plan && <InstallSelectionStep skills={plan.skills} selected={selected} onSelect={names => { setSelected(names); setDraft(undefined); }}
         disabled={busy} zh={zh} skillFilter={plan.skillFilter} warnings={plan.warnings?.map(warning=>displayHomePath(warning,config.userHome))}/>}
       {step === 2 && <FieldGroup>
         <div className="grid min-w-0 gap-4 sm:grid-cols-2">
@@ -118,16 +129,16 @@ export function Installation({ config, start, preview, install, chooseDirectory,
         <Field orientation="horizontal"><FieldContent><FieldTitle>Agent</FieldTitle></FieldContent><span className="flex items-center gap-2"><AgentLogo name="deepseek-harness" size={22} />DeepSeek Harness</span></Field>
       {!eligible && <Alert variant="destructive"><AlertDescription role="alert">{t('当前目标与共享目录或 Git 根目录不一致，请选择其他安装位置。', 'This destination differs from the shared directory or Git root. Choose another destination.')}</AlertDescription></Alert>}
       </FieldGroup>}
-      {step === 3 && <InstallReview source={source} target={installTarget} skills={chosen} agents={agents} mode="copy" home={config.userHome} zh={zh} eveSubagents={[]} />}
+      {step === 3 && <InstallReview name={installName} onNameChange={value => setDraft({ value })} busy={busy} source={source} target={installTarget} skills={chosen} agents={agents} mode="copy" home={config.userHome} zh={zh} eveSubagents={[]} />}
       {step === 4 && operationResult && <OperationResults result={operationResult} operation={null} home={config.userHome} zh={zh} busy={busy} inventoryExpected={false} />}
       {message && <Alert variant="destructive"><AlertDescription role="alert">{message}</AlertDescription></Alert>}
       <ModalActions>
-        {step > 0 && step < 4 && <Button type="button" variant="outline" disabled={busy} onClick={() => { setMessage(""); setStep(step - 1); }}>{t("上一步", "Back")}</Button>}
+        {step > 0 && step < 4 && <Button type="button" variant="outline" disabled={busy} onClick={() => { setMessage(""); if (draft?.occupied) setDraft({ value: draft.value }); setStep(step - 1); }}>{t("上一步", "Back")}</Button>}
         {(result?.installed.length || uncertain) ? <Button type="button" variant="outline" disabled={busy} onClick={() => onComplete(destination, result?.collection ?? 'managed')}>{uncertain ? t("核对目标技能", "Inspect destination skills") : t("查看技能", "View skills")}</Button> : null}
         {step === 4 ? <>
-          {remaining.length > 0 && <Button type="button" disabled={busy} onClick={() => reset(remaining)}>{t("重新检查", "Check again")}</Button>}
+          {remaining.length > 0 && <Button type="button" disabled={busy} onClick={() => reset(remaining, true)}>{t("重新检查", "Check again")}</Button>}
           <Button type="button" onClick={onClose}>{t("完成", "Done")}</Button>
-        </> : <Button form={formId} type="submit" disabled={busy || step === 0 && !source.trim() || (step === 1 || step === 3) && !selected.length || (step === 2 || step === 3) && !eligible}>
+        </> : <Button form={formId} type="submit" disabled={disabled}>
           {busy ? t("处理中…", "Working…") : step === 0 ? t("检查来源", "Inspect source") : step === 3 ? t("确认安装", "Install") : t("下一步", "Next")}
         </Button>}
       </ModalActions>

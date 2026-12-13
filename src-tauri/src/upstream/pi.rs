@@ -1404,6 +1404,7 @@ mod tests {
             source: None,
             copy: false,
             include_internal: false,
+            rename: None,
             update_selection: None,
             source_hashes: None,
             removals: None,

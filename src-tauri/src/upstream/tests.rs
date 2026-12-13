@@ -271,6 +271,7 @@ pub(super) fn addition(source: &Path, target: Target, copy: bool) -> Operation {
         skills: vec!["fixture-skill".into()],
         agents: vec!["codex".into(), "claude-code".into()],
         copy,
+        rename: None,
         update_selection: None,
         source_hashes: None,
         include_internal: false,
@@ -499,6 +500,7 @@ fn real_explicit_internal_selection_installs_only_selected_skills_in_both_scopes
         let remove = Operation {
             action: "remove".into(),
             include_internal: false,
+            rename: None,
             update_selection: None,
             source_hashes: None,
             ..operation
@@ -1390,6 +1392,7 @@ fn same_name_agent_installations_keep_distinct_identity_and_block_name_mutation(
         skills: vec!["same-name".into()],
         agents: vec!["codex".into()],
         copy: false,
+        rename: None,
         update_selection: None,
         source_hashes: None,
         include_internal: false,
@@ -1995,6 +1998,7 @@ fn real_https_git_source_lifecycle() {
         skills: vec![name.clone()],
         agents: vec!["codex".into()],
         copy: false,
+        rename: None,
         update_selection: None,
         source_hashes: None,
         include_internal: false,
@@ -2561,7 +2565,8 @@ fn original_discovery_root_lock_and_subdirectory_rules_are_preserved() {
         false,
         parsed,
         &repo,
-        &repo.join(".agents/skills")
+        &repo.join(".agents/skills"),
+        None,
     )
     .is_err());
 }
