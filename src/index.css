@@ -339,8 +339,20 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .interactive-path:disabled { cursor: not-allowed; }
 .interactive-path:not(:disabled):hover, .interactive-path:focus-visible { background: var(--muted); color: var(--foreground); text-decoration: underline; text-underline-offset: .2em; }
 
+/* Keep drag selection out of navigation and skill lists, including gaps between cards. */
+:where(.desktop-titlebar, [data-slot="sidebar"], .app-page:has(> .inventory-page),
+       .page-tabs, .responsive-toolbar, .inventory-card, .inventory-pagination) {
+    -webkit-user-select: none;
+    user-select: none;
+
+    & :where(input, textarea, [contenteditable="true"], .interactive-path) {
+        -webkit-user-select: text;
+        user-select: text;
+    }
+}
+
 /* In bulk mode the card is one checkbox; its normal actions are inert. */
-.inventory-card[role="checkbox"] { cursor: var(--app-pointer-cursor); user-select: none; }
+.inventory-card[role="checkbox"] { cursor: var(--app-pointer-cursor); }
 .inventory-card[role="checkbox"][aria-disabled="true"] { cursor: not-allowed; }
 .inventory-card[role="checkbox"]:focus-visible { outline: 1px solid var(--ring); outline-offset: 2px; }
 
