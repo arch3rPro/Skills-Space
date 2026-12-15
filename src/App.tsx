@@ -82,7 +82,7 @@ import { homeDir } from "@tauri-apps/api/path";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { BookOpenIcon, CircleArrowUpIcon, PaletteIcon, TerminalIcon, FilePlusIcon, RotateCcwIcon, Trash2Icon, CircleHelpIcon, InfoIcon, DownloadIcon, PackageIcon, ClockIcon, FolderOpenIcon, GitBranchIcon, Globe2Icon, LayoutDashboardIcon, PackagePlusIcon, RefreshCwIcon, LoaderCircleIcon, Settings2Icon, LightbulbIcon, ShoppingBagIcon } from "lucide-react";
+import { FoldersIcon, BookOpenIcon, CircleArrowUpIcon, PaletteIcon, TerminalIcon, FilePlusIcon, RotateCcwIcon, Trash2Icon, CircleHelpIcon, InfoIcon, DownloadIcon, PackageIcon, ClockIcon, FolderOpenIcon, GitBranchIcon, Globe2Icon, LayoutDashboardIcon, PackagePlusIcon, RefreshCwIcon, LoaderCircleIcon, Settings2Icon, LightbulbIcon, ShoppingBagIcon } from "lucide-react";
 import { applyAppearance, cachedAppearance, cacheAppearance, normalizeAppearance } from "@/lib/appearance";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadingCards } from "@/components/loading-cards";
@@ -104,7 +104,7 @@ import {createFilterSession,filterContext,useViewFilters} from '@/lib/filter-ses
 
 import {useLocalDirectories} from '@/hooks/use-local-directories';
 import { SharedInstalls, useSharedReviews } from "@/components/shared-installs";
-import { copyNotice, reviewedRows } from "@/lib/shared-installs";
+import { copyNotice, needsReview, reviewedRows } from "@/lib/shared-installs";
 import {DirectoryLink} from '@/components/directory-link';
 import {SkillDirectoryMenu} from '@/components/skill-directory-menu';
 
@@ -378,6 +378,11 @@ function App() {
   const filter = page === "agents" ? selectedAgent : agentFilter;
   const [organize, setOrganize] = useState<{name:string|null; scope:string}|null>(null);
   const scopeKey = inventoryKey(target);
+  const duplicateAction = (name: string | null) => ({
+    label: t("整理重复技能", "Consolidate duplicate skills"),
+    icon: <FoldersIcon aria-hidden="true" />,
+    run: () => setOrganize({name, scope:scopeKey}),
+  });
   const duplicateReview = useSharedReviews((page === "installed" || page === "agents") && inventoryContext.current === scopeKey ? inventory : null, target);
   const reviewGroups = duplicateReview.groups;
   const grouped = page === "installed" && !filter && !bulkSelectionMode;
@@ -467,6 +472,9 @@ function App() {
   const detailConfiguredDirectory = activeSkillAgent==="pi"&&detail && isNativeSkillForAgent(detail,"pi") ? piConfiguredDirectory(detail.piState?.rulePath, piAdditionalDirectories) : undefined;
   const detailDeclaredPath=detail&&dshNativeBatch?detail.dshState?.declaredPath:null;
   const detailPaths = detail && !builtinDetail ? skillInstallationPaths(dshNativeBatch&&isNativeSkillForAgent(detail,"deepseek-harness")?nativeSourceSkills:inventory?.skills??[], detail.name, activeSkillAgent) : [];
+  const detailReview = detail && reviewGroups.get(detail.name);
+  const organizeDetail = detail && detailPaths.length > 1 && !dshNativeBatch &&
+    (duplicateReview.failed || detailReview && needsReview(detailReview)) ? duplicateAction(detail.name) : null;
   const ambiguous = useMemo(() => ambiguousNames(dshNativeBatch?nativeSourceSkills:inventory?.skills??[]), [inventory,dshNativeBatch,nativeSourceSkills]);
   const catalog = useMemo(() => orderAgents(inventory?.agents ?? [], preferences.agentOrder), [inventory, preferences.agentOrder]);
   const agentById = useMemo(() => new Map(catalog.map(agent => [agent.id, agent])), [catalog]);
@@ -1266,8 +1274,9 @@ function App() {
     const updateable = !builtIn && !native && canUpdate(inventory?.skills ?? [], [skill.name]);
     const sourceLabel = builtIn ? builtIn.publisher : skillSourceLabel(skill,zh,activeSkillAgent??undefined);
     const review = reviewGroups.get(skill.name);
-    const combined = grouped && review?.state === "ready" && review.locations[0]?.path === skill.path;
-    const skillAgents = detectedSkillAgents(combined ? {...skill, agents:review.locations.flatMap(item => item.agents)} : skill, catalog);
+    const summarized = grouped && (review?.state === "ready" || review?.state === "linked") && review.locations[0]?.path === skill.path;
+    const combined = summarized && review.state === "ready";
+    const skillAgents = detectedSkillAgents(summarized ? {...skill, agents:review.locations.flatMap(item => item.agents)} : skill, catalog);
     const agents = [...skillAgents].sort((a, b) => Number(isVisible(b)) - Number(isVisible(a)));
     const duplicateNotice = !ambiguous.has(skill.name) ? null
       : dshNativeBatch || activeSkillAgent === "pi" && inventory?.skills.some(s => s.name === skill.name && s.piState?.reason === "shadowed") ? sameNameNotice(dshNativeBatch ? nativeSourceSkills : inventory?.skills ?? [], skill.name, zh, activeSkillAgent)
@@ -1362,7 +1371,11 @@ function App() {
         ...(isNativeSkillForAgent(detail,"pi") && detail.piState.packageSource?[{label:t("扩展管理","Manage extension"),icon:<PackageIcon aria-hidden="true"/>,run:()=>void openPiSkillPackage(detail)}]:[]),
         {label:t("恢复默认","Restore source invocation default"),icon:<RefreshCwIcon aria-hidden="true"/>,disabled:!canSetPiInvocation(detail)||!detail.piState?.canRestoreDefault,run:()=>void changePiInvocation(detail,false,"default")},
         ...(detail.piState.canRecoverInvocation?[{label:t("重试配置恢复","Retry configuration recovery"),icon:<RefreshCwIcon aria-hidden="true"/>,disabled:!canSetPiInvocation(detail)||!detail.piState?.canRecoverInvocation,run:()=>void changePiInvocation(detail,false,"recover")}]:[])
-      ]]:[]),...[]]} /><Hint text={!detail.path ? t("缺少安装来源", "Installation source missing") : t("同步安装到其他智能体", "Sync installation to other agents")} disabled={busy || !detail.path}><Button disabled={busy || !detail.path} onClick={() => startSkillSync(detail)}><PackagePlusIcon aria-hidden="true" />{t("同步技能", "Sync skill")}</Button></Hint></>} />
+      ]]:[])]} />
+          {organizeDetail && <Button variant="outline" disabled={busy || loading} onClick={organizeDetail.run}>
+            <FoldersIcon data-icon="inline-start" aria-hidden="true" />{organizeDetail.label}
+          </Button>}
+          <Hint text={!detail.path ? t("缺少安装来源", "Installation source missing") : t("同步安装到其他智能体", "Sync installation to other agents")} disabled={busy || !detail.path}><Button disabled={busy || !detail.path} onClick={() => startSkillSync(detail)}><PackagePlusIcon aria-hidden="true" />{t("同步技能", "Sync skill")}</Button></Hint></>} />
         <SkillDetailMetadata>
           {detailAgentState?.codex && isNativeSkillForAgent(detail,"codex") ? <>
             {detailAgentState.codex.pluginId && <SkillVersionMetadata label={t("插件版本", "Plugin version")} value={documentPluginVersion} state={documentReadState} zh={zh} />}
@@ -1376,9 +1389,6 @@ function App() {
               exists: true,
               annotation: item.state === "piActive" ? t("Pi · 当前生效", "Pi · Active") : item.state === "piShadowed" ? t("Pi · 被覆盖", "Pi · Overridden") : item.state === "piDisabled" ? t("Pi · 已停用", "Pi · Disabled") : item.state === "piUnknown" ? "Pi" : undefined,
             }))} home={home} zh={zh} disabled={busy} onOpen={path => void openDirectory(path)} /> : <DirectoryLink path={builtinDetail?.directory ?? detailDeclaredPath ?? detail.path} home={home} zh={zh} onOpen={path => void openDirectory(path)} />}
-            {detailPaths.length > 1 && !builtinDetail && !dshNativeBatch && <Button variant="outline" size="sm" disabled={busy} onClick={() => setOrganize({name:detail.name, scope:scopeKey})}>
-              {reviewGroups.get(detail.name)?.state === "different" ? t("查看副本差异","Compare copies") : t(`管理 ${detailPaths.length} 份安装`, `Manage ${detailPaths.length} installations`)}
-            </Button>}
           </SkillMetadataField>
           {detailConfiguredDirectory && <SkillMetadataField label={t("附加技能目录", "Additional skill directories")}>
             <DirectoryLink path={detailConfiguredDirectory} home={home} zh={zh} onOpen={path => void openDirectory(path)} />
@@ -1428,7 +1438,7 @@ function App() {
             {hasCliSkills&&<InventoryToolbarCheckUpdates label={bySource ? t("检查此来源", "Check source") : t("检查更新", "Check updates")} scope={bySource ? activeSource?.label : undefined} checking={checkingUpdates} disabled={busy || checkingUpdates || loading || !inventory || checkIds?.length === 0} onClick={() => void checkUpdates()} />}
             <InventoryToolbarBatchSelect label={t("批量选择", "Select multiple")} cancelLabel={t("取消选择", "Cancel selection")} selecting={bulkSelectionMode} disabled={busy || loading || !rows.some(canSelectSkill)} onClick={() => { setBulkSelectionMode(!bulkSelectionMode); setSelected([]); }} />
             <ActionMenu fitContent={page === "installed" || target.scope === "project"} label={t("更多技能操作", "More skill actions")} disabled={busy || loading} groups={[
-              page === "installed" && ambiguous.size > 0 ? [{label:t("整理重复技能", "Consolidate duplicate skills"), icon:<FolderOpenIcon aria-hidden="true" />, run:() => setOrganize({name:null, scope:scopeKey})}] : [],
+              page === "installed" && ambiguous.size > 0 && (duplicateReview.failed || [...reviewGroups.values()].some(needsReview)) ? [duplicateAction(null)] : [],
               showSkillAuthoringActions ? [{label:t("技能测试", "Test skill"),run:() => startUse(),disabled:!inventory,icon:<TerminalIcon aria-hidden="true" />}] : [],
               [...(showSkillAuthoringActions && page === "installed" ? [{label:t("创建技能", "Create skill"),run:startCreation,icon:<FilePlusIcon aria-hidden="true" />}] : []),...(target.scope === "project" ? [{label:t("项目导入", "Project import"),run:startDependencies,icon:<PackagePlusIcon aria-hidden="true" />},{label:t("重新安装", "Reinstall"),run:startRestore,icon:<RotateCcwIcon aria-hidden="true" />}] : [])],
             ]} />

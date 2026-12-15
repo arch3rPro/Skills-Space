@@ -1,4 +1,4 @@
-import { reviewedRows, copyNotice, type SharedReview } from "./shared-installs.ts";
+import { reviewedRows, copyNotice, canConsolidate, consolidationChoice, needsReview, type SharedReview } from "./shared-installs.ts";
 import { installAgentIds, installationName, installDirectories } from "./install-name.ts";
 import { groupProjectResults } from "./project-operation-results.ts";
 import { groupPaths, recheckSourceRemoval, retryableSkills } from "./operation-results.ts";
@@ -719,9 +719,19 @@ test("reviewed copies collapse only the exact verified set and preserve real act
   assert.deepEqual(reviewedRows([copy],groups),[copy]);
   const changed = [shared, {...copy,path:"/different/shared"}];
   assert.deepEqual(reviewedRows(changed,groups),changed);
-  for (const state of ["source","different","unknown","protected"] as const) {
+  for (const state of ["linked","separate"] as const) {
+    const excluded = {...review,state};
+    assert.equal(needsReview(excluded),false);
+    assert.equal(canConsolidate(excluded),false);
+    assert.equal(copyNotice(excluded,true),null);
+    assert.deepEqual(reviewedRows(rows,new Map([[shared.name,excluded]])),state === "linked" ? [shared] : rows);
+  }
+  assert.equal(consolidationChoice({...review,state:"sync"}).choice,"useShared");
+  assert.equal(consolidationChoice({...review,state:"missingSource"}).choice,"shareMatching");
+  for (const state of ["source","different","unknown","missingSource","protected","sync"] as const) {
     const distinct = {...review,state};
     assert.deepEqual(reviewedRows(rows,new Map([[shared.name,distinct]])),rows);
     assert.ok(copyNotice(distinct,true));
+    assert.equal(canConsolidate(distinct),state === "missingSource" || state === "sync");
   }
 });

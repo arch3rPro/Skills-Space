@@ -104,6 +104,50 @@ fn save(engine: &Engine, data: &Relations) -> Result<(), String> {
         &serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?,
     )
 }
+// A copied, same-scope relation can become a link to its existing source.
+// Never reparent a relation, or take over a pending write or single-file sync.
+pub(super) fn reviewed_copy(
+    engine: &Engine, target: &Target, name: &str, source: &Path, path: &Path,
+) -> Option<String> {
+    let data = read(engine).ok()?;
+    let mut matches = data.records.iter().filter(|r| Path::new(&r.destination) == path);
+    let r = matches.next()?;
+    if matches.next().is_some() || !r.copy || r.single_file || r.eve_slot.is_some()
+        || r.pending.is_some() || r.work.is_some() || r.name != name
+        || &r.target != target || &r.source_target != target || Path::new(&r.source) != source
+        || destination(engine, r).ok()? != path
+        || lock_identity(engine, target, name).ok()? != r.lock_identity
+    {
+        return None;
+    }
+    Some(document_diff::revision(&serde_json::to_vec(r).ok()?))
+}
+
+// Commit the mode change only after all links and backups have been verified.
+// A failed save lets the caller restore all original directories.
+pub(super) fn commit_links(
+    engine: &Engine, links: &[(&str, &str)],
+) -> Result<(), String> {
+    if links.is_empty() {
+        return Ok(());
+    }
+    let _guard = record_lock(engine)?;
+    let mut data = read(engine)?;
+    for &(path, expected) in links {
+        let r = data.records.iter_mut().find(|r| r.destination == path)
+            .ok_or("Sync record missing.")?;
+        let revision = document_diff::revision(&serde_json::to_vec(r).map_err(|e| e.to_string())?);
+        if revision != expected || !owned_link(r, Path::new(path))
+            || lock_identity(engine, &r.target, &r.name)? != r.lock_identity
+        {
+            return Err("Sync record changed.".into());
+        }
+        r.baseline = fingerprint(Path::new(&r.source))?;
+        r.copy = false;
+    }
+    save(engine, &data)
+}
+
 fn source_signature(path: &Path) -> Result<Vec<u8>, String> {
     if path.is_file() {
         if fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_SKILL_CONTENT_BYTES as u64 {
