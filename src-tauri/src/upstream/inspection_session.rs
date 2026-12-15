@@ -12,6 +12,8 @@ struct Session {
 }
 static SESSIONS: LazyLock<Mutex<BTreeMap<String, Session>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
+static UPDATES: LazyLock<Mutex<BTreeMap<String, Session>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static CLEANER: Once = Once::new();
 
 fn start_cleanup() {
@@ -38,16 +40,33 @@ fn start_cleanup() {
         }
         thread::spawn(|| loop {
             thread::sleep(Duration::from_secs(60));
-            if let Ok(mut sessions) = SESSIONS.lock() {
-                expire(&mut sessions);
+            for store in [&SESSIONS, &UPDATES] {
+                if let Ok(mut sessions) = store.lock() {
+                    expire(&mut sessions);
+                }
             }
         });
     });
 }
 pub(crate) fn cleanup() {
-    if let Ok(mut sessions) = SESSIONS.lock() {
-        sessions.clear();
+    for store in [&SESSIONS, &UPDATES] {
+        if let Ok(mut sessions) = store.lock() {
+            sessions.clear();
+        }
     }
+}
+pub(super) fn save_update(engine: &Engine, id: String, checkout: TemporaryDirectory) {
+    start_cleanup();
+    if let Ok(mut sessions) = UPDATES.lock() {
+        insert(&mut sessions, id, Session {
+            home: engine.home.clone(), source: String::new(), checkout, touched: Instant::now(),
+        });
+    }
+}
+pub(super) fn take_update(engine: &Engine, id: &str) -> Option<TemporaryDirectory> {
+    let mut sessions = UPDATES.lock().ok()?;
+    expire(&mut sessions);
+    sessions.remove(id).filter(|s| s.home == engine.home).map(|s| s.checkout)
 }
 fn expire(sessions: &mut BTreeMap<String, Session>) {
     sessions.retain(|_, session| session.touched.elapsed() < TTL);
@@ -222,7 +241,12 @@ pub(super) fn inspect(
     let mut sessions = SESSIONS
         .lock()
         .map_err(|_| "Cannot access source inspection session.")?;
-    expire(&mut sessions);
+    insert(&mut sessions, id.clone(), session);
+    inspection.session_id = Some(id);
+    Ok(inspection)
+}
+fn insert(sessions: &mut BTreeMap<String, Session>, id: String, session: Session) {
+    expire(sessions);
     // Bound abandoned concurrent checks as well as their age.
     if sessions.len() >= 16 {
         if let Some(oldest) = sessions
@@ -233,9 +257,7 @@ pub(super) fn inspect(
             sessions.remove(&oldest);
         }
     }
-    sessions.insert(id.clone(), session);
-    inspection.session_id = Some(id);
-    Ok(inspection)
+    sessions.insert(id, session);
 }
 pub(super) fn recheck(engine: &Engine, operation: &Operation) -> Result<Inspection, String> {
     let source = operation.source.as_deref().ok_or("Missing source.")?.trim();

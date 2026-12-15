@@ -138,7 +138,7 @@ function lifecycleFixture(t, source, packed = false, isolatedSource = false) {
     else {
       mkdirSync(join(installed, "dist"));
       for (const name of ["managed.mjs", "marketplace.mjs"]) writeFileSync(join(installed, name), readFileSync(new URL(`../packages/dsh-skills-space/${name}`, import.meta.url)));
-      for (const [source, name] of [["prepare-skill-tree.mjs", "prepare-skill-tree.mjs"], ["install-reviewed-git.mjs", "install-reviewed-git.mjs"], ["inspect-upstream-discovery.mjs", "discover.mjs"], ["inspect-upstream-source.mjs", "source.mjs"], ["inspect-upstream-provider.mjs", "provider.mjs"], ["prepare-upstream-download.mjs", "download.mjs"], ["upstream-readonly.mjs", "upstream-readonly.mjs"], ["dsh-skill-version.mjs", "dsh-skill-version.mjs"]]) writeFileSync(join(installed, "dist", name), readFileSync(new URL(source, import.meta.url)));
+      for (const [source, name] of [["update-git.mjs", "update-git.mjs"], ["prepare-skill-tree.mjs", "prepare-skill-tree.mjs"], ["install-reviewed-git.mjs", "install-reviewed-git.mjs"], ["inspect-upstream-discovery.mjs", "discover.mjs"], ["inspect-upstream-source.mjs", "source.mjs"], ["inspect-upstream-provider.mjs", "provider.mjs"], ["prepare-upstream-download.mjs", "download.mjs"], ["upstream-readonly.mjs", "upstream-readonly.mjs"], ["dsh-skill-version.mjs", "dsh-skill-version.mjs"]]) writeFileSync(join(installed, "dist", name), readFileSync(new URL(source, import.meta.url)));
       writeFileSync(join(installed, "dist", "agents.json"), JSON.stringify(readUpstreamAgents(readFileSync(join(dirname(cliPackage), upstreamChunk), "utf8"))));
     }
     mkdirSync(join(installed, "node_modules"));

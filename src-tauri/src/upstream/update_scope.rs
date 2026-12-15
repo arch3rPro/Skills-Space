@@ -186,6 +186,7 @@ pub(super) fn install(
     lock: &serde_json::Value,
     review: &Selection,
     snapshot: &SourceSnapshot,
+    updates: &update_git::Prepared,
 ) -> Result<ProcessResult, String> {
     let name = &operation.skills[0];
     let entry = &lock["skills"][name];
@@ -255,16 +256,17 @@ pub(super) fn install(
             if original != name {
                 request["rename"] = serde_json::json!({(original): name});
             }
-            return run_process(
-                engine
-                    .command(&engine.node, &root)
-                    .arg(engine.resources.join("install-reviewed-git.mjs"))
+            let mut command = engine.command(&engine.node, &root);
+            updates.configure(engine, &mut command);
+            return run_git_transfer(
+                command.arg(engine.resources.join("install-reviewed-git.mjs"))
                     .arg(request.to_string()),
+                engine.progress.clone(),
             );
         }
     }
     let args = skill_sync::update_args(engine, operation, inventory, entry, Some((agents, copy)))?;
-    engine.cli_with_internal(&args, &operation.target, snapshot.internal)
+    engine.cli_with_internal(&args, &operation.target, snapshot.internal, Some(updates))
 }
 
 pub(super) fn preserved(

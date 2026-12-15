@@ -2266,8 +2266,16 @@ fn independent_sources_keep_update_results_ordered_and_read_only() {
     op.update_selection = Some(reviewed_update(&checked[0], vec![skill.path.clone()]));
     let independent = tree_digest(&copy);
     let other = tree_digest(&home.join(".agents/skills/a-current"));
+    fs::write(&trace, "").unwrap();
     let result = apply(&engine, &op).unwrap();
     assert_eq!(result.items[0].status, "complete", "{}", result.logs);
+    #[cfg(unix)]
+    {
+        let log = fs::read_to_string(&trace).unwrap();
+        assert!(log.contains("ls-remote"));
+        assert!(!log.lines().any(|l| l.contains("built-in: git") && l.contains(" clone ")),
+            "A reviewed update must not clone again");
+    }
     assert_eq!(fs::read_to_string(path.join("version.txt")).unwrap(), "newer");
     assert_eq!(tree_digest(&copy), independent);
     assert_eq!(tree_digest(&home.join(".agents/skills/a-current")), other);
@@ -2682,7 +2690,7 @@ fn confirmed_batch_updates_submit_once_including_modified_peers_in_both_scopes()
         let trace = fixture.0.join("updates.log");
         let wrapper = fixture.0.join("node-wrapper");
         let quoted = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-        fs::write(&wrapper, format!("#!/bin/sh\nif [ \"$2\" = update ]; then printf '%s\\n' \"$*\" >> {}; fi\nexec {} \"$@\"\n", quoted(&trace), quoted(&engine.node))).unwrap();
+        fs::write(&wrapper, format!("#!/bin/sh\nif [ \"$2\" = update ] || {{ [ \"$1\" = --import ] && [ \"$4\" = update ]; }}; then printf '%s\\n' \"$*\" >> {}; fi\nexec {} \"$@\"\n", quoted(&trace), quoted(&engine.node))).unwrap();
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
         engine.node = wrapper;
         let mut update = install.clone();
@@ -3293,4 +3301,108 @@ fn shared_install_single_dedicated_target_uses_one_entity_and_preserves_local_ed
     assert_eq!(removed.items[0].status, "complete", "{}", removed.logs);
     assert!(link.symlink_metadata().is_err());
     assert!(shared.join("local.md").is_file());
+}
+
+#[test]
+#[cfg(unix)]
+#[ignore = "public GitHub source, isolated HOME only"]
+fn large_git_reviewed_update_reuses_checked_objects() {
+    use std::time::Instant;
+    let temp = TemporaryDirectory::new().unwrap();
+    let home = temp.0.join("home");
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    let mut e = engine(&home);
+    let trace = temp.0.join("trace");
+    e.test_trace = Some(trace.clone());
+    let name = "cua-driver";
+    let path = home.join(".agents/skills").join(name);
+    source(&path, name);
+    let scope = global();
+    let url = "https://github.com/trycua/cua.git";
+    let document = "libs/cua-driver/rust/Skills/cua-driver/SKILL.md";
+    let entry = serde_json::json!({
+        "source":"trycua/cua","sourceType":"github","sourceUrl":url,"skillPath":document,
+        "skillFolderHash":"0".repeat(40),"commit":"1".repeat(40),
+        "installedAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"
+    });
+    fs::write(e.lock_path(&scope).unwrap(), serde_json::to_vec(&serde_json::json!({
+        "version":3,"skills":{(name):entry}
+    })).unwrap()).unwrap();
+    let start = Instant::now();
+    let checks = check_updates(&e, &scope).unwrap();
+    let check_time = start.elapsed();
+    assert_eq!(checks[0].status, "available", "{}", checks[0].message);
+    let mut op = addition(Path::new(url), scope.clone(), false);
+    op.action = "update".into();
+    op.source = None;
+    op.skills = vec![name.into()];
+    op.agents.clear();
+    op.update_selection = Some(reviewed_update(&checks[0], vec![path.to_string_lossy().into_owned()]));
+    let start = Instant::now();
+    let result = apply(&e, &op).unwrap();
+    eprintln!("check={check_time:?}, confirmed update={:?}", start.elapsed());
+    assert_eq!(result.items[0].status, "complete", "{}: {}", result.logs, result.items[0].message);
+    let lock = e.lock(&scope).unwrap();
+    let updated = &lock["skills"][name];
+    assert_eq!(updated["sourceUrl"], url);
+    assert_eq!(updated["skillPath"], document);
+    assert_eq!(updated["commit"], checks[0].latest_commit.as_deref().unwrap());
+    let log = fs::read_to_string(&trace).unwrap();
+    assert_eq!(log.lines().filter(|s| s.contains("built-in: git") && s.contains(" clone ")).count(), 1);
+    fs::write(&trace, "").unwrap();
+    let start = Instant::now();
+    let current = check_updates(&e, &scope).unwrap();
+    eprintln!("recheck={:?}, hash length={}", start.elapsed(), updated["skillFolderHash"].as_str().unwrap().len());
+    assert_eq!(current[0].status, "current", "{}", current[0].message);
+    let log = fs::read_to_string(trace).unwrap();
+    assert!(log.contains("ls-tree"));
+    assert!(!log.contains("sparse-checkout set"));
+}
+
+#[test]
+fn unchanged_github_folders_skip_files_after_unrelated_commit() {
+    let temp = TemporaryDirectory::new().unwrap();
+    let home = temp.0.join("home");
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    let mut e = engine(&home);
+    let scope = global();
+    let repo = temp.0.join("repo");
+    let names = ["one", "two"];
+    for name in names {
+        source(&repo.join("skills").join(name), name);
+        source(&home.join(".agents/skills").join(name), name);
+    }
+    inspection_session::git(&e, &repo, &["init", "-q", "-b", "main"]).unwrap();
+    git_commit(&e, &repo, "installed");
+    let url = "https://github.com/skills-space-fixture/two-folders.git";
+    fs::write(home.join(".gitconfig"), format!("[url \"{}\"]\n    insteadOf = {url}\n", file_url(&repo))).unwrap();
+    let git = |object: &str| inspection_session::git(&e, &repo, &["rev-parse", object]).unwrap().trim().to_owned();
+    let mut lock = serde_json::json!({"version":3,"skills":{}});
+    for name in names {
+        lock["skills"][name] = serde_json::json!({
+            "source":"skills-space-fixture/two-folders","sourceType":"github","sourceUrl":url,
+            "skillPath":format!("skills/{name}/SKILL.md"),"skillFolderHash":git(&format!("HEAD:skills/{name}")),
+            "commit":git("HEAD"), "installedAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"
+        });
+    }
+    fs::write(e.lock_path(&scope).unwrap(), serde_json::to_vec(&lock).unwrap()).unwrap();
+    let inventory = e.inventory(&scope).unwrap();
+    for name in names {
+        update_safety::remember(&e, &scope, name, &inventory).unwrap();
+    }
+    fs::write(repo.join("README.md"), "unrelated").unwrap();
+    git_commit(&e, &repo, "docs");
+    fs::write(home.join(".agents/skills/two/note.txt"), "local").unwrap();
+    let trace = temp.0.join("trace");
+    e.test_trace = Some(trace.clone());
+    let statuses = check_updates(&e, &scope).unwrap();
+    assert_eq!(statuses.len(), 2);
+    for result in statuses {
+        assert_eq!(result.status, "current", "{}", result.message);
+        assert_eq!(result.local_state, if result.skill == "one" { "clean" } else { "modified" });
+        assert_eq!(result.latest_revision, result.current_revision);
+    }
+    let log = fs::read_to_string(trace).unwrap();
+    assert_eq!(log.lines().filter(|s| s.contains("built-in: git") && s.contains(" clone ")).count(), 1);
+    assert!(!log.contains("sparse-checkout set"));
 }

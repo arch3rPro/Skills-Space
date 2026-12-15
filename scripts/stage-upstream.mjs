@@ -20,6 +20,7 @@ rmSync(destination, { recursive: true, force: true });
 mkdirSync(destination, { recursive: true });
 copyFileSync(resolve("scripts/tweakcn-LICENSE.txt"), `${destination}/TWEAKCN-LICENSE`);
 copyFileSync(resolve("docs/research/ui-theme-sources.md"), `${destination}/THEME-SOURCES.md`);
+copyFileSync(resolve("scripts/update-git.mjs"), `${destination}/update-git.mjs`);
 copyFileSync(resolve("scripts/prepare-skill-tree.mjs"), `${destination}/prepare-skill-tree.mjs`);
 copyFileSync(resolve("scripts/install-reviewed-git.mjs"), `${destination}/install-reviewed-git.mjs`);
 copyFileSync(resolve("scripts/inspect-upstream-dependencies.mjs"), `${destination}/inspect-upstream-dependencies.mjs`);

@@ -23,6 +23,7 @@ pub mod restoration;
 pub mod shared_installs;
 pub mod skill_sync;
 pub mod source_removal;
+mod update_git;
 mod update_scope;
 mod update_safety;
 pub mod usage;
@@ -452,13 +453,14 @@ impl Engine {
         command
     }
     fn cli(&self, args: &[String], target: &Target) -> Result<ProcessResult, String> {
-        self.cli_with_internal(args, target, false)
+        self.cli_with_internal(args, target, false, None)
     }
     fn cli_with_internal(
         &self,
         args: &[String],
         target: &Target,
         internal_update: bool,
+        updates: Option<&update_git::Prepared>,
     ) -> Result<ProcessResult, String> {
         let directory = target.directory(&self.home)?;
         let mut command = self.command(&self.node, &directory);
@@ -495,6 +497,9 @@ impl Engine {
             command.env("INSTALL_INTERNAL_SKILLS", "1");
         } else {
             command.env_remove("INSTALL_INTERNAL_SKILLS");
+        }
+        if let Some(updates) = updates {
+            updates.configure(self, &mut command);
         }
         command
             .arg(self.resources.join("skills/bin/cli.mjs"))
@@ -1413,7 +1418,7 @@ fn prepare_skill_tree(engine: &Engine, root: &Path, revision: &str) -> Result<()
 }
 fn clone_repository(engine: &Engine, location: &GitSource) -> Result<TemporaryDirectory, String> {
     let temp = clone_index(engine, location)?;
-    prepare_skill_tree(engine, &temp.0.join("repo"), if location.reference.as_deref().is_some_and(is_commit) { "FETCH_HEAD" } else { "HEAD" })?;
+    prepare_skill_tree(engine, &temp.0.join("repo"), update_git::revision(location))?;
     Ok(temp)
 }
 fn clone_index(engine: &Engine, location: &GitSource) -> Result<TemporaryDirectory, String> {
@@ -2668,7 +2673,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
     let mut source_cache = SourceCache::default();
     let mut update_snapshots = BTreeMap::new();
     if operation.action == "update" {
-        prefetch_source_documents(engine, operation.skills.iter().map(|name| &initial_lock["skills"][name]), &mut source_cache);
+        update_git::prepare(engine, &operation.target, &initial_lock, operation.skills.iter(), None, &mut source_cache);
         for name in &operation.skills {
             update_snapshots.insert(
                 name.clone(),
@@ -2719,7 +2724,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
         if operation.action == "add" {
             engine.report_installation("installing", 0, operation.skills.len());
         }
-        let output = engine.cli_with_internal(&args, &operation.target, internal);
+        let output = engine.cli_with_internal(&args, &operation.target, internal, Some(&source_cache.updates));
         if operation.action == "add" {
             engine.report_installation("verifying", 0, operation.skills.len());
         }
@@ -2880,7 +2885,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                         if !preserved_lock_entry(engine, &single.target, &initial_lock, &before_lock, name) {
                             Err("The update source changed. Check updates again.".into())
                         } else {
-                            update_scope::install(engine, &single, &before, &before_lock, selection, snapshot)
+                            update_scope::install(engine, &single, &before, &before_lock, selection, snapshot, &source_cache.updates)
                         }
                     } else if entry[revision_key(&single.target, entry)].as_str()
                         .is_some_and(|hash| snapshot.hashes.iter().any(|candidate| candidate == hash))
@@ -2888,7 +2893,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                         Ok(ProcessResult { success: true, stdout: String::new(), stderr: String::new() })
                     } else {
                         skill_sync::update_args(engine, &single, &before, entry, None)
-                            .and_then(|args| engine.cli_with_internal(&args, &single.target, snapshot.internal))
+                            .and_then(|args| engine.cli_with_internal(&args, &single.target, snapshot.internal, Some(&source_cache.updates)))
                     }
                 } else {
                     let args = operation_args_with_agents(engine, &single, Some(&before.agents))?;
@@ -3289,6 +3294,7 @@ struct SourceSnapshot {
 }
 #[derive(Default)]
 struct SourceCache {
+    updates: update_git::Prepared,
     commits: BTreeMap<PathBuf, String>,
     locations: BTreeMap<String, Result<GitSource, String>>,
     checkouts: BTreeMap<String, Result<TemporaryDirectory, String>>,
@@ -3400,11 +3406,11 @@ fn installed_source(entry: &serde_json::Value) -> Result<std::borrow::Cow<'_, se
     Ok(std::borrow::Cow::Owned(pinned))
 }
 
-fn source_document(
+fn source_location(
     engine: &Engine,
     entry: &serde_json::Value,
     cache: &mut SourceCache,
-) -> Result<(PathBuf, PathBuf), String> {
+) -> Result<GitSource, String> {
     let source = update_scope::git_address(entry)
         .ok_or("A complete Git source address is required. Preview the original source again.")?;
     let location = cache
@@ -3421,6 +3427,14 @@ fn source_document(
         .as_str()
         .map(str::to_owned)
         .or(location.reference);
+    Ok(location)
+}
+fn source_document(
+    engine: &Engine,
+    entry: &serde_json::Value,
+    cache: &mut SourceCache,
+) -> Result<(PathBuf, PathBuf), String> {
+    let location = source_location(engine, entry, cache)?;
     let checkout = cache.checkout(engine, &location)?;
     let root = dunce::canonicalize(checkout.0.join("repo")).map_err(|e| e.to_string())?;
     let document = entry["skillPath"]
@@ -3632,7 +3646,11 @@ fn check_skill_update(
             .ok_or_else(|| published.and_then(|item| item["error"].as_str())
                 .unwrap_or("Cannot read discovery index.").to_owned())
     } else if can_check_skill_source(inventory, skill) {
-        source_snapshot_from_entry(engine, target, &skill.name, entry, source_cache)
+        if let Some(snapshot) = source_cache.updates.unchanged.remove(&skill.name) {
+            Ok(snapshot)
+        } else {
+            source_snapshot_from_entry(engine, target, &skill.name, entry, source_cache)
+        }
     } else {
         Err(if entry["sourceType"] == "well-known" {
             "Download sources cannot be checked automatically. Preview the discovery source and confirm installation again to refresh content.".into()
@@ -3789,15 +3807,16 @@ fn check_updates_in_scope(
             .map(|_| {
                 scope.spawn(|| {
                     let mut output = Vec::new();
-                    let mut cache = SourceCache::default();
                     loop {
+                        let mut cache = SourceCache::default();
                         let index = next.fetch_add(1, Ordering::Relaxed);
                         let Some(group) = groups.get(index) else {
                             break;
                         };
-                        prefetch_source_documents(engine, group.iter()
+                        update_git::prepare(engine, target, &lock, group.iter()
                             .filter(|(_, skill)| can_check_skill_source(&inventory, skill))
-                            .map(|(_, skill)| &lock["skills"][&skill.name]), &mut cache);
+                            .map(|(_, skill)| &skill.name), Some(&inventory), &mut cache);
+                        let start = output.len();
                         let website_names: BTreeSet<_> = group.iter().filter_map(|(_, skill)| {
                             let entry = &lock["skills"][&skill.name];
                             (entry["sourceType"] == "well-known" && can_check_skill_source(&inventory, skill))
@@ -3814,6 +3833,9 @@ fn check_updates_in_scope(
                                     engine, target, skill, &inventory, &lock, &mut cache, website.as_ref(),
                                 ),
                             ));
+                        }
+                        if output[start..].iter().any(|(_, status)| status.status == "available") {
+                            update_git::retain(engine, target, cache);
                         }
                     }
                     output
