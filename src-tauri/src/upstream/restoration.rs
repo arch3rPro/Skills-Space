@@ -384,11 +384,20 @@ pub(super) fn local_snapshot(
         let (signature, hash) = renamed_document(engine, &path.join(&skill.path), name, skill.signature.as_deref())?;
         return Ok(SourceSnapshot { commit: None, internal: false, signature: Some(signature), hashes: vec![hash] });
     }
+    let mut hashes = vec![skill.fingerprint.ok_or("Local source exceeds verification limits.")?];
+    // Global installs made by older CLI versions used the legacy folder hash.
+    if entry[revision_key(target, entry)].as_str() != Some(&hashes[0]) {
+        let directory = path.join(&skill.path).to_string_lossy().into_owned();
+        let docs = engine.documents(std::slice::from_ref(&directory))?;
+        if let Some(legacy) = docs.get(&directory).and_then(|doc| doc.legacy_hash.clone()) {
+            hashes.push(legacy);
+        }
+    }
     Ok(SourceSnapshot {
         commit: None,
         internal: false,
         signature: Some(skill.signature.ok_or("Local source exceeds verification limits.")?),
-        hashes: vec![skill.fingerprint.ok_or("Local source exceeds verification limits.")?],
+        hashes,
     })
 }
 fn entry_snapshot(

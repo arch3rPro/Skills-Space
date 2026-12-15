@@ -1564,6 +1564,10 @@ mod tests {
             let changed = original.replace("Single body", "Updated body");
             fs::write(&source, &changed).unwrap();
             if copy {
+                let names = BTreeSet::from(["fixture-skill".to_owned()]);
+                let checks = check_updates_in_scope(&e, &global(), None, Some(&names)).unwrap();
+                assert_eq!(checks.len(), 1);
+                assert_eq!(checks[0].status, "available");
                 let sources = vec![format!(
                     "{}/./{}",
                     source

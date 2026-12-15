@@ -289,7 +289,12 @@ function updateSource(entry, target) {
   return source + (entry.ref ? '#' + entry.ref : '');
 }
 
+function websiteReview(installation, currentHash, digest) {
+  return createHash('sha256').update(JSON.stringify([installation, currentHash, digest])).digest('hex');
+}
+
 function checkedRevision(installation, plan, name, currentHash) {
+  if (plan.digests) return websiteReview(installation, currentHash, plan.digests.get(name));
   return createHash('sha256').update(JSON.stringify([
     installation, currentHash, plan.hashes.get(name), plan.git?.commit, plan.digests?.get(name),
   ])).digest('hex');
@@ -420,7 +425,7 @@ export function managedLifecycle(withFileLock) {
       const env = gitEnvironment(directory);
       const options = { cwd: directory, env, signal, timeout: !local && parsed.type !== 'well-known' ? gitTimeout : 60000, maxBuffer: 2 * 1024 * 1024 };
       if (parsed.type === 'well-known') {
-        const inspected = await execute(process.execPath, [providerInspector, parsed.url, alias ? '--alias' : '', alias?.from ?? '', alias?.to ?? '', packagePath], options);
+        const inspected = await execute(process.execPath, [providerInspector, parsed.url, alias ? '--alias' : only ? '--only' : '', alias?.from ?? only ?? '', alias?.to ?? '', packagePath], options);
         const published = JSON.parse(inspected.stdout);
         if (published.directDownload) {
           const downloaded = await execute(process.execPath, [downloader, parsed.url, directory, packagePath], options);
@@ -578,7 +583,7 @@ export function managedLifecycle(withFileLock) {
     const installation = updateOrigin(target, name, entry)?.id;
     if (!source || !installation || !(await updateDirectory(installed))) throw new InstallRejection('update-unavailable');
     if (expected && installation !== expected.installation) throw new InstallRejection('update-conflict');
-    const inspected = await preview(source, target, signal, { alias: aliasOf(entry, name), includeInternal: true });
+    const inspected = await preview(source, target, signal, { alias: aliasOf(entry, name), includeInternal: true, only: name });
     const plan = plans.get(inspected.token);
     if (!plan?.hashes.has(name)) { plans.delete(inspected.token); throw new InstallRejection('update-unavailable'); }
     const currentHash = await contentHash(installed);
@@ -610,7 +615,7 @@ export function managedLifecycle(withFileLock) {
       const source = updateSource(entry, target);
       if (!source || !(await updateDirectory(join(root, '.agents/skills', name)))) continue;
       ids.set(name, id);
-      const key = JSON.stringify([source, entry.skillName ? name : null]);
+      const key = JSON.stringify([source, entry.sourceType === 'well-known', entry.skillName && entry.sourceType !== 'well-known' ? name : null]);
       const group = groups.get(key) ?? [];
       group.push(name);
       groups.set(key, group);
@@ -620,13 +625,40 @@ export function managedLifecycle(withFileLock) {
       const source = updateSource(entries[group[0]], target);
       let inspected;
       try {
+        if (entries[group[0]].sourceType === 'well-known') {
+          const originals = group.map(name => entries[name].skillName || name);
+          const { stdout } = await execute(process.execPath,
+            [providerInspector, source, '--check-index', JSON.stringify(originals), '', require.resolve('skills/package.json')],
+            { signal, timeout: 60000, maxBuffer: 2 * 1024 * 1024 });
+          const index = JSON.parse(stdout);
+          for (const name of group) {
+            const entry = entries[name], installation = ids.get(name);
+            const published = index[entry.skillName || name];
+            const currentRevision = entry.wellKnownDigest, latestRevision = published?.digest;
+            const installed = join(root, '.agents/skills', name);
+            const currentHash = await contentHash(installed).catch(() => null);
+            const status = !currentHash || !currentRevision || !latestRevision ? 'unknown'
+              : currentRevision === latestRevision ? 'current' : 'available';
+            const review = status === 'available' ? websiteReview(installation, currentHash, latestRevision) : null;
+            const local = await installedRevisionMatches(installed, entry).catch(() => null);
+            result.set(name, { name, installation, status, currentRevision, latestRevision, review,
+              localState: local === true ? 'clean' : local === false ? 'modified' : 'unverified',
+              message: published?.error ?? (published?.removed ? 'Skill no longer published.' : undefined) });
+          }
+          continue;
+        }
         inspected = await preview(source, target, signal, { includeInternal: true, alias: aliasOf(entries[group[0]], group[0]), checkRevisions: new Map(group.map(name => [name, entries[name]?.computedHash || entries[name]?.skillFolderHash])) });
         const plan = plans.get(inspected.token);
         for (const name of group) {
           const entry = entries[name];
           const installed = join(root, '.agents/skills', name);
           const currentRevision = entry.wellKnownDigest || entry.computedHash || entry.skillFolderHash || null;
-          const revisions = plan?.website && !plan.download ? [plan.digests?.get(name)].filter(Boolean) : plan?.sourceRevisions?.get(name) ?? [];
+          if (inspected.unchanged?.includes(name)) {
+            result.set(name, { name, installation: ids.get(name), review: null, status: 'current', localState: 'clean',
+              currentRevision, latestRevision: currentRevision, latestCommit: inspected.commit });
+            continue;
+          }
+          const revisions = plan?.sourceRevisions?.get(name) ?? [];
           const latestRevision = revisions[0] ?? null;
           const localMatch = await recordedSnapshotMatches(target, name, entry, installed, signal).catch(() => null);
           const localState = localMatch === true ? 'clean' : localMatch === false ? 'modified' : 'unverified';
@@ -638,7 +670,7 @@ export function managedLifecycle(withFileLock) {
         }
       } catch (error) {
         if (signal?.aborted) throw error;
-        for (const name of group) result.set(name, { name, installation: ids.get(name), status: 'unknown', localState: 'unverified', currentRevision: null, latestRevision: null });
+        for (const name of group) result.set(name, { name, installation: ids.get(name), status: 'unknown', localState: 'unverified', currentRevision: null, latestRevision: null, message: entries[name].sourceType === 'well-known' ? 'Cannot read discovery index.' : 'Cannot read update source.' });
       } finally {
         if (inspected) plans.delete(inspected.token);
       }
@@ -692,7 +724,7 @@ export function managedLifecycle(withFileLock) {
     const website = entry?.sourceType === 'well-known' && typeof entry.wellKnownDigest === 'string';
     if (!pinned && !website) return direct;
     try {
-      const inspected = await preview(pinned ?? source, target, signal ?? AbortSignal.timeout(60000), { includeInternal: true, alias: aliasOf(entry, name), captureName: website ? name : null });
+      const inspected = await preview(pinned ?? source, target, signal ?? AbortSignal.timeout(gitTimeout), { includeInternal: true, alias: aliasOf(entry, name), captureName: website ? name : null });
       const plan = plans.get(inspected.token);
       plans.delete(inspected.token);
       if (pinned && plan?.git?.commit !== (entry.commit ?? recorded)) return null;
@@ -715,7 +747,7 @@ export function managedLifecycle(withFileLock) {
       const local = plan.files.get(plan.name);
       if (local && await reviewRevision(local.path, { name: plan.name }) !== local.revision) throw new InstallRejection('preview-expired');
       if (plan.website) {
-        const checked = await preview(plan.source, target, AbortSignal.timeout(60000), { alias: plan.alias, includeInternal: true });
+        const checked = await preview(plan.source, target, AbortSignal.timeout(gitTimeout), { alias: plan.alias, includeInternal: true, only: plan.name });
         const current = plans.get(checked.token);
         plans.delete(checked.token);
         if (current?.hashes.get(plan.name) !== plan.latestHash) throw new InstallRejection('preview-expired');

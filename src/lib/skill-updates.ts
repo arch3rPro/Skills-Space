@@ -1,4 +1,4 @@
-import { displayHomePath, type InstalledSkill, type UpdateStatus } from "./upstream.ts";
+import { displayHomePath, skillCollection, type InstalledSkill, type UpdateStatus } from "./upstream.ts";
 
 // The host supplies the lock identity. Labels and repository grouping are presentation only.
 export type UpdateOrigin = {
@@ -90,6 +90,26 @@ export function compareCommits(origin: UpdateOrigin, latest?: string | null): st
   return `https://github.com/${repo}/compare/${commit}..${latest}`;
 }
 
+// Scope the request before any source is contacted. Text and status only affect display.
+export function updateCheckScope(skills: InstalledSkill[], agent: string | null, bySource: boolean) {
+  const managed = skills.filter(skill => (!agent || skill.agents.includes(agent)) && skill.updateable
+    && skillCollection(skill, agent ?? undefined) === "managed");
+  const ids = [...new Set(managed.flatMap(skill => skill.cliManaged && skill.updateOrigin ? [skill.updateOrigin.id] : []))];
+  // Synced copies have no installation ID. Agent checks retain the normal sync lifecycle.
+  const names = [...new Set(managed.filter(skill => skill.cliManaged || skill.sourceType === "local-sync").map(skill => skill.name))];
+  return { ids, installations: bySource ? ids : undefined, skills: agent && !bySource ? names : undefined };
+}
+
+// Origin IDs include scope and the lock entry. An inventory read never proves a new revision.
+export function retainUpdateChecks(previous: UpdateStatus[], skills: InstalledSkill[], completed: string[] = []) {
+  const done = new Set(completed);
+  const live = new Map(skills.filter(skill => skill.updateable && skill.cliManaged && skill.updateOrigin)
+    .map(skill => [skill.updateOrigin?.id, skill.name]));
+  return previous.filter(item => !done.has(item.skill) && (item.installation
+    ? live.get(item.installation) === item.skill
+    : skills.some(skill => skill.name === item.skill && skill.sourceType === "local-sync" && skill.updateable)));
+}
+
 // A partial check replaces the requested entries, including ones no longer available.
 export function mergeUpdateChecks<T extends { installation?: string | null }>(
   previous: T[], checked: T[], selection?: string[],
@@ -101,7 +121,11 @@ export function mergeUpdateChecks<T extends { installation?: string | null }>(
 }
 
 // Clearing a filter changes visibility, not the scope of an already checked update.
-export function desktopUpdateChecks(previous: UpdateStatus[], checked: UpdateStatus[], selection?: string[]) {
+export function desktopUpdateChecks(previous: UpdateStatus[], checked: UpdateStatus[], selection?: string[], skills?: string[]) {
+  if (skills) {
+    const names = new Set(skills);
+    return [...previous.filter(item => !names.has(item.skill)), ...checked.filter(item => names.has(item.skill))];
+  }
   return mergeUpdateChecks(previous, selection ? checked.map(item => ({ ...item, sourceScoped: true })) : checked, selection);
 }
 

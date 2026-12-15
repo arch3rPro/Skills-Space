@@ -1,30 +1,133 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { GitBranchIcon } from "lucide-react";
+import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Modal, ModalActions } from "@/components/modal";
+import { errorSummary } from "@/lib/error-summary";
+import { InventoryToolbarSearch } from "@/components/inventory-toolbar";
 import { Hint } from "@/components/hint";
 import { SkillDetailField, SkillVersionMetadata } from "@/components/skill-detail";
 import { VersionValue } from "@/components/version-value";
 import {
-  DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
+  DropdownMenuGroup, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+  DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { compareCommits, updateSourceLabel, type ReviewedUpdate, type UpdateOrigin } from "@/lib/skill-updates";
 import { displayHomePath } from "@/lib/upstream";
 
 type Choice = { value: string; label: string };
 
-export function UpdateSourceChoices({ types, sources, value, onChange, zh }: {
+type SourceChoicesProps = {
   types: Choice[]; sources: Choice[]; value: string; onChange: (value: string) => void; zh: boolean;
-}) {
-  const choices = (options: Choice[], label: string) => <DropdownMenuGroup>
+};
+
+function InstallationSources({ sources, value, onChange, zh }: Omit<SourceChoicesProps, "types">) {
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const label = zh ? "安装来源" : "Installation source";
+  const searchLabel = zh ? "搜索安装来源" : "Search installation sources";
+  const needle = query.trim().toLowerCase();
+  const matches = needle ? sources.filter(option => option.label.toLowerCase().includes(needle)) : sources;
+  const selected = sources.find(option => option.value === value);
+  return <DropdownMenuSub onOpenChange={() => setQuery("")}>
+    <DropdownMenuSubTrigger>
+      <span className="min-w-0 flex-1">
+        {label}
+        {selected && <span className="mt-0.5 block max-w-60 whitespace-normal text-xs text-muted-foreground [overflow-wrap:anywhere]">{selected.label}</span>}
+      </span>
+    </DropdownMenuSubTrigger>
+    <DropdownMenuPortal>
+      <DropdownMenuSubContent aria-label={label} collisionPadding={8} sideOffset={4}
+        className="flex max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-[min(22rem,calc(100vw-2rem))] flex-col"
+        onFocus={event => {
+          if (event.target === event.currentTarget) {
+            event.preventDefault();
+            search.current?.focus();
+          }
+        }}>
+        <div className="p-1" onKeyDown={event => {
+          // Let the input handle text editing instead of the menu's typeahead.
+          if (event.key === "Escape" || event.key === "Tab" || (event.key === "ArrowLeft" && !query)) return;
+          event.stopPropagation();
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            const items = results.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
+            if (items?.length) items[event.key === "ArrowDown" ? 0 : items.length - 1].focus();
+          }
+        }}>
+          <InventoryToolbarSearch inputRef={search} label={searchLabel} placeholder={searchLabel} value={query} onChange={setQuery} />
+        </div>
+        <DropdownMenuRadioGroup ref={results} className="overflow-y-auto" aria-label={label} value={value} onValueChange={onChange}>
+          {matches.map((option, index) => <DropdownMenuRadioItem key={option.value} value={option.value}
+            onKeyDown={event => {
+              if (index === 0 && event.key === "ArrowUp") {
+                event.preventDefault();
+                search.current?.focus();
+              }
+            }}>
+            <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{option.label}</span>
+          </DropdownMenuRadioItem>)}
+          {!matches.length && <div role="status" className="px-2 py-3 text-sm text-muted-foreground">
+            {zh ? "没有匹配的安装来源" : "No matching installation sources"}
+          </div>}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuPortal>
+  </DropdownMenuSub>;
+}
+
+export function UpdateSourceChoices({ types, sources, value, onChange, zh }: SourceChoicesProps) {
+  const label = zh ? "来源类型" : "Source type";
+  return <DropdownMenuGroup>
     <DropdownMenuLabel>{label}</DropdownMenuLabel>
     <DropdownMenuRadioGroup value={value} onValueChange={onChange} aria-label={label}>
-      {options.map(option => <DropdownMenuRadioItem key={option.value} value={option.value}>
+      {types.map(option => <DropdownMenuRadioItem key={option.value} value={option.value}>
         <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{option.label}</span>
       </DropdownMenuRadioItem>)}
     </DropdownMenuRadioGroup>
+    {!!sources.length && <>
+      <DropdownMenuSeparator />
+      <InstallationSources sources={sources} value={value} onChange={onChange} zh={zh} />
+    </>}
   </DropdownMenuGroup>;
+}
+
+type FailedCheck = { name: string; installation: string; message?: string };
+
+function checkFailureReason(message: string, zh: boolean) {
+  if (/Cannot read discovery index/.test(message)) return zh ? "无法读取网站的技能列表。" : "Could not read the website’s skill list.";
+  if (/Duplicate skill name in the index/.test(message)) return zh ? "网站列出了多个同名技能。" : "The website lists multiple skills with this name.";
+  if (/Could not read the published skill files/.test(message)) return zh ? "网站提供的技能文件不完整或无法读取。" : "The published files are incomplete or unreadable.";
+  if (/Skill no longer published|removed or renamed/.test(message)) return zh ? "来源中找不到这个技能，可能已改名或移除。" : "The skill may have been renamed or removed.";
+  if (/No such file or directory|os error 2/.test(message)) return zh ? "找不到来源目录或技能文件。" : "The source folder or skill file is missing.";
+  return errorSummary(message, zh) ?? (zh ? "无法核对来源，请检查安装来源和网络连接。" : "Check the installation source and network connection.");
+}
+
+export function UpdateCheckFailures({ failures, disabled, retry, zh }: {
+  failures: FailedCheck[]; disabled: boolean; retry: (ids: string[]) => void; zh: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!failures.length) return null;
+  const label = zh ? failures.length + " 项检查失败" : failures.length + " checks failed";
   return <>
-    {choices(types, sources.length ? (zh ? "来源类型" : "Source type") : (zh ? "来源" : "Source"))}
-    {!!sources.length && <><DropdownMenuSeparator />{choices(sources, zh ? "安装来源" : "Installation source")}</>}
+    <Button variant="outline" aria-label={label} disabled={disabled} onClick={() => setOpen(true)}>
+      <CircleAlertIcon aria-hidden="true" />{label}
+    </Button>
+    <Modal compact open={open} onClose={() => setOpen(false)} title={zh ? "未能检查更新" : "Update checks failed"}>
+      <ul className="divide-y">
+        {failures.map(item => <li key={item.installation} className="flex flex-col gap-1 py-3 [overflow-wrap:anywhere]">
+          <span className="font-medium">{item.name}</span>
+          <span className="text-sm text-muted-foreground">{checkFailureReason(item.message ?? "", zh)}</span>
+        </li>)}
+      </ul>
+      <ModalActions>
+        <Button variant="outline" onClick={() => setOpen(false)}>{zh ? "关闭" : "Close"}</Button>
+        <Button disabled={disabled} onClick={() => { setOpen(false); retry(failures.map(item => item.installation)); }}>
+          {zh ? "重试失败项" : "Retry failed checks"}
+        </Button>
+      </ModalActions>
+    </Modal>
   </>;
 }
 

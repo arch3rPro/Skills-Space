@@ -357,6 +357,19 @@ fn pinned172_shared_paths_bom_metadata_and_local_source_lock() {
         e.lock(&global()).unwrap()["skills"]["constructor"]["sourceType"],
         "local"
     );
+    let mut lock = e.lock(&global()).unwrap();
+    let path = source.to_string_lossy().into_owned();
+    let docs = e.documents(std::slice::from_ref(&path)).unwrap();
+    let legacy = docs[&path].legacy_hash.as_ref().unwrap();
+    lock["skills"]["constructor"]["skillFolderHash"] = serde_json::json!(legacy);
+    fs::write(e.home.join(".agents/.skill-lock.json"), serde_json::to_vec(&lock).unwrap()).unwrap();
+    let installed = e.home.join(".agents/skills/constructor");
+    fs::write(installed.join("notes.md"), "local edit").unwrap();
+    let checked = check_updates(&e, &global()).unwrap();
+    assert_eq!(checked[0].status, "current");
+    assert_eq!(checked[0].local_state, "modified");
+    fs::write(source.join("notes.md"), "source update").unwrap();
+    assert_eq!(check_updates(&e, &global()).unwrap()[0].status, "available");
     op.action = "remove".into();
     let result = apply(&e, &op).unwrap();
     assert_eq!(result.items[0].status, "complete", "{}", result.logs);

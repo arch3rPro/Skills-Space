@@ -22,11 +22,24 @@ pub(super) fn inspect_with_alias(
     include_internal: bool,
     alias: Option<(&str, &str)>,
 ) -> Result<Inspection, String> {
+    inspect_selected(engine, source, url, include_internal, alias, None)
+}
+
+fn inspect_selected(
+    engine: &Engine,
+    source: &str,
+    url: &str,
+    include_internal: bool,
+    alias: Option<(&str, &str)>,
+    only: Option<&str>,
+) -> Result<Inspection, String> {
     validate_url(url)?;
     let mut command = engine.command(&engine.node, &engine.home);
     command.arg(engine.resources.join("inspect-upstream-provider.mjs")).arg(url);
     if let Some((original, name)) = alias {
         command.args(["--alias", original, name]);
+    } else if let Some(name) = only {
+        command.args(["--only", name]);
     }
     let output = run_process(&mut command)?;
     if !output.success {
@@ -161,7 +174,7 @@ pub(super) fn snapshot(
     let entry = &lock["skills"][name];
     let source = reinstall_source(entry).ok_or("No reliable discovery URL was recorded.")?;
     let alias = entry["skillName"].as_str().map(|original| (original, name));
-    let inspection = inspect_with_alias(engine, &source, &source, true, alias)?;
+    let inspection = inspect_selected(engine, &source, &source, true, alias, Some(name))?;
     let skill = inspection
         .skills
         .into_iter()
@@ -180,37 +193,22 @@ pub(super) fn snapshot(
         ],
     })
 }
-pub(super) fn removed(
+pub(super) fn check_index(
     engine: &Engine,
-    entry: &serde_json::Value,
-    name: &str,
-) -> Result<bool, String> {
-    let source = reinstall_source(entry).ok_or("No reliable discovery URL.")?;
-    let name = entry["skillName"].as_str().unwrap_or(name);
+    source: &str,
+    names: &BTreeSet<&str>,
+) -> Result<serde_json::Value, String> {
+    validate_url(source)?;
     let output = run_process(
-        engine
-            .command(&engine.node, &engine.home)
+        engine.command(&engine.node, &engine.home)
             .arg(engine.resources.join("inspect-upstream-provider.mjs"))
-            .args([
-                source.as_str(),
-                "--check-name",
-                name,
-                entry["wellKnownDigest"]
-                    .as_str()
-                    .ok_or("No recorded digest.")?,
-            ]),
+            .args([source, "--check-index"])
+            .arg(serde_json::to_string(names).map_err(|e| e.to_string())?),
     )?;
     if !output.success {
         return Err(output.stderr);
     }
-    let data: serde_json::Value =
-        serde_json::from_str(&output.stdout).map_err(|e| e.to_string())?;
-    if data["status"] == "error" {
-        return Err("Cannot read discovery index.".into());
-    }
-    Ok(data["removedSkills"]
-        .as_array()
-        .is_some_and(|v| v.iter().any(|n| n == name)))
+    serde_json::from_str(&output.stdout).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -546,6 +544,16 @@ if(kind==='tgz') {
         let result = apply(&e, &op).unwrap();
         assert_eq!(result.items[0].status, "complete", "{}", result.logs);
         assert!(e.home.join(".hermes/skills/md-skill/SKILL.md").is_file());
+        let changed = format!("{md}Version 2\n");
+        server.put("/downloads/skill.md", &changed);
+        server.index(v2(vec![
+            artifact(&e, "md-skill", "/downloads/skill.md", "skill-md", changed.as_bytes()),
+            artifact(&e, "unused", "/downloads/unavailable.tgz", "archive", &tar),
+        ]));
+        let checked = check_updates(&e, &global()).unwrap();
+        assert_eq!(checked[0].status, "available");
+        let snapshot = snapshot(&e, &global(), "md-skill").unwrap();
+        assert_eq!(snapshot.hashes.first(), checked[0].latest_revision.as_ref());
         op.action = "remove".into();
         op.source_hashes = None;
         assert_eq!(apply(&e, &op).unwrap().items[0].status, "complete");

@@ -79,10 +79,35 @@ if(process.argv[3]==="--document") {
  }
  if(!document)throw new Error("Skill document is not in the published index.");
  console.log(JSON.stringify(document));
-} else if(process.argv[3]==="--check-name") {
- const result=await contract.check(source,[{name:process.argv[4],digest:process.argv[5]}]);
- if(failures.length)throw new Error("Update check was incomplete.");
- console.log(JSON.stringify(result));
+} else if(process.argv[3]==="--check-index") {
+  // Match the pinned CLI's update protocol. Only legacy entries need their files.
+  const names = new Set(JSON.parse(process.argv[4]));
+  const scope = provider.getScope(source);
+  const index = (await provider.fetchIndexCandidates(source, {updateCheck:true}))
+    .find(candidate => !scope || candidate.resolvedBaseUrl !== scope.rootBaseUrl);
+  if (!index) throw new Error("Cannot read discovery index.");
+  const entries = new Map();
+  for (const entry of index.entries) {
+    if (names.has(entry.name)) entries.set(entry.name, entries.has(entry.name) ? null : entry);
+  }
+  const revisions = new Map();
+  for (const name of names) {
+    if (!entries.has(name)) { revisions.set(name, {removed:true}); continue; }
+    const entry = entries.get(name);
+    if (!entry) { revisions.set(name, {error:"Duplicate skill name in the index."}); continue; }
+    if (entry.version === "0.2.0") { revisions.set(name, {digest:entry.digest}); continue; }
+    const before = failures.length;
+    networkBytes = 0;
+    try {
+      const skill = await provider.fetchSkillByEntry(entry);
+      if (skill && failures.length === before) {
+        revisions.set(name, {digest:contract.digest(skill)});
+        continue;
+      }
+    } catch { /* Failure is scoped to this installed skill. */ }
+    revisions.set(name, {error:"Could not read the published skill files."});
+  }
+  console.log(JSON.stringify(Object.fromEntries(revisions)));
 } else if(process.argv[3]==="--contract") {
   if(!provider.normalizeIndex({skills:[{name:"fixture",description:"Fixture",files:["SKILL.md"]}]},"https://fixture.invalid/.well-known/skills/index.json",".well-known/skills")) throw new Error("Provider contract changed.");
   console.log(JSON.stringify({contract:true}));
@@ -93,10 +118,13 @@ if(process.argv[3]==="--document") {
   if(scope&&eligible.length===0&&candidates.length)throw new Error("No index for the scoped URL; refusing the host root index.");
   let selected=null;
   for(const candidate of eligible) {
-    if(candidate.entries.length>200) throw new Error("Provider exceeds 200 skill limit.");
+    const only = ["--only", "--alias"].includes(process.argv[3]) ? process.argv[4] : null;
+    const entries = only ? candidate.entries.filter(entry => entry.name === only) : candidate.entries;
+    if (only && entries.length !== 1) throw new Error("Missing or ambiguous skill in discovery index.");
+    if(entries.length>200) throw new Error("Provider exceeds 200 skill limit.");
     const before=failures.length;
     const skills=[];
-    for(const entry of candidate.entries) {
+    for(const entry of entries) {
       if(entry.version==="0.1.0"&&entry.files.length>200) throw new Error("Provider exceeds file limit.");
       skills.push(await provider.fetchSkillByEntry(entry));
     }
@@ -105,7 +133,7 @@ if(process.argv[3]==="--document") {
       selected=skills;break;
     }
   }
-  if(!selected?.length && !candidates.length && !failures.length) { console.log(JSON.stringify({directDownload:true})); process.exit(0); }
+  if(process.argv[3]!=="--only" && !selected?.length && !candidates.length && !failures.length) { console.log(JSON.stringify({directDownload:true})); process.exit(0); }
   if(!selected?.length) throw new Error((candidates.length ? "An index was found, but no complete skill download could be verified. Check the files, digest and document format. " : "No complete well-known skill index was found. Standalone download URLs require an upstream-supported index. ") + failures.slice(0,8).join("; "));
   let total=0,fileTotal=0;const names=new Set();const result=[];
   for(const skill of selected) {

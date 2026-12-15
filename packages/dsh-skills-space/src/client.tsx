@@ -5,7 +5,7 @@ import { BookOpenIcon, BugIcon, CircleArrowUpIcon, FolderOpenIcon, GitBranchIcon
 import GithubIcon from "@lobehub/icons/es/Github";
 import { BulkSelectionBar } from "@/components/bulk-selection-bar";
 import { Hint } from "@/components/hint";
-import { UpdateMetadata, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
+import { UpdateCheckFailures, UpdateMetadata, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
 import { mergeUpdateChecks, updateSourceKey, updateSourceOptions, type ReviewedUpdate, type UpdateChange, type UpdateOrigin } from "@/lib/skill-updates";
 import { InventoryCard, InventoryCardFooter, InventoryCardHeader } from "@/components/inventory-card";
 import { InventoryEmpty } from "@/components/inventory-empty";
@@ -193,7 +193,7 @@ function Details({ skill, home, collection, workspace, revision, t, onRetry, onO
 function hasInstallationTarget(config: Bootstrap) { return config.installGlobal || config.workspaces.some(item => item.installable); }
 type Filters = { source: string; query: string; status: string };
 type Preferences = { workspace: string; preset: string; filters: Map<string, Filters> };
-type UpdateEntry = UpdateChange & { name: string; installation: string; review?: string | null; status: 'available' | 'current' | 'unknown' };
+type UpdateEntry = UpdateChange & { name: string; message?: string; installation: string; review?: string | null; status: 'available' | 'current' | 'unknown' };
 type UpdateItem = ReviewedUpdate & { skill: string; installation: string; review: string };
 type SessionView = { scope: string; global: Preferences; project: Preferences };
 const emptyFilters: Filters = { source: 'all', query: '', status: 'all' };
@@ -214,7 +214,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const [reviewing, setReviewing] = useState(false);
   const [updateReview, setUpdateReview] = useState<{ token: string; name: string; source: string; changed: boolean; localModified: boolean | null; changedFiles: string[]; destination: Destination; item: UpdateItem }>();
   const [updating, setUpdating] = useState(false);
-  const [updateSnapshot, setUpdateSnapshot] = useState<{ key: string; revision: number; entries: UpdateEntry[] }>();
+  const [updateSnapshot, setUpdateSnapshot] = useState<{ key: string; entries: UpdateEntry[] }>();
   const [batchUpdate, setBatchUpdate] = useState<{ items: UpdateItem[]; destination: Destination }>();
   const [batchUpdateResult, setBatchUpdateResult] = useState<{ updated: string[]; current: string[]; failed: string[] }>();
   const [removalResult, setRemovalResult] = useState<OperationResult>();
@@ -275,7 +275,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const context = JSON.stringify([config.configuration?.path, workspaceId, presetId]);
   useLayoutEffect(() => { activeContext.current = context; return () => { activeContext.current = ''; }; }, [context]);
   const state = useRequest(load, inventoryKey, revision);
-  const updateEntries = updateSnapshot?.key === inventoryKey && updateSnapshot.revision === revision ? updateSnapshot.entries : [];
+  const updateEntries = updateSnapshot?.key === inventoryKey ? updateSnapshot.entries : [];
   const updatesById = new Map(updateEntries.map(item => [item.installation, item]));
   const checked = (item: Skill) => updatesById.get(item.installation?.updateOrigin?.id ?? '');
   function updateItem(item: Skill): UpdateItem | null {
@@ -331,8 +331,16 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const partial = !!state?.data?.managedPartial || directoryState.failed.length > 0 || items.some(item => item.state?.policyBlocker === 'unavailable');
   const filtered = !!needle || sourceFilter !== 'all' || managedStatus !== 'all' || presetId !== 'all';
   const filterCount = Number(sourceFilter !== 'all') + Number(managedStatus !== 'all') + Number(presetId !== 'all');
-  const updateable = (bySource ? scopedItems : managed).filter(item => item.managedUpdateable && item.installation?.updateOrigin);
-  const installations = bySource ? updateable.flatMap(item => item.installation?.updateOrigin?.id ?? []) : undefined;
+  const updateable = scopedItems.filter(item => item.managedUpdateable && item.installation?.updateOrigin);
+  const installations = bySource || presetId !== 'all' ? [...new Set(updateable.flatMap(item => item.installation?.updateOrigin?.id ?? []))] : undefined;
+  const failedChecks = updateable.flatMap(item => {
+    const entry = checked(item);
+    return entry?.status === 'unknown' ? [entry] : [];
+  });
+  function discardCompleted(names: string[]) {
+    setUpdateSnapshot(previous => previous?.key === inventoryKey
+      ? { ...previous, entries: previous.entries.filter(item => !names.includes(item.name)) } : previous);
+  }
   const refresh = () => setRevision(current => current + 1);
   const selecting = selection?.context === context;
   const detail = selecting ? undefined : visible.find(item => item.id === openSkill);
@@ -431,15 +439,15 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
     catch { notifyError(t('无法在访达中显示此技能，请重新读取后重试。', 'Could not reveal this skill in Finder. Reload and retry.'), t('zh', 'en') === 'zh'); }
     finally { setLocating(undefined); }
   }
-  async function checkUpdates() {
+  async function checkUpdates(selected = installations) {
     if (busy || checkingUpdates || !updateable.length) return;
     await runCheck(async current => {
       try {
-        const entries = installations
-          ? await writeRequest<UpdateEntry[]>('check-updates', { ...destination, installations })
+        const entries = selected
+          ? await writeRequest<UpdateEntry[]>('check-updates', { ...destination, installations: selected })
           : await request<UpdateEntry[]>({ 'check-updates': '1', ...(workspaceId ? { workspace: workspaceId } : {}) });
         if (!current()) return;
-        setUpdateSnapshot({ key: inventoryKey, revision, entries: mergeUpdateChecks(updateEntries, entries, installations) });
+        setUpdateSnapshot({ key: inventoryKey, entries: mergeUpdateChecks(updateEntries, entries, selected) });
         const available = entries.filter(item => item.status === 'available').length;
         const unknown = entries.filter(item => item.status === 'unknown').length;
         const summary = available ? t(available + ' 项技能可更新。', available + ' skills have updates.') : t('更新检查完成。', 'Update check complete.');
@@ -470,7 +478,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
     try {
       const result = await writeRequest<{ updated: string[]; failed: boolean }>('update', { ...updateReview.destination, token: updateReview.token });
       if (result.failed || !result.updated.includes(updateReview.name)) notifyError(t('更新未完成，请刷新后重新检查。', 'Update did not finish. Refresh and check again.'), t('zh', 'en') === 'zh');
-      else notifySuccess(t('技能已更新。', 'Skill updated.'));
+      else { discardCompleted(result.updated); notifySuccess(t('技能已更新。', 'Skill updated.')); }
       setUpdateReview(undefined); onMutation(); refresh();
     } catch {
       notifyError(t('无法确认更新结果，请刷新后检查此技能。', 'Could not confirm the update result. Refresh and inspect this skill.'), t('zh', 'en') === 'zh');
@@ -493,6 +501,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
         else failed.push(name);
       } catch { failed.push(name); }
     }
+    discardCompleted([...updated, ...current]);
     setBatchUpdateResult({ updated, current, failed });
     setUpdating(false);
     setBatchUpdate(undefined);
@@ -611,7 +620,8 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
           <InventoryToolbarRefresh label={t('刷新', 'Refresh')} busy={!!state?.refreshing || checkingContext} disabled={checkingContext} onClick={() => void refreshContext()} />
         </div>
         <div className="toolbar-actions ml-auto flex shrink-0 items-center gap-2">
-          <InventoryToolbarCheckUpdates label={bySource ? t('检查此来源', 'Check source') : t('检查更新', 'Check updates')} scope={bySource ? activeSource?.label : undefined} checking={checkingUpdates} disabled={busy || checkingContext || checkingUpdates || !!state?.refreshing || !updateable.length} onClick={() => void checkUpdates()} />
+          <UpdateCheckFailures key={context+sourceFilter} failures={failedChecks} disabled={busy || checkingContext || checkingUpdates || !!state?.refreshing} zh={t('zh', 'en') === 'zh'} retry={ids => void checkUpdates(ids)} />
+          <InventoryToolbarCheckUpdates label={t('检查更新', 'Check updates')} disabledReason={bySource && !updateable.length ? t('此来源下没有可检查更新的技能', 'No skills from this source support update checks') : undefined} scope={bySource ? activeSource?.label : undefined} checking={checkingUpdates} disabled={busy || checkingContext || checkingUpdates || !!state?.refreshing || !updateable.length} onClick={() => void checkUpdates()} />
           {(selecting || eligible.length > 0) && <InventoryToolbarBatchSelect buttonRef={bulkTrigger} label={t('批量选择', 'Select multiple')} cancelLabel={t('取消选择', 'Cancel selection')} selecting={selecting} disabled={busy || (!selecting && !eligible.length)} onClick={() => { setSelection(selecting ? undefined : { context, ids: [] }); setOpenSkill(''); }} />}
           <Button size="sm" disabled={!anyTarget} onClick={add}><PackagePlusIcon data-icon="inline-start" />{t('添加技能', 'Add skills')}</Button>
         </div>

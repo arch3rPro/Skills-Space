@@ -189,6 +189,8 @@ Use the existing inventory Card composition. These placements apply to every Age
 
 Exclude the verified App-maintained hidden components codex-app-tools and unified-computer-use from ordinary plugin management, searches, counts and source choices in both scopes. Match canonical built-in provider identity, not display names or all built-in plugins. Retain native records and runtime behavior; add no replacement cards, notices or controls.
 
+**Inventory source filters:** Use 筛选 on both Skill Space and Agent pages. Group plugin skills under one source type. Separate 更新状态 from 来源类型 in Skill Space after checking. Keep source types in the main menu. Put individual repositories, websites and local directories in a searchable 安装来源 submenu with a scrollable result list. Show the selection on the submenu trigger. Keep 检查更新 as the action label and identify its scope or disabled reason in the tooltip.
+
 **Codex source filters:** use the accepted labels 应用内置, 运行环境 and 官方插件 under 官方内置, with actual marketplace names under 插件市场. The Agent skill inventory groups native plugin skills under one 插件技能 source choice; plugin-management pages retain their own marketplace and provider choices. Reuse the shared filter trigger and menu controls, keeping trigger width stable as active filters change.
 
 **Plugin artwork:** Codex plugin cards, discovery rows and detail headings use the shared CodexSkillIcon frame at their existing sizes. Clip square backgrounds with the shared radius and use object-contain for rectangular or transparent artwork; preserve aspect ratio and the existing missing/failed-image fallback. Do not crop artwork with object-cover, recolor brand assets or add an installation-status badge. AgentLogo remains a separate brand surface.

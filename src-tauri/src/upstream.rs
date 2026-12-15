@@ -3600,6 +3600,7 @@ fn check_skill_update(
     inventory: &Inventory,
     lock: &serde_json::Value,
     source_cache: &mut SourceCache,
+    website: Option<&Result<serde_json::Value, String>>,
 ) -> UpdateStatus {
     if skill.source_type.as_deref() == Some("local-sync") {
         if let Some(status) = skill_sync::status(engine, target, &skill.name) {
@@ -3613,13 +3614,24 @@ fn check_skill_update(
     let mut latest_revision = None;
     let mut latest_commit = None;
     let installation = skill.update_origin.as_ref().map(|o| o.id.clone());
-    if entry["sourceType"] == "well-known" && skill.updateable {
-        if let Ok(true) = provider::removed(engine, entry, &skill.name) {
-            return UpdateStatus{installation,targets:None,latest_commit,current_revision,latest_revision,local_state:update_safety::state(engine,target,&skill.name,inventory),skill:skill.name.clone(),status:"removed".into(),message:"The source no longer provides this skill. Installed files are retained; use Uninstall to review their removal.".into()};
+    let result = if entry["sourceType"] == "well-known" && can_check_skill_source(inventory, skill) {
+        let original = entry["skillName"].as_str().unwrap_or(&skill.name);
+        let published = website.and_then(|result| result.as_ref().ok()).map(|index| &index[original]);
+        if published.is_some_and(|item| item["removed"] == true) {
+            return UpdateStatus {
+                installation, targets: None, latest_commit, current_revision, latest_revision,
+                local_state: update_safety::state(engine, target, &skill.name, inventory),
+                skill: skill.name.clone(), status: "removed".into(),
+                message: "The source no longer provides this skill. Installed files are retained; use Uninstall to review their removal.".into(),
+            };
         }
-    }
-    let result = if can_check_skill_source(inventory, skill)
-    {
+        published.and_then(|item| item["digest"].as_str()).filter(|digest| !digest.is_empty())
+            .map(|digest| SourceSnapshot {
+                commit: None, internal: false, signature: None, hashes: vec![digest.to_owned()],
+            })
+            .ok_or_else(|| published.and_then(|item| item["error"].as_str())
+                .unwrap_or("Cannot read discovery index.").to_owned())
+    } else if can_check_skill_source(inventory, skill) {
         source_snapshot_from_entry(engine, target, &skill.name, entry, source_cache)
     } else {
         Err(if entry["sourceType"] == "well-known" {
@@ -3714,8 +3726,16 @@ fn check_updates(engine: &Engine, target: &Target) -> Result<Vec<UpdateStatus>, 
     check_selected_updates(engine, target, None)
 }
 
+#[cfg(test)]
 fn check_selected_updates(
     engine: &Engine, target: &Target, installations: Option<&BTreeSet<String>>,
+) -> Result<Vec<UpdateStatus>, String> {
+    check_updates_in_scope(engine, target, installations, None)
+}
+
+fn check_updates_in_scope(
+    engine: &Engine, target: &Target, installations: Option<&BTreeSet<String>>,
+    skills: Option<&BTreeSet<String>>,
 ) -> Result<Vec<UpdateStatus>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let inventory = engine.inventory(target)?;
@@ -3733,6 +3753,9 @@ fn check_selected_updates(
         }
     });
     for (index, skill) in ordered {
+        if skills.is_some_and(|names| !names.contains(&skill.name)) {
+            continue;
+        }
         if let Some(ids) = installations {
             let Some(origin) = skill.update_origin.as_ref() else { continue };
             if !skill.cli_managed || !ids.contains(&origin.id)
@@ -3749,8 +3772,9 @@ fn check_selected_updates(
             .as_str()
             .or_else(|| entry["source"].as_str())
             .unwrap_or("");
-        let key =
-            serde_json::to_string(&(source, entry["ref"].as_str())).map_err(|e| e.to_string())?;
+        let website = (entry["sourceType"] == "well-known").then(|| provider::reinstall_source(entry)).flatten();
+        let key = serde_json::to_string(&(website.as_deref(), website.is_none().then_some(source), entry["ref"].as_str()))
+            .map_err(|e| e.to_string())?;
         sources.entry(key).or_default().push((index, skill));
     }
     if installations.is_some_and(|ids| ids.len() != checked.len()) {
@@ -3774,11 +3798,20 @@ fn check_selected_updates(
                         prefetch_source_documents(engine, group.iter()
                             .filter(|(_, skill)| can_check_skill_source(&inventory, skill))
                             .map(|(_, skill)| &lock["skills"][&skill.name]), &mut cache);
+                        let website_names: BTreeSet<_> = group.iter().filter_map(|(_, skill)| {
+                            let entry = &lock["skills"][&skill.name];
+                            (entry["sourceType"] == "well-known" && can_check_skill_source(&inventory, skill))
+                                .then(|| entry["skillName"].as_str().unwrap_or(&skill.name))
+                        }).collect();
+                        let website = if website_names.is_empty() { None } else {
+                            provider::reinstall_source(&lock["skills"][&group[0].1.name])
+                                .map(|source| provider::check_index(engine, &source, &website_names))
+                        };
                         for (position, skill) in group {
                             output.push((
                                 *position,
                                 check_skill_update(
-                                    engine, target, skill, &inventory, &lock, &mut cache,
+                                    engine, target, skill, &inventory, &lock, &mut cache, website.as_ref(),
                                 ),
                             ));
                         }
@@ -3919,8 +3952,9 @@ pub async fn upstream_check_updates(
     app: AppHandle,
     target: Target,
     installations: Option<BTreeSet<String>>,
+    skills: Option<BTreeSet<String>>,
 ) -> Result<Vec<UpdateStatus>, String> {
-    tauri::async_runtime::spawn_blocking(move || check_selected_updates(&Engine::from_app(&app)?, &target, installations.as_ref()))
+    tauri::async_runtime::spawn_blocking(move || check_updates_in_scope(&Engine::from_app(&app)?, &target, installations.as_ref(), skills.as_ref()))
         .await
         .map_err(|e| e.to_string())?
 }

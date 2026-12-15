@@ -993,7 +993,9 @@ test("website index and direct skill download preview through the pinned provide
       assert.deepEqual(await lifecycle.install(aliasPreview.token, ["website-fixture"], target, "web-alias"), { installed: ["web-alias"], failed: false });
       assert.equal((await managedEntries(project))["web-alias"].skillName, "website-fixture");
       websiteBody += "Version two\\n";
-      const update = await lifecycle.reviewUpdate(target, "website-fixture", signal);
+      const checked = await lifecycle.checkUpdates(target, ["website-fixture", "web-alias"], signal);
+      assert.deepEqual(checked.map(row => row.status), ["available", "available"]);
+      const update = await lifecycle.reviewUpdate(target, "website-fixture", signal, checked[0]);
       assert.equal(update.changed, true);
       assert.deepEqual(await lifecycle.update(update.token, target), { updated: ["website-fixture"], failed: false });
       assert.equal(await readFile(join(project, ".agents/skills/website-fixture/SKILL.md"), "utf8"), websiteBody);

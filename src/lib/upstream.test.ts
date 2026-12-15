@@ -678,7 +678,7 @@ test("update sources merge public GitHub aliases and keep exact Git hosts, ports
 });
 
 test("source checks replace only requested results and bind updates to the chosen installation paths", async () => {
-  const { desktopUpdateChecks, matchesUpdate, mergeUpdateChecks, selectedUpdates } = await import("./skill-updates.ts");
+  const { desktopUpdateChecks, matchesUpdate, mergeUpdateChecks, selectedUpdates, retainUpdateChecks, updateCheckScope } = await import("./skill-updates.ts");
   const updateOrigin = { id: "first", address: "https://one.invalid/team/repo.git", kind: "git" };
   const shared = { ...inventory.skills[0], cliManaged: true, updateable: true, updateOrigin };
   const copy = { ...shared, path: "/other/review" };
@@ -687,6 +687,16 @@ test("source checks replace only requested results and bind updates to the chose
     targets: "locations", currentRevision: "before", latestRevision: "after", latestCommit: "f".repeat(40) };
   const elsewhere = { ...record, installation: "other", skill: "elsewhere" };
   const previous = [{ ...record, latestRevision: "old" }, elsewhere];
+  const other = { ...peer, name: elsewhere.skill, agents: ["pi"], updateOrigin: { ...updateOrigin, id: "other" } };
+  const rows = [{ ...shared, agents: ["codex"] }, { ...copy, agents: ["codex"] }, other];
+  const sync = { ...rows[0], name: "synced", cliManaged: false, updateOrigin: null, sourceType: "local-sync" };
+  const agent = updateCheckScope([...rows, sync], "codex", false);
+  assert.deepEqual(agent.skills, [shared.name, "synced"]);
+  assert.deepEqual(desktopUpdateChecks(previous, [record], agent.installations, agent.skills), [elsewhere, record]);
+  assert.deepEqual(updateCheckScope([other], null, true).installations, ["other"]);
+  assert.deepEqual(retainUpdateChecks(previous, rows), previous);
+  assert.deepEqual(retainUpdateChecks(previous, rows, [shared.name]), [elsewhere]);
+  assert.deepEqual(retainUpdateChecks(previous, [other, { ...shared, updateOrigin: peer.updateOrigin }]), [elsewhere]);
   const checked = mergeUpdateChecks(previous, [record, { ...elsewhere, latestRevision: "unexpected" }], ["first"]);
   assert.deepEqual(checked, [elsewhere, record]);
   const scoped = desktopUpdateChecks(previous, [record], ["first"]);
