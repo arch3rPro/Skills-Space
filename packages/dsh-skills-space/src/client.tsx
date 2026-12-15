@@ -19,7 +19,7 @@ import { OverflowText } from "@/components/overflow-text";
 import { PresetChoiceCards } from "@/components/preset-choice-cards";
 import { SkillDetail, SkillDetailField, SkillDetailHeader, SkillDetailMetadata, SkillDetailPath, SkillDetailVersion } from "@/components/skill-detail";
 import { dshPresetText, dshSourceLabel, canChangeDsh, dshBatchEligibility, type DshSkillState, type DshPolicyAction } from "@/lib/dsh";
-import type { OperationResult, SkillDiff, Target } from "@/lib/upstream";
+import { skillSourceUrl, type OperationResult, type SkillDiff, type Target } from "@/lib/upstream";
 import { DshPolicySwitch, DshPolicyChannels } from "@/components/dsh-policy-controls";
 import { DshBatchControls, type DshBatchController, type DshPolicySubmission } from "@/components/dsh-batch-actions";
 import { SkillDocument } from "@/components/skill-document";
@@ -69,7 +69,7 @@ type Placement = "settings" | "sidebar" | "both";
 type Directories = { defaults: boolean | null; watch: boolean | null; dsh: string | null; shared: string | null; additional: string[]; builtinAdditional?: boolean; partial: boolean };
 export type Preset = { id: string; label: string; name?: string; description?: string; directoryStatus: "available" | "none" | "unknown"; directories: Directories[]; directoryEdit?: DirectoryConfiguration; directoryReadOnly?: string | null; installGlobal: boolean; installProject: boolean; discoversGlobal: boolean; discoversProject: boolean };
 export type Bootstrap = { userHome: string; configuration?: {path:string;exists:boolean;canOpen:boolean}; placement: Placement; reveal: boolean; installGlobal: boolean; presets: Preset[]; workspaces: { id: string; title: string; path: string; installable: boolean }[] };
-export type Skill = { id: string; name: string; description: string; path: string; source: string; shadowed: boolean; discoverable: boolean; managed: boolean | null; cliAddressable: boolean; installation?: { updateOrigin?: UpdateOrigin | null; source: string | null; sourceType: string | null; sourceUrl: string | null; version?: string | null }; managedUpdateable?: boolean; managedRemovable: boolean; nativeRemovable: boolean; removable: boolean; state?: DshSkillState };
+export type Skill = { id: string; name: string; description: string; path: string; source: string; shadowed: boolean; discoverable: boolean; managed: boolean | null; cliAddressable: boolean; installation?: { updateOrigin?: UpdateOrigin | null; source: string | null; sourceType: string | null; sourceUrl: string | null }; managedUpdateable?: boolean; managedRemovable: boolean; nativeRemovable: boolean; removable: boolean; state?: DshSkillState };
 type Inventory = { items: Skill[]; partial: boolean; partialPresets?: string[]; runtimePresets?: string[]; readFailedPresets?: string[]; managedPartial?: boolean; managedConfigurationRevision?: string; configurationRevision?: string; policy?: { status: 'ready' | 'error'; revision: string | null; file: string; issue?: string };  ownership?: 'ready' | 'error'; removalBatchLimit?: number; policyBatchLimit?: number };
 
 async function request<T>(query: Record<string, string> = {}, options?: RequestInit): Promise<T> {
@@ -153,31 +153,33 @@ function inventorySource(skill: Skill, collection: string, t: Translate) {
   return collection === 'managed' && (skill.installation?.sourceType || skill.installation?.source)
     ? managedSkillSourceLabel(asInstalled(skill), zh) : skill.state ? dshSourceLabel(skill.state, zh) : sourceLabel(skill.source, t);
 }
-function DetailsMetadata({ skill, home, t, collection, onOpen, version, versionState }: { skill: Skill; home: string; t: Translate; collection: string; onOpen?: () => void; version: string | null; versionState: "loading" | "ready" | "error" }) {
+function DetailsMetadata({ skill, home, t, collection, onOpen, version, fingerprint, versionState }: { skill: Skill; home: string; t: Translate; collection: string; onOpen?: () => void; version: string | null; fingerprint: string | null; versionState: "loading" | "ready" | "error" }) {
+  const installation = collection === 'managed' ? skill.installation : null;
+  const website = installation?.sourceType === 'well-known'
+    ? skillSourceUrl({ ...installation, installSource: installation.updateOrigin?.address }) : null;
   return <SkillDetailMetadata>
-      <SkillDetailVersion version={version} state={versionState} zh={t('zh', 'en') === 'zh'}/>
+      <SkillDetailVersion version={version} revision={fingerprint} state={versionState} zh={t('zh', 'en') === 'zh'}/>
       <UpdateMetadata origin={skill.installation?.updateOrigin} zh={t('zh', 'en') === 'zh'} />
       <SkillDetailField icon={FolderOpenIcon} label={t('技能位置', 'Skill location')}>
         <SkillDetailPath path={skill.path} home={home} openLabel={t('打开目录', 'Open folder')} onOpen={onOpen}/>
       </SkillDetailField>
-      <SkillDetailField icon={collection === 'managed' && (skill.installation?.sourceType || skill.installation?.source) ? GitBranchIcon : FolderOpenIcon} label={t('安装来源', 'Installation source')}>
-        {inventorySource(skill, collection, t)}
+      <SkillDetailField icon={website ? GlobeIcon : installation?.sourceType || installation?.source ? GitBranchIcon : FolderOpenIcon} label={t('安装来源', 'Installation source')}>
+        {website ? <a className="skill-metadata-link" href={website} target="_blank" rel="noreferrer">{website}</a> : inventorySource(skill, collection, t)}
       </SkillDetailField>
     </SkillDetailMetadata>;
 }
 function Details({ skill, home, collection, workspace, revision, t, onRetry, onOpen }: {
   skill: Skill; home: string; collection: string; workspace: string; revision: number; t: Translate; onRetry: () => void; onOpen?: () => void;
 }) {
-  const load = useCallback((signal: AbortSignal) => request<{ content: string; version: string | null }>({ inventory: "1", ...(workspace ? { workspace } : {}), skill: skill.id }, { signal }), [workspace, skill.id]);
+  const load = useCallback((signal: AbortSignal) => request<{ content: string; version: string | null; revision: string | null }>({ inventory: "1", ...(workspace ? { workspace } : {}), skill: skill.id }, { signal }), [workspace, skill.id]);
   const state = useRequest(load, JSON.stringify([workspace, skill.id]), revision);
   const loadComparison = useCallback((signal: AbortSignal) => collection === 'managed'
     ? request<{ modified: boolean; revision: string | null }>({ inventory: '1', ...(workspace ? { workspace } : {}), skill: skill.id, 'diff-status': '1' }, { signal })
     : Promise.resolve({ modified: false, revision: null }), [workspace, skill.id, collection]);
   const comparison = useRequest(loadComparison, JSON.stringify([workspace, skill.id, 'diff-status']), revision);
-  const installedVersion = collection === 'managed' ? skill.installation?.version : null;
-  const versionState = installedVersion ? 'ready' : !state ? 'loading' : state.failed ? 'error' : 'ready';
+  const versionState = !state ? 'loading' : state.failed ? 'error' : 'ready';
   return <section aria-label={t('技能预览', 'Skill preview')} className="flex min-w-0 flex-col gap-4">
-    <DetailsMetadata skill={skill} home={home} collection={collection} t={t} onOpen={onOpen} version={installedVersion ?? state?.data?.version ?? null} versionState={versionState}/>
+    <DetailsMetadata skill={skill} home={home} collection={collection} t={t} onOpen={onOpen} version={state?.data?.version ?? null} fingerprint={state?.data?.revision ?? null} versionState={versionState}/>
     {!skill.discoverable && <p className="text-sm text-muted-foreground">{t('已安装到共享目录，当前预设未确认发现此文件。', 'Installed in the shared directory; discovery is not confirmed for the selected preset.')}</p>}
     {skill.shadowed && <p className="text-sm text-muted-foreground">{t('存在优先级更高的同名技能。', 'A higher-priority skill has the same name.')}</p>}
     {!state ? <Loading label={t('读取技能正文', 'Reading skill document')} /> : state.failed

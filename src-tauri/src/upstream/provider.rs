@@ -455,7 +455,7 @@ pub(super) mod tests {
         // The real upstream provider parses and installs the resulting bytes.
         let script = r#"
 const z=require('node:zlib');const name=process.argv[1],kind=process.argv[2],unsafe=process.argv[3]==='true';
-const files=[['SKILL.md',Buffer.from(`---\nname: ${name}\ndescription: Artifact fixture\n---\n# Artifact\n`)], [unsafe?'../escape':'binary.dat',Buffer.from([0,255,2])]];
+const files=[['SKILL.md',Buffer.from(`---\nname: ${name}\ndescription: Artifact fixture\n${kind==='tgz'?'version: 1.2.3\n':''}---\n# Artifact\n`)], [unsafe?'../escape':'binary.dat',Buffer.from([0,255,2])]];
 let result;
 if(kind==='tgz') {
  const chunks=[];for(const [path,bytes] of files){const h=Buffer.alloc(512);h.write(path);h.write('0000644\0',100);h.write('0000000\0',108);h.write('0000000\0',116);h.write(bytes.length.toString(8).padStart(11,'0')+'\0',124);h.write('00000000000\0',136);h.fill(32,148,156);h[156]=48;h.write('ustar\0',257);const sum=h.reduce((a,b)=>a+b,0);h.write(sum.toString(8).padStart(6,'0')+'\0 ',148);chunks.push(h,bytes,Buffer.alloc((512-bytes.length%512)%512));}chunks.push(Buffer.alloc(1024));result=z.gzipSync(Buffer.concat(chunks));
@@ -529,6 +529,10 @@ if(kind==='tgz') {
                 [0, 255, 2]
             );
             assert_eq!(s.install_source.as_deref(), Some(server.url.as_str()));
+            let detail = read_inventory_document(&e, &global(), s.path.clone(), None, None, None).unwrap();
+            let expected = (s.name == "tar-skill").then_some("1.2.3");
+            assert_eq!(detail.version.as_deref(), expected);
+            assert_eq!(detail.revision.as_deref().map(str::len), Some(64));
         }
         op.action = "remove".into();
         op.source_hashes = None;

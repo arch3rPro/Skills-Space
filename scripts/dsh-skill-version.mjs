@@ -7,3 +7,13 @@ export function declaredSkillVersion(document, data, isAlias) {
   }
   return null;
 }
+
+// Use the same frontmatter in the desktop document worker and the DSH Host.
+// A numeric YAML version such as 1.0 must keep its original spelling.
+export function skillVersionFromContent(content, { parseDocument, isAlias }) {
+  const frontmatter = content.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/)?.[1];
+  if (!frontmatter) return null;
+  const document = parseDocument(frontmatter);
+  if (document.errors.length) return null;
+  return declaredSkillVersion(document, document.toJS({ maxAliasCount: 50 }), isAlias);
+}

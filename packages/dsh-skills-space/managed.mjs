@@ -3,22 +3,18 @@ import { createHash, randomUUID } from 'node:crypto';
 import { access, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { devNull, homedir, tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { declaredSkillVersion } from './dist/dsh-skill-version.mjs';
+import { skillVersionFromContent } from './dist/dsh-skill-version.mjs';
 import { readUpstream, skillFolderHashes } from './dist/upstream-readonly.mjs';
 import { repository, skillName } from './marketplace.mjs';
 
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
-const { parseDocument, isAlias } = createRequire(require.resolve('skills/package.json'))('yaml');
+const yaml = createRequire(require.resolve('skills/package.json'))('yaml');
 export function skillVersion(content) {
-  const frontmatter = content.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/)?.[1];
-  if (!frontmatter) return null;
-  const document = parseDocument(frontmatter);
-  if (document.errors.length) return null;
-  return declaredSkillVersion(document, document.toJS({ maxAliasCount: 50 }), isAlias);
+  return skillVersionFromContent(content, yaml);
 }
 
 const gitInstaller = fileURLToPath(new URL('./dist/install-reviewed-git.mjs', import.meta.url));
@@ -134,14 +130,17 @@ async function comparisonFiles(directory) {
   const files = new Map();
   let bytes = 0;
   async function collect(path) {
-    for (const entry of await readdir(path, { withFileTypes: true })) {
+    const entries = await readdir(path, { withFileTypes: true });
+    entries.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+    for (const entry of entries) {
       if (entry.name === '.git' || entry.name === 'node_modules') continue;
       const child = join(path, entry.name);
       if (entry.isDirectory()) await collect(child);
       else if (entry.isFile()) {
+        if (files.size >= 100 || bytes + (await stat(child)).size > 8 * 1024 * 1024) throw new InstallRejection('diff-unavailable');
         const content = await readFile(child);
         bytes += content.length;
-        if (bytes > 8 * 1024 * 1024 || files.size >= 100) throw new InstallRejection('diff-unavailable');
+        if (bytes > 8 * 1024 * 1024) throw new InstallRejection('diff-unavailable');
         files.set(relative(directory, child).split('\\').join('/'), content);
       } else throw new InstallRejection('diff-unavailable');
     }
@@ -153,6 +152,21 @@ async function comparisonFiles(directory) {
 function contentHashMap(files) {
   const digest = createHash('sha256');
   for (const [path, bytes] of [...files.entries()].sort(([a], [b]) => a.localeCompare(b))) digest.update(path).update(bytes);
+  return digest.digest('hex');
+}
+
+// Match the desktop tree digest without using the installation lock as a version.
+export async function skillFingerprint(path) {
+  if (basename(path) !== 'SKILL.md') return null;
+  const files = await comparisonFiles(dirname(path));
+  const digest = createHash('sha256');
+  const length = Buffer.alloc(8);
+  for (const [name, bytes] of files) {
+    length.writeBigUInt64LE(BigInt(Buffer.byteLength(name)));
+    digest.update(length).update(name);
+    length.writeBigUInt64LE(BigInt(bytes.length));
+    digest.update(length).update(bytes);
+  }
   return digest.digest('hex');
 }
 
@@ -381,7 +395,7 @@ export function managedLifecycle(withFileLock) {
       pending.delete(root);
     }
   }
-  async function preview(input, target, signal, { includeInternal = false, captureName = null, checkRevisions = null, alias = null } = {}) {
+  async function preview(input, target, signal, { includeInternal = false, captureName = null, only = captureName, checkRevisions = null, alias = null } = {}) {
     if (typeof input !== 'string' || !input.trim() || input.length > 8192) throw new InstallRejection('source');
     const packagePath = require.resolve('skills/package.json');
     const parserResult = await execute(process.execPath, [sourceParser, input.trim().startsWith('~/') ? join(homedir(), input.trim().slice(2)) : input.trim(), packagePath], {

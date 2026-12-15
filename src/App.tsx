@@ -1,6 +1,6 @@
 import { builtinInventorySkill, useBuiltinSkills, type InventorySkill } from "@/components/builtin-skills";
 import { createWorkshopSession, workshop, type BuiltinSkill } from "@/lib/workshop";
-import { SkillDetail, SkillDetailHeader, SkillDetailMetadata, SkillMetadataField, SkillVersionMetadata } from "@/components/skill-detail";
+import { SkillDetail, SkillDetailHeader, SkillDetailMetadata, SkillDetailVersion, SkillMetadataField, SkillVersionMetadata } from "@/components/skill-detail";
 import { createMarketplaceSession } from "@/lib/marketplace";
 import { type VersionReadState } from '@/components/version-value';
 import { createPiPackageCache } from '@/lib/pi-package-cache';
@@ -367,6 +367,7 @@ function App() {
   const builtinView = page === "installed" && builtinTab;
   const builtin = useBuiltinSkills(page === "installed", zh);
   const builtinDetail = detail?.builtin;
+  const detailSourceUrl = detail ? skillSourceUrl(detail) : null;
   const builtinLicenseId = builtinDetail?.metadata?.license
     ?? (builtinDetail?.bundled ? builtinDetail.bundledLicense : undefined);
   const builtinLicense = builtinLicenseId === "MIT" ? "MIT License" : builtinLicenseId;
@@ -1384,10 +1385,11 @@ function App() {
           </Button>}
           <Hint text={!detail.path ? t("缺少安装来源", "Installation source missing") : t("同步安装到其他智能体", "Sync installation to other agents")} disabled={busy || !detail.path}><Button disabled={busy || !detail.path} onClick={() => startSkillSync(detail)}><PackagePlusIcon aria-hidden="true" />{t("同步技能", "Sync skill")}</Button></Hint></>} />
         <SkillDetailMetadata>
-          {detailAgentState?.codex && isNativeSkillForAgent(detail,"codex") ? <>
-            {detailAgentState.codex.pluginId && <SkillVersionMetadata label={t("插件版本", "Plugin version")} value={documentPluginVersion} state={documentReadState} zh={zh} />}
-            <SkillVersionMetadata fingerprint label={t("内容指纹", "Content fingerprint")} value={documentRevision} fullValue={documentRevision && `SHA-256 · ${documentRevision}`} state={documentReadState} zh={zh} emptyLabel={t("无法计算", "Unavailable")} />
-          </> : <SkillVersionMetadata label={t("版本", "Version")} value={documentVersion} fullValue={builtinDetail?.revision ?? documentVersion} state={documentReadState} zh={zh} />}
+          {builtinDetail
+            ? <SkillVersionMetadata label={t("版本", "Version")} value={documentVersion} fullValue={builtinDetail.revision ?? documentVersion} state={documentReadState} zh={zh} />
+            : <SkillDetailVersion version={documentVersion} revision={documentRevision} state={documentReadState} zh={zh} />}
+          {detailAgentState?.codex?.pluginId && isNativeSkillForAgent(detail,"codex") &&
+            <SkillVersionMetadata label={t("插件版本", "Plugin version")} value={documentPluginVersion} state={documentReadState} zh={zh} />}
           <UpdateMetadata origin={detail.updateOrigin} zh={zh} />
           <SkillMetadataField label={t("技能位置", "Skill location")}>
             {detailPaths.length > 1 ? <SkillDirectoryMenu label={t("安装目录", "Installation folders")} directories={detailPaths.map(item => ({
@@ -1402,7 +1404,7 @@ function App() {
           </SkillMetadataField>}
           <SkillMetadataField label={builtinDetail ? t("来源", "Source") : t("安装来源", "Installation source")}
             icon={sourceDirectory ? undefined : dshNativeBatch ? <FolderOpenIcon aria-hidden="true" className="size-4" /> : <SourceIcon skill={detail} />}>
-            {sourceDirectory ? <DirectoryLink path={sourceDirectory} home={home} zh={zh} onOpen={path => void openDirectory(path)} /> : skillSourceUrl(detail) ? <a className="skill-metadata-link" href={skillSourceUrl(detail)!} onClick={event => { event.preventDefault(); void openUrl(skillSourceUrl(detail)!).catch(reason => setError(String(reason),t("链接无法打开，请检查系统浏览器设置。","Could not open the link. Check your default browser."))); }}>{builtinDetail?.publisher ?? displayPath(detail.sourceUrl ?? detail.installSource ?? detail.source ?? "")}</a> : displayPath(detail.sourceUrl ?? detail.installSource ?? detail.source ?? (dshNativeBatch&&detail.dshState?dshSourceLabel(detail.dshState,zh):detail.piState?.packageSource??skillSourceLabel(detail,zh)))}
+            {sourceDirectory ? <DirectoryLink path={sourceDirectory} home={home} zh={zh} onOpen={path => void openDirectory(path)} /> : detailSourceUrl ? <a className="skill-metadata-link" href={detailSourceUrl} onClick={event => { event.preventDefault(); void openUrl(detailSourceUrl).catch(reason => setError(String(reason),t("链接无法打开，请检查系统浏览器设置。","Could not open the link. Check your default browser."))); }}>{builtinDetail?.publisher ?? (detail.sourceType === "well-known" ? detailSourceUrl : displayPath(detail.sourceUrl ?? detail.installSource ?? detail.source ?? ""))}</a> : displayPath(detail.sourceUrl ?? detail.installSource ?? detail.source ?? (dshNativeBatch&&detail.dshState?dshSourceLabel(detail.dshState,zh):detail.piState?.packageSource??skillSourceLabel(detail,zh)))}
           </SkillMetadataField>
           {builtinLicense && <SkillMetadataField label={t("许可证", "License")} icon={<ScaleIcon className="size-4" aria-hidden="true" />}>{builtinLicense}</SkillMetadataField>}
           {builtinCompatibility && <SkillMetadataField label={t("兼容要求", "Compatibility")} icon={<InfoIcon className="size-4" aria-hidden="true" />}>{builtinCompatibility}</SkillMetadataField>}

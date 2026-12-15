@@ -36,8 +36,15 @@ export function SkillDetailPath({ path, home, openLabel, onOpen }: { path: strin
   return <Hint text={displayPath} align="start"><button type="button" className="interactive-path block max-w-full truncate text-left font-mono text-xs" onClick={onOpen} aria-label={`${openLabel} ${displayPath}`}>{displayPath}</button></Hint>;
 }
 
-export function SkillDetailVersion({ version, state, zh }: { version: string | null; state: VersionReadState; zh: boolean }) {
-  return <SkillVersionMetadata label={zh ? "版本" : "Version"} value={version} state={state} zh={zh} />;
+export function SkillDetailVersion({ version, revision, state, zh }: {
+  version: string | null; revision: string | null; state: VersionReadState; zh: boolean;
+}) {
+  return <>
+    <SkillVersionMetadata label={zh ? "版本" : "Version"} value={version} state={state} zh={zh}
+      emptyLabel={zh ? "未声明版本" : "No version declared"} />
+    <SkillVersionMetadata fingerprint label={zh ? "内容指纹" : "Content fingerprint"} value={revision}
+      fullValue={revision && `SHA-256 · ${revision}`} state={state} zh={zh} emptyLabel={zh ? "无法计算" : "Unavailable"} />
+  </>;
 }
 
 export function SkillMetadataField({ label, icon, children }: {

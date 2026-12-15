@@ -8,6 +8,10 @@ let idle = setTimeout(() => input.close(), idleTimeout);
 
 async function inspect(method, args) {
   switch (method) {
+    case 'skill-version': {
+      const { skillVersionFromContent } = await import('./dsh-skill-version.mjs');
+      return skillVersionFromContent(args[0], await import('./skills/node_modules/yaml/dist/index.js'));
+    }
     case 'documents':
       return (await import('./inspect-skill-documents.mjs')).inspectDocuments(...args);
     case 'hermes':

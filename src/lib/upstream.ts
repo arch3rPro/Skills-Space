@@ -183,8 +183,10 @@ export type SyncOptions = { copy: boolean; recursive: boolean; include: string[]
 export type DependencyPlan = { options: SyncOptions; discoveryFingerprint: string; removals: Array<{skill: string; key: string | null; paths: RestorePath[]; retained: RestorePath[]}>; target: Target; agents: string[]; lockHash: string | null; items: Array<{ skill: string; package: string; sourcePath: string; sourceHash: string; action: "install" | "skip"; replacesRecord: boolean; shared: RestorePath; destinations: Array<{ agent: string; before: RestorePath; rootMissing: boolean }>; affectedAgents: string[]; remoteSource: string | null; via: string | null; changesShared: boolean; cached: boolean }>; observed: RestorePath[] };
 export type DependencyResult = { items: Array<{ skill: string; agent: string; path: string; status: "complete" | "failed" | "uncertain"; action: "install" | "skip" | "remove"; after: RestorePath; changed: boolean; contentMatches: boolean; contentState?: "matching" | "missing" | "different" | "unreadable" | "unverified" | "retained"; relationshipMatches: boolean; lockMatches: boolean; lockState?: "matching" | "missing" | "different" | "unreadable" }>; warnings: string[]; logs: string };
 
+type SkillSourceFields = Pick<InstalledSkill, "sourceType" | "sourceUrl" | "installSource" | "source">;
+
 /** A source category describes origin, without exposing repository or HOME details on cards. */
-export function skillSourceKind(skill: InstalledSkill): "git" | "local" | "download" | "well-known" | "node_modules" | "unknown" {
+export function skillSourceKind(skill: SkillSourceFields): "git" | "local" | "download" | "well-known" | "node_modules" | "unknown" {
   switch (skill.sourceType) {
     case "github": case "gitlab": case "git": return "git";
     case "local": case "download": case "well-known": case "node_modules": return skill.sourceType;
@@ -196,8 +198,12 @@ export function skillSourceKind(skill: InstalledSkill): "git" | "local" | "downl
 }
 
 /** Only browser-safe recorded URLs become links; local paths are resolved by the native layer. */
-export function skillSourceUrl(skill: InstalledSkill): string | null {
-  for (const value of [skill.sourceUrl, skill.installSource, skill.source]) {
+export function skillSourceUrl(skill: SkillSourceFields): string | null {
+  // Website packages can record a downloadable archive and the publisher's index separately.
+  const candidates = skill.sourceType === "well-known"
+    ? [skill.installSource, skill.sourceUrl, skill.source]
+    : [skill.sourceUrl, skill.installSource, skill.source];
+  for (const value of candidates) {
     if (!value) continue;
     try {
       const url = new URL(value);

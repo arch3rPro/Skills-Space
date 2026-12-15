@@ -870,6 +870,8 @@ The subsequent layout correction moves project selection into the same direct-ch
 
 ### 38.19 Companion update consistency and remaining work (2026-11-12, uncommitted)
 
+2026-12-14 补充：已安装技能详情与桌面共用版本和内容指纹字段，优先读取技能声明版本，缺失时显示「未声明版本」。网站来源链接优先使用发布地址。安装记录的摘要仅用于核验和更新。
+
 2026-12-13 补充：[按来源检查和更新](0004-upstream-capability-completion-plan.md#source-updates)沿用全局与项目列表、详情差异、单项预览和批量确认。选择安装来源后检查对应技能，清除或更换来源时清空勾选，确认后逐项核对工作区和安装记录。未改变下表中的工作区和文件恢复限制。
 
 The 38.18 toolbar action was a per-skill update preview behind a “Select a skill” menu. That contradicted the main Skills Space action: one click checks the current scope without changing files, then confirmed available updates become item and batch actions. The companion now exposes a read-only Host check for the selected global scope or project workspace. It compares installed content with the pinned original CLI's source preview, reuses one source inspection for skills sharing that source, and reports available/current/unknown separately. The toolbar calls that check directly. Card and detail update actions appear only for confirmed available skills; the batch bar updates only selected, eligible available skills and reports unfinished names. A refresh or mutation invalidates the previous check result. The original CLI still performs each confirmed write, and the plugin version remains 0.2.2.

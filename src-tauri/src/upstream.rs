@@ -3947,12 +3947,19 @@ pub async fn upstream_document(
     .map_err(|e| e.to_string())?
 }
 
+// Keep display metadata independent of the lock revision used by sync and updates.
+fn declared_version(engine: &Engine, content: &str) -> Result<Option<String>, String> {
+    worker::call(engine, "skill-version", serde_json::json!([content]), None)
+}
+
 fn read_inventory_document(engine: &Engine, target: &Target, path: String, dsh_context_key: Option<String>, codex_native: Option<bool>, dsh_native: Option<bool>) -> Result<SkillDocumentInfo, String> {
     if codex_native.unwrap_or(false) {
         if target.host != "local" {
             return Err("Native documents require a local target.".into());
         }
-        return codex::read_document(Path::new(&path));
+        let mut document = codex::read_document(Path::new(&path))?;
+        document.version = declared_version(engine, &document.content)?;
+        return Ok(document);
     }
     let context = dsh_context_key.as_deref();
     let inventory = if dsh_native.unwrap_or(false) {
@@ -3964,15 +3971,7 @@ fn read_inventory_document(engine: &Engine, target: &Target, path: String, dsh_c
     };
     if dsh_native.unwrap_or(false) {
         let snapshot = inventory.dsh.as_ref().ok_or("DSH discovery is unavailable. Refresh first.")?;
-        let mut document = dsh::read_discovered_document(snapshot, &path)?;
-        if document.version.is_none() {
-            document.version = inventory.skills.iter().find(|skill| skill.path == path && skill.cli_managed)
-                .and_then(|skill| engine.lock(target).ok().and_then(|lock| {
-                    ["skillFolderHash", "computedHash", "wellKnownDigest"].iter()
-                        .find_map(|key| lock["skills"][&skill.name][*key].as_str().filter(|value| !value.trim().is_empty()).map(str::to_owned))
-                }));
-        }
-        return Ok(document);
+        return dsh::read_discovered_document(snapshot, &path);
     }
     let skill = inventory
         .skills
@@ -3993,7 +3992,8 @@ fn read_inventory_document(engine: &Engine, target: &Target, path: String, dsh_c
     if fs::metadata(&document).map_err(|e| e.to_string())?.len() > 256 * 1024 {
         return Err("Skill document exceeds preview limits.".into());
     }
-    let version = skill_sync::version(engine, target, skill);
+    let content = fs::read_to_string(document).map_err(|e| e.to_string())?;
+    let version = declared_version(engine, &content)?;
     Ok(SkillDocumentInfo {
         plugin_version: skill
             .codex_state
@@ -4022,7 +4022,7 @@ fn read_inventory_document(engine: &Engine, target: &Target, path: String, dsh_c
         } else {
             None
         },
-        content: fs::read_to_string(document).map_err(|e| e.to_string())?,
+        content,
         version,
     })
 }

@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { hasNativeTrash, InstallRejection, managedCandidate, managedEntries, managedLifecycle, skillVersion, updateOrigin } from './managed.mjs';
+import { hasNativeTrash, InstallRejection, managedCandidate, managedEntries, managedLifecycle, skillFingerprint, skillVersion, updateOrigin } from './managed.mjs';
 import { marketplace } from './marketplace.mjs';
 import { installSkillPolicy, PolicyRejection } from './policy.mjs';
 
@@ -493,7 +493,7 @@ export async function apply(ctx) {
             path: displayPath(path), source: candidate.source,
             shadowed: members.length > 0 && members.every(member => member.shadowed),
             discoverable: members.length > 0, memberships: members, cliAddressable,
-            installation: { updateOrigin: origin, source: typeof entry?.source === 'string' ? entry.source : null, sourceType: typeof entry?.sourceType === 'string' ? entry.sourceType : null, sourceUrl: typeof entry?.sourceUrl === 'string' ? entry.sourceUrl : null, version: [entry?.skillFolderHash, entry?.computedHash, entry?.wellKnownDigest].find(value => typeof value === 'string' && value.trim()) ?? null },
+            installation: { updateOrigin: origin, source: typeof entry?.source === 'string' ? entry.source : null, sourceType: typeof entry?.sourceType === 'string' ? entry.sourceType : null, sourceUrl: typeof entry?.sourceUrl === 'string' ? entry.sourceUrl : null },
             managedUpdateable: removalAllowed && !!origin,
             managedRemovable: removalAllowed && entries !== undefined && cliAddressable, nativeRemovable: nativePath !== null,
             managed: entries ? managedIds.has(key) : null,
@@ -608,7 +608,8 @@ export async function apply(ctx) {
       const result = await provider.get(item.candidate, options);
       if (result?.name !== item.candidate.name) return Response.json({ error: 'skill' }, { status: 404 });
       const content = await readFile(item.path, 'utf8');
-      return Response.json({ content, version: skillVersion(content) });
+      const revision = await skillFingerprint(item.path).catch(() => null);
+      return Response.json({ content, version: skillVersion(content), revision });
     };
     const roots = await browseRoots(preset, workspace);
     const key = JSON.stringify([preset.id, preset.raw, workspace?.id, target.path, roots]);

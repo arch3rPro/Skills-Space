@@ -123,6 +123,9 @@ test("source icons honor recorded kind instead of treating every website as Git"
 test("source links accept recorded websites and GitHub shorthand but reject executable and credential URLs", () => {
   const skill = {...inventory.skills[0], source:null};
   assert.equal(skillSourceUrl({...skill, sourceUrl:"https://example.com/skills"}), "https://example.com/skills");
+  const website = {...skill, sourceType:"well-known", installSource:"https://example.com/catalog", sourceUrl:"https://example.com/catalog/.well-known/agent-skills/sample.tar.gz"};
+  assert.equal(skillSourceUrl(website), website.installSource);
+  assert.equal(skillSourceUrl({...website, installSource:null}), website.sourceUrl);
   assert.equal(skillSourceUrl({...skill, sourceUrl:"javascript:alert(1)"}), null);
   assert.equal(skillSourceUrl({...skill, sourceUrl:"file:///tmp/skill"}), null);
   assert.equal(skillSourceUrl({...skill, sourceUrl:"https://secret@example.com"}), null);
