@@ -2301,6 +2301,11 @@ fn apply_dispatch(engine: &Engine, operation: &Operation) -> Result<OperationRes
     if operation.sync_origin.is_some() {
         return skill_sync::sync(engine, operation);
     }
+    if operation.action == "remove" && operation.removals.iter().flatten()
+        .any(|plan| plan.paths.iter().any(|p| p.kind == "sync-link"))
+    {
+        return skill_sync::unlink(engine, operation);
+    }
     if operation.action == "add" || !skill_sync::has_store(engine) {
         return apply_unlocked(engine, operation, None);
     }

@@ -80,6 +80,58 @@ pub(super) fn documents(root: &Path, data: &Value) -> (Vec<PathBuf>, bool) {
     found.sort();
     (found, complete)
 }
+// A user-directory alias may win Codex discovery without a pluginId. Only an
+// installed manifest declaring the exact physical document can fill that gap.
+pub(super) fn restore_owners(skills: &mut [NativeSkill], plugins: &[Plugin]) {
+    let mut owners = BTreeMap::new();
+    for plugin in plugins
+        .iter()
+        .filter(|p| p.installed && p.installation_known)
+    {
+        let Some(root) = plugin
+            .installed_path
+            .as_ref()
+            .and_then(|p| fs::canonicalize(p).ok())
+        else {
+            continue;
+        };
+        for path in &plugin.skills {
+            let Ok(document) = fs::canonicalize(path) else {
+                continue;
+            };
+            if !document.starts_with(&root) || !document.is_file() {
+                continue;
+            }
+            owners
+                .entry(document)
+                .and_modify(|owner| {
+                    if *owner != Some(&plugin.id) {
+                        *owner = None;
+                    }
+                })
+                .or_insert(Some(&plugin.id));
+        }
+    }
+    if owners.is_empty() {
+        return;
+    }
+    for skill in skills {
+        let state = &mut skill.state;
+        if state.plugin_id.is_some() || state.origin != "standalone" {
+            continue;
+        }
+        let Ok(path) = fs::canonicalize(&state.document_path) else {
+            continue;
+        };
+        if let Some(Some(id)) = owners.get(&path) {
+            state.document_path = path.to_string_lossy().into_owned();
+            state.plugin_id = Some((*id).clone());
+            state.origin = "plugin".into();
+            state.lifecycle_owner = "codex-plugin".into();
+        }
+    }
+}
+
 pub(super) fn inspect(
     root: Option<&Path>,
     source: Option<&Path>,
@@ -128,6 +180,53 @@ pub(super) fn inspect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restores_only_unique_installed_plugin_documents() {
+        let temp = TemporaryDirectory::new().unwrap();
+        let root = temp.0.join("installed");
+        let folder = root.join("skills/group/sample");
+        let alias = temp.0.join("linked");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("SKILL.md"), "# Shared").unwrap();
+        shared_installs::link_directory(&folder, &alias).unwrap();
+        let plugin: Plugin = serde_json::from_value(json!({
+            "name":"demo","id":"demo@test","marketplace":"test","installed":true,
+            "installationKnown":true,"enabled":true,"components":["skills"],
+            "skills":documents(&root, &json!({"skills":["skills/group/sample"]})).0,
+            "installedPath":root,"sourcePath":"","canInstall":false,"canToggle":true,
+            "canUninstall":true,"fingerprint":"v1","contentVerified":true
+        }))
+        .unwrap();
+        let skill: NativeSkill = serde_json::from_value(json!({
+            "name":"demo:sample","description":"test","state":{
+                "documentPath":alias.join("SKILL.md"), "installationPath":alias, "origin":"standalone",
+                "runtimeScope":"user", "inScope":true,"enabled":true,"canToggle":true,
+                "needsConfirmation":false, "lifecycleOwner":"external"
+            }
+        })).unwrap();
+        let mut other = plugin.clone();
+        other.id = "other@test".into();
+        let mut found = vec![skill.clone()];
+        restore_owners(&mut found, &[plugin.clone(), other.clone()]);
+        assert!(found[0].state.plugin_id.is_none());
+        other.installed = false;
+        restore_owners(&mut found, &[other]);
+        assert!(found[0].state.plugin_id.is_none());
+        let mut explicit = skill.clone();
+        explicit.state.plugin_id = Some("original@test".into());
+        found.push(explicit);
+        let mut unrelated = skill;
+        let different = temp.0.join("SKILL.md");
+        fs::write(&different, "# Shared").unwrap();
+        unrelated.state.document_path = different.to_string_lossy().into_owned();
+        found.push(unrelated);
+        restore_owners(&mut found, &[plugin]);
+        assert_eq!(found[0].state.plugin_id.as_deref(), Some("demo@test"));
+        assert_eq!(found[0].state.lifecycle_owner, "codex-plugin");
+        assert_eq!(found[0].state.origin, "plugin");
+        assert_eq!(found[1].state.plugin_id.as_deref(), Some("original@test"));
+        assert!(found[2].state.plugin_id.is_none());
+    }
     #[test]
     fn distinguishes_empty_unreadable_missing_and_newer_source() {
         let temp = TemporaryDirectory::new().unwrap();

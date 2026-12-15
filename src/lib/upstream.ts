@@ -11,7 +11,7 @@ export type Inspection = { sessionId?: string; source: string; provider: boolean
 export type SyncOrigin = { target: Target; path: string; name: string };
 export type SyncContentState = "matching" | "different" | "unknown";
 export type SkillSyncReview = { inspection: Inspection; sourceRevision: string | null; agents: Agent[]; state: SyncContentState; sharedConflict: boolean; blockedAgents: Record<string, SyncContentState> };
-export type RemovalPath = { path: string; kind: "shared" | "link" | "copy"; agents: string[]; selected: boolean; linkTarget: string | null };
+export type RemovalPath = { path: string; kind: "shared" | "link" | "copy" | "sync-link"; agents: string[]; selected: boolean; linkTarget: string | null };
 export type RemovalPlan = { skill: string; agents: string[]; paths: RemovalPath[]; shared: boolean; cleanupPossible: boolean; lockPresent: boolean };
 export type RemovalReport = { paths: Array<Omit<RemovalPath, "linkTarget"> & { outcome: "removed" | "retained" | "broken" | "changed" | "unknown" }>; lock: "removed" | "retained" | "absent" | "changed" | "unknown"; unrelatedPreserved: boolean };
 export type Operation = { rename?: string; updateSelection?: Record<string, UpdateSelection>; dshContextKey?: string | null; syncOrigin?: SyncOrigin; inspectionSession?: string; target: Target; action: "add" | "remove" | "update"; source: string | null; skills: string[]; agents: string[]; copy: boolean; includeInternal?: boolean; eveSubagents?: string[]; sourceHashes?: Record<string, string | null>; removals?: RemovalPlan[]; removalSource?: string | null };
@@ -56,6 +56,7 @@ export type SkillCollection = "managed" | "agent";
 // Management surface, not proof of who originally copied a skill. Untracked standard
 // CLI targets (including downloads without locks) keep their existing lifecycle.
 export function skillCollection(skill: InstalledSkill, agent?: string): SkillCollection {
+  if (skill.codexState?.pluginId && skill.codexState.syncLinks?.length) return "agent";
   if (agent) return isNativeSkillForAgent(skill, agent) ? "agent" : "managed";
   return ["hermes-agent", "pi", "deepseek-harness", "fx", "codex"].some(agent => isNativeSkillForAgent(skill, agent)) ? "agent" : "managed";
 }
@@ -128,6 +129,7 @@ export function sameNameNotice(skills: InstalledSkill[], name: string, zh: boole
 
 // Global removal selects CLI-addressable associations; Agent view keeps its explicit target.
 export function removalTargetAgents(skill: InstalledSkill, agent: string): string[] {
+  if (skill.codexState?.syncLinks?.length) return [];
   const agents = agent ? [agent] : skill.hermesOrigin ? skill.cliAgents ?? [] : skill.agents;
   return agents.filter(id => (id !== "codex" || !isNativeSkillForAgent(skill,"codex")) && (id !== "fx" || !isNativeSkillForAgent(skill,"fx")) && (id !== "pi" || skill.piState?.cliAddressable !== false) && (id !== "deepseek-harness" || skill.dshState?.cliAddressable !== false));
 }
@@ -135,7 +137,7 @@ export function removalTargetAgents(skill: InstalledSkill, agent: string): strin
 export function canRemove(skills: InstalledSkill[], names: string[], agents: string[]): boolean {
   return agents.length > 0 && names.length > 0 && names.every((name) => {
     const records = skills.filter((skill) => skill.name === name);
-    return !records.some((skill) => agents.includes("codex") && isNativeSkillForAgent(skill,"codex") || agents.includes("deepseek-harness") && skill.dshState?.cliAddressable === false || agents.includes("pi") && skill.piState?.cliAddressable === false && !skill.cliAgents?.some(id => id !== "pi" && agents.includes(id)) || skill.hermesOrigin && skill.agents.some((id) => agents.includes(id) && !skill.cliAgents?.includes(id)) && !skill.cliAgents?.some(id => agents.includes(id))) && records.some((skill) => skill.agents.some((id) => agents.includes(id))) && agents.every((id) => id === "eve" || records.filter((skill) => skill.agents.includes(id) && (!skill.hermesOrigin || skill.cliAgents?.includes(id))).length <= 1);
+    return !records.some((skill) => skill.codexState?.syncLinks?.some(link => link.agents.some(id => agents.includes(id))) || agents.includes("codex") && isNativeSkillForAgent(skill,"codex") || agents.includes("deepseek-harness") && skill.dshState?.cliAddressable === false || agents.includes("pi") && skill.piState?.cliAddressable === false && !skill.cliAgents?.some(id => id !== "pi" && agents.includes(id)) || skill.hermesOrigin && skill.agents.some((id) => agents.includes(id) && !skill.cliAgents?.includes(id)) && !skill.cliAgents?.some(id => agents.includes(id))) && records.some((skill) => skill.agents.some((id) => agents.includes(id))) && agents.every((id) => id === "eve" || records.filter((skill) => skill.agents.includes(id) && (!skill.hermesOrigin || skill.cliAgents?.includes(id))).length <= 1);
   });
 }
 

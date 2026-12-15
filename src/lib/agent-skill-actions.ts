@@ -23,7 +23,7 @@ export function canAgentSkillAction(skill: InstalledSkill, agent: string | null,
     case 'hermes-toggle': return !!state.hermes?.canToggle;
     case 'hermes-preload': return !!state.hermes?.canPreload;
     case 'pi-invocation': return !!state.pi?.canSetVisibility;
-    case 'pi-trash': return !!state.pi && canTrashPiSkill(skill);
+    case 'pi-trash': return !!state.pi && !skill.codexState?.pluginId && canTrashPiSkill(skill);
     case 'dsh-invocation': return !!state.dsh && canChangeDsh(skill, 'invocation');
     case 'dsh-trash': return !!state.dsh && canChangeDsh(skill, 'trash');
   }

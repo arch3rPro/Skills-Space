@@ -34,6 +34,14 @@ test('snapshot merge retains physical link ownership and never treats a missing 
  const snapshot:CodexSnapshot={rules:[],capabilities:{writeConfig:true,nameRules:true},binary:'/bin/codex',version:'fixture',codexHome:'/home',configPath:'/config',revision:'r',plugins:[],warnings:[],skills:[{name:'same',description:'',state:{...state,installationPath:'/real',enabled:false,allowImplicitInvocation:false,inScope:false,lifecycleOwner:'external'}}]};
  const merged=mergeCodexStates(inventory,snapshot)!.skills[0].codexState!;
  assert.equal(merged.installationPath,'/link');assert.equal(merged.lifecycleOwner,'skills-cli');assert.equal(merged.inScope,true);assert.equal(merged.enabled,false);assert.equal(merged.allowImplicitInvocation,false);assert.equal(state.allowImplicitInvocation,undefined,'snapshot enrichment does not mutate the physical source record');
+ const plugin:InstalledSkill={...skill,codexState:{...state,origin:'plugin',pluginId:'demo@test',lifecycleOwner:'codex-plugin',
+  syncLinks:[{skill:'demo:same',agents:['pi'],paths:[{path:'/alias',kind:'sync-link',agents:['pi'],selected:true,linkTarget:'/real'}],shared:false,cleanupPossible:false,lockPresent:false}]}};
+ const linked=mergeCodexStates({...inventory,skills:[plugin]},snapshot)!.skills[0];
+ assert.equal(linked.codexState?.pluginId,'demo@test');
+ assert.equal(linked.codexState?.syncLinks?.[0].paths[0].path,'/alias');
+ assert.equal(skillCollection(linked,'pi'),'agent');
+ assert.equal(canRemove([linked],['same'],['codex']),false);
+ assert.equal(canRemove([linked],['same'],['pi']),false);
  const absent=mergeCodexStates(inventory,{...snapshot,skills:[]})!.skills[0].codexState!;
  assert.equal(absent.enabled,null);assert.equal(absent.canToggle,false);
 });
@@ -218,6 +226,16 @@ test('plugin pages retain independent native state and use local metadata only f
  assert.equal(result.length,2);assert.equal(result[0].description,'native');assert.equal(result[0].codexState?.enabled,true);assert.equal(result[0].codexState?.canToggle,true);
  assert.equal(result[1].codexState?.displayName,'Second');assert.equal(result[1].codexState?.enabled,null);assert.equal(result[1].codexState?.canToggle,false);
  assert.equal(codexToggleSelection(result,false).skills.length,1);
+ const original=snapshot.skills[0];
+ const alias={...original,state:{...original.state,installationPath:'/shared/demo-same'}};
+ const linked={...snapshot,skills:[alias,original]};
+ const entries=codexPluginSkills(plugin,linked,details);
+ assert.deepEqual(entries.map(s=>s.path),['/cache/a','/cache/b']);
+ assert.equal(entries[0].codexState?.installationPath,'/cache/a');
+ assert.equal(codexPluginSkills(plugin,{...snapshot,skills:[alias]},null)[0].path,'/cache/a');
+ const installed:InstalledSkill={...result[0],agents:['codex','pi'],codexState:{...original.state,origin:'plugin',lifecycleOwner:'codex-plugin'}};
+ assert.equal(codexPluginSkills(plugin,linked,details,[installed])[0],installed);
+ assert.equal(alias.state.installationPath,'/shared/demo-same');
  const available=codexPluginSkills({...plugin,installed:false},null,details);
  assert.equal(available.length,2);assert.equal(codexToggleSelection(available,true).skills.length,0);
 });

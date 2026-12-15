@@ -19,8 +19,8 @@ import { codexPluginManagementNote, codexPluginSkillDisplay, codexPluginSkills, 
 import {useLocalDirectories} from '@/hooks/use-local-directories';
 import {DirectoryLink} from '@/components/directory-link';
 
-export function CodexPluginPage({checkingUpdates=false,onOpenDirectory,plugin,check,snapshot,home,zh,disabled,onBack,onAction,onCheck,onSkill,onToggle}: {
-  checkingUpdates?:boolean;onOpenDirectory:(path:string)=>void;check:CodexPluginCheck|undefined;plugin:CodexPlugin | undefined;snapshot:CodexSnapshot|null;home:string;zh:boolean;disabled:boolean;
+export function CodexPluginPage({checkingUpdates=false,onOpenDirectory,plugin,check,snapshot,inventorySkills,home,zh,disabled,onBack,onAction,onCheck,onSkill,onToggle}: {
+  checkingUpdates?:boolean;onOpenDirectory:(path:string)=>void;check:CodexPluginCheck|undefined;plugin:CodexPlugin | undefined;snapshot:CodexSnapshot|null;inventorySkills:InstalledSkill[];home:string;zh:boolean;disabled:boolean;
   onBack:()=>void;onAction:(plugin:CodexPlugin,action:CodexPluginAction)=>void;
   onCheck:(plugin:CodexPlugin)=>void;onSkill:(skill:InstalledSkill)=>void;onToggle:(skill:InstalledSkill,enabled:boolean)=>void;
 }) {
@@ -47,7 +47,7 @@ export function CodexPluginPage({checkingUpdates=false,onOpenDirectory,plugin,ch
     return ()=>{active=false;};
   },[root,id,version,sourcePreview,checkedContent,retry]);
   if(!plugin)return <section className="flex flex-col gap-6"><BackButton label={t('返回插件列表','Back to plugins')} onClick={onBack}/><Empty><EmptyHeader><EmptyTitle>{t('插件已不在当前列表中','Plugin is no longer in this list')}</EmptyTitle></EmptyHeader></Empty></section>;
-  const skills=codexPluginSkills(plugin,snapshot,details);
+  const skills=codexPluginSkills(plugin,snapshot,details,inventorySkills);
   const skillDisplay=codexPluginSkillDisplay(plugin,skills.length,details!==null,loading,!!error);
   const visibleSkills=expanded?skills:skills.slice(0,6);
   const info: Array<[string,string|null|undefined]> = [

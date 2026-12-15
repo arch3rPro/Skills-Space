@@ -36,17 +36,18 @@ export function RemovalReview({ operation, agents, home, zh, busy, onIncludeCopi
   const copies = paths.filter(path => (operation.removalSource || path.shared) && !path.selected && path.kind === "copy" && path.agents.some(id => agents.some(agent => agent.id === id && agent.detected)));
   const shared = plans.some(plan => plan.shared);
   const cleanup = plans.some(plan => plan.cleanupPossible);
+  const unlinking = paths.some(path => path.kind === "sync-link");
   const linksOnly = paths.some(path => path.selected) && paths.every(path => !path.selected || path.kind === "link");
   const eve = plans.some(plan => plan.agents.includes("eve"));
   return <div className="flex flex-col gap-3 text-sm">
     {operation.removalSource && <div className="flex flex-col gap-2">
       <p className="break-all text-xs text-muted-foreground">{t("来源", "Source")} · {displayHomePath(operation.removalSource, home)}</p>
     </div>}
-    <section className="flex min-w-0 flex-col gap-2" aria-label={t("待卸载技能", "Skills to uninstall")}>
+    <section className="flex min-w-0 flex-col gap-2" aria-label={unlinking ? t("待取消同步的技能", "Skills to unlink") : t("待卸载技能", "Skills to uninstall")}>
       <div className="flex min-w-0 flex-wrap gap-2">{operation.skills.length === 1 ? <span className="break-all font-medium">{operation.skills[0]}</span> : operation.skills.map(name => <Badge key={name} variant="secondary" className="h-auto min-h-5 max-w-full whitespace-normal break-all">{name}</Badge>)}</div>
       {(operation.skills.length > 1 || operation.removalSource) && <p className="break-all text-xs text-muted-foreground">{operation.target.scope === "global" ? t("全局", "Global") : displayHomePath(operation.target.projectPath ?? "", home)}</p>}
     </section>
-    {(listedAgents.length > 0 || shared || cleanup) && <p className="text-xs leading-5 text-muted-foreground">
+    {!unlinking && (listedAgents.length > 0 || shared || cleanup) && <p className="text-xs leading-5 text-muted-foreground">
       {listedAgents.length > 0 && t(`移除 ${listedAgents.map(agent=>agent.name).join("、")} 的所选安装。`, `Remove the selected installations for ${listedAgents.map(agent=>agent.name).join(", ")}.`)}
       {shared ? t("将移除共享实体及指向它的关联，直接读取共享目录的 Agent 不能单独卸载。", "The shared installation and its associated links will be removed. Direct readers cannot uninstall it separately.")
         : cleanup ? t("移除最后一个引用时，共享目录中的技能也可能被清理。", "Removing the last reference may also remove the shared installation.")

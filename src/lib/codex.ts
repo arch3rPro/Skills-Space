@@ -1,5 +1,6 @@
-import type { InstalledSkill, Inventory } from './upstream.ts';
+import type { InstalledSkill, Inventory, RemovalPlan } from './upstream.ts';
 export type CodexSkillState = {
+  syncLinks?: RemovalPlan[];
   displayName?: string | null; icon?: string | null; pluginDisplayName?: string | null;
   documentPath: string; installationPath: string; origin: 'standalone' | 'plugin' | 'system' | 'admin';
   runtimeScope: string; inScope: boolean; enabled: boolean | null; allowImplicitInvocation?: boolean | null; pluginId: string | null;
@@ -42,7 +43,14 @@ export function mergeCodexStates(inventory: Inventory | null, snapshot: CodexSna
   return { ...inventory, codex: snapshot, skills: inventory.skills.map(skill => {
     if (!skill.codexState) return skill;
     const state = states.get(skill.codexState.documentPath);
-    return { ...skill, codexState: state ? { ...state, installationPath: skill.path, inScope: skill.codexState.inScope, lifecycleOwner: skill.codexState.lifecycleOwner }
+    const prior = skill.codexState;
+    // A skill-only refresh can omit pluginId. Only a full inventory can
+    // reassign a physical link or drop a verified plugin association.
+    const owner = prior.pluginId && state?.origin === 'standalone' && !state.pluginId
+      ? {pluginId:prior.pluginId, pluginDisplayName:prior.pluginDisplayName, origin:prior.origin} : {};
+    return { ...skill, codexState: state ? { ...state, ...owner, installationPath: skill.path, inScope: prior.inScope,
+      lifecycleOwner: state.pluginId ? state.lifecycleOwner : prior.lifecycleOwner,
+      syncLinks: state.pluginId && state.pluginId !== prior.pluginId ? undefined : prior.syncLinks }
       : { ...skill.codexState, enabled: null, canToggle: false } };
   }) };
 }
@@ -226,19 +234,45 @@ export type CodexPluginDetails = {
   capabilities: string[]; examples: string[];
   skills: Array<{name: string; displayName: string; description: string; path: string; icon: string | null}>;
 };
-export function codexPluginSkills(plugin: CodexPlugin, snapshot: CodexSnapshot | null, details: CodexPluginDetails | null): InstalledSkill[] {
-  const native = (snapshot?.skills ?? []).filter(skill=>skill.state.pluginId===plugin.id);
-  const result: InstalledSkill[] = native.map(skill=>({name:skill.name,path:skill.state.installationPath,description:skill.description,agents:['codex'],source:null,sourceUrl:null,cliManaged:false,codexState:skill.state}));
-  const relativeDocument=(path:string)=>{
-    for(const root of [plugin.installedPath,plugin.sourcePath]){
-      const prefix=root?.replace(/[\\/]+$/,'');
-      if(prefix&&path.startsWith(`${prefix}/`))return path.slice(prefix.length+1);
+export function codexPluginSkills(
+  plugin: CodexPlugin, snapshot: CodexSnapshot | null, details: CodexPluginDetails | null,
+  inventorySkills: InstalledSkill[] = [],
+): InstalledSkill[] {
+  // Codex also reports shared-directory aliases. A plugin lists each physical
+  // document once, while the inventory retains the individual sync links.
+  const result: InstalledSkill[] = [];
+  const installed = new Map<string, InstalledSkill>();
+  for (const skill of inventorySkills) {
+    const state = skill.codexState;
+    if (plugin.installed && state?.pluginId === plugin.id && state.lifecycleOwner === 'codex-plugin') {
+      installed.set(state.documentPath, skill);
     }
-    return path;
+  }
+  const seen = new Set<string>();
+  for (const {name,description,state} of snapshot?.skills ?? []) {
+    if (state.pluginId !== plugin.id || seen.has(state.documentPath)) continue;
+    seen.add(state.documentPath);
+    const path = state.documentPath.replace(/[\\/]SKILL\.md$/, '');
+    const record = installed.get(state.documentPath);
+    result.push(record?.path === path ? record : {
+      name, path, description, agents:['codex'], source:null, sourceUrl:null, cliManaged:false,
+      codexState:{...state, installationPath:path},
+    });
+  }
+  const relativeDocument=(path:string)=>{
+    const normalized = path.replace(/\\/g,'/');
+    for(const root of [plugin.installedPath,plugin.sourcePath]){
+      const prefix = root?.replace(/\\/g,'/').replace(/\/+$/,'');
+      if(prefix && normalized.startsWith(`${prefix}/`)) return normalized.slice(prefix.length+1);
+    }
+    return normalized;
   };
+  const previews = new Set([...seen].map(relativeDocument));
   for(const skill of details?.skills??[]) {
     const documentPath=`${skill.path}/SKILL.md`;
-    if(result.some(item=>item.path===skill.path||relativeDocument(item.codexState?.documentPath??`${item.path}/SKILL.md`)===relativeDocument(documentPath)))continue;
+    const key = relativeDocument(documentPath);
+    if(previews.has(key)) continue;
+    previews.add(key);
     result.push({name:`${plugin.id.split('@')[0]}:${skill.name}`,path:skill.path,description:skill.description,agents:['codex'],source:null,sourceUrl:null,cliManaged:false,codexState:{displayName:skill.displayName,icon:skill.icon,pluginDisplayName:plugin.name,documentPath,installationPath:skill.path,origin:'plugin',runtimeScope:'unloaded',inScope:false,enabled:null,pluginId:plugin.id,canToggle:false,needsConfirmation:false,toggleScope:null,lifecycleOwner:'codex-plugin'}});
   }
   return result;

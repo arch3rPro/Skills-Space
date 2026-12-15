@@ -41,6 +41,8 @@ pub struct SkillState {
     pub needs_confirmation: bool,
     pub toggle_scope: Option<String>,
     pub lifecycle_owner: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sync_links: Vec<RemovalPlan>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -287,6 +289,7 @@ fn list_skills(
                     can_toggle,
                     needs_confirmation: false,
                     toggle_scope: can_toggle.then(|| "user".into()),
+                    sync_links: Vec::new(),
                     lifecycle_owner: if origin == "plugin" {
                         "codex-plugin"
                     } else {
@@ -772,6 +775,7 @@ fn inspect_mode(
     for plugin in &mut plugins {
         access::apply(plugin, &config, &capabilities);
     }
+    skill_inventory::restore_owners(&mut skills, &plugins);
     let missing_documents: Vec<String> = plugins
         .iter()
         .filter(|p| p.installed)
@@ -838,6 +842,7 @@ fn inspect_mode(
                     can_toggle: true,
                     needs_confirmation: false,
                     toggle_scope: Some("user".into()),
+                    sync_links: Vec::new(),
                     lifecycle_owner: "codex-plugin".into(),
                 },
             });

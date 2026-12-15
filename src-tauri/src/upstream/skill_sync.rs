@@ -79,10 +79,20 @@ fn read(engine: &Engine) -> Result<Relations, String> {
         Ok(m) if m.is_file() && !m.is_symlink() && m.len() <= 4 * 1024 * 1024 => {}
         _ => return Err("Cannot safely read local sync records.".into()),
     }
-    let data: Relations = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+    let mut data: Relations = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     if data.version != 1 {
         return Err("Unsupported local sync records.".into());
+    }
+    // Older versions left verified direct links pending. Reconcile in memory
+    // on read; the next explicit mutation persists this without writing on scan.
+    for r in &mut data.records {
+        if !r.copy && r.pending.as_ref() == Some(&r.baseline) && r.work.is_none()
+            && verified_link(engine, r)
+            && fingerprint(Path::new(&r.source)).as_ref().ok() == Some(&r.baseline)
+        {
+            r.pending = None;
+        }
     }
     Ok(data)
 }
@@ -354,6 +364,30 @@ fn owned_link(r: &Relation, p: &Path) -> bool {
     fs::symlink_metadata(&link).is_ok_and(|m| m.is_symlink())
         && restoration::link_destination(&link) == Some(PathBuf::from(&r.source))
 }
+fn verified_link(engine: &Engine, r: &Relation) -> bool {
+    !r.copy && r.work.is_none()
+        && destination(engine, r).is_ok_and(|p| owned_link(r, &p))
+        && lock_identity(engine, &r.target, &r.name).as_ref().ok() == Some(&r.lock_identity)
+}
+
+fn link_plan(r: &Relation) -> RemovalPlan {
+    RemovalPlan {
+        skill: r.name.clone(),
+        agents: r.agents.clone(),
+        paths: vec![RemovalPath {
+            path: r.destination.clone(),
+            kind: "sync-link".into(),
+            agents: r.agents.clone(),
+            selected: true,
+            link_target: Some(r.source.clone()),
+        }],
+        shared: false,
+        cleanup_possible: false,
+        lock_present: false,
+        lock_record: serde_json::Value::Null,
+    }
+}
+
 fn origin_record(engine: &Engine, origin: &Origin) -> Result<Skill, String> {
     engine
         .inventory(&origin.target)?
@@ -803,6 +837,7 @@ fn write_relation(
             }
         }
         data.records[index].baseline = fingerprint(source)?;
+        data.records[index].pending = None;
     }
     save(engine, data)
 }
@@ -1003,6 +1038,19 @@ pub(super) fn augment(engine: &Engine, target: &Target, inventory: &mut Inventor
                 continue;
             }
         };
+        // A plugin's qualified sync name can differ from the local SKILL.md name.
+        // Keep the original plugin as owner and expose only the verified alias.
+        if !r.copy && !r.single_file && owned_link(r, &p) {
+            if let Some(state) = inventory.skills.iter_mut()
+                .filter_map(|s| s.codex_state.as_mut())
+                .find(|s| s.plugin_id.is_some() && Path::new(&r.source).join("SKILL.md") == Path::new(&s.document_path))
+            {
+                if r.work.is_none() && lock_identity(engine, target, &r.name).as_ref().ok() == Some(&r.lock_identity) {
+                    state.sync_links.push(link_plan(r));
+                }
+                continue;
+            }
+        }
         let existing = inventory.skills.iter_mut().find(|s| {
             (s.name == r.name || r.eve_slot.is_some())
                 && (Path::new(&s.path) == Path::new(&r.destination)
@@ -1183,6 +1231,37 @@ pub(super) fn propagate(engine: &Engine, sources: &[String]) -> Result<Vec<ItemR
     }
     Ok(items)
 }
+// An explicit unlink never falls through to removing the plugin or a replacement.
+pub(super) fn unlink(engine: &Engine, op: &Operation) -> Result<OperationResult, String> {
+    let _guard = record_lock(engine)?;
+    let mut data = read(engine)?;
+    let [plan] = op.removals.as_deref().unwrap_or_default() else {
+        return Err("Review one sync link.".into());
+    };
+    let Some(index) = data.records.iter().position(|r| {
+        !r.copy && !r.single_file && r.target == op.target
+            && op.skills == [r.name.as_str()] && op.agents == r.agents
+            && link_plan(r) == *plan && verified_link(engine, r)
+    }) else {
+        return Err("Sync link changed. Refresh the skill list.".into());
+    };
+    let r = data.records.remove(index);
+    let path = Path::new(&r.destination);
+    let source = Path::new(&r.source);
+    shared_installs::unlink_owned(path, source).map_err(|e| e.to_string())?;
+    if let Err(error) = save(engine, &data) {
+        if absent(path) {
+            shared_installs::link_directory(source, path).map_err(|e| e.to_string())?;
+        }
+        return Err(error);
+    }
+    Ok(OperationResult {
+        items: vec![item(&r.name, Ok(()))],
+        inventory: None,
+        logs: String::new(),
+    })
+}
+
 pub(super) fn remove(engine: &Engine, op: &Operation) -> Result<OperationResult, String> {
     let _guard = record_lock(engine)?;
     let mut data = read(engine)?;
@@ -1640,6 +1719,48 @@ mod tests {
                 Some("1234567890abcdef")
             );
         }
+    }
+    #[test]
+    fn plugin_alias_recovers_verified_pending_link_and_unlinks_only_that_target() {
+        let (_temp, e, o) = fixture();
+        let mut op = operation(&e, &o, false, vec!["claude-code".into()]);
+        assert_eq!(apply(&e, &op).unwrap().items[0].status, "complete");
+        let mut data: Relations = serde_json::from_slice(&fs::read(location(&e)).unwrap()).unwrap();
+        let r = &mut data.records[0];
+        assert!(r.pending.is_none());
+        r.pending = Some(r.baseline.clone());
+        let target = PathBuf::from(&r.destination);
+        let source = Path::new(&o.path);
+        let before = fingerprint(source).unwrap();
+        save(&e, &data).unwrap();
+        assert!(read(&e).unwrap().records[0].pending.is_none());
+        let mut inventory = e.inventory(&global()).unwrap();
+        let skill = inventory.skills.iter_mut().find(|s| s.path == o.path).unwrap();
+        skill.name = "other-display-name".into();
+        skill.codex_state = Some(serde_json::from_value(serde_json::json!({
+            "documentPath":source.join("SKILL.md"), "installationPath":source, "origin":"plugin",
+            "runtimeScope":"user", "inScope":true, "pluginId":"demo@test", "canToggle":true,
+            "needsConfirmation":false, "lifecycleOwner":"codex-plugin"
+        })).unwrap());
+        augment(&e, &global(), &mut inventory);
+        let links = &inventory.skills.iter().find(|s| s.path == o.path).unwrap().codex_state.as_ref().unwrap().sync_links;
+        assert_eq!(links.len(), 1);
+        op.action = "remove".into();
+        op.skills = vec![o.name.clone()];
+        op.source = None;
+        op.sync_origin = None;
+        op.removals = Some(links.clone());
+        shared_installs::unlink_owned(&target, source).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert!(read(&e).unwrap().records[0].pending.is_some());
+        assert!(apply(&e, &op).is_err());
+        assert!(target.is_dir());
+        fs::remove_dir(&target).unwrap();
+        shared_installs::link_directory(source, &target).unwrap();
+        assert_eq!(apply(&e, &op).unwrap().items[0].status, "complete");
+        assert!(absent(&target));
+        assert!(read(&e).unwrap().records.is_empty());
+        assert_eq!(fingerprint(source).unwrap(), before);
     }
     #[test]
     fn stale_source_reviews_are_rejected_but_confirmed_target_replacements_are_allowed() {
