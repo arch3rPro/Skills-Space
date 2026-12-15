@@ -16,7 +16,10 @@ try {
   const upstream = await readUpstream(packagePath);
   const { diagnostics, isDiagnostic } = upstream;
   const agents = JSON.parse(await fs.readFile(new URL('./agents.json', import.meta.url), 'utf8'));
-  let failure = null, count = 0, bytes = 0;
+  let failure = null, entriesSeen = 0, bytes = 0;
+  // Priority locations and the full scan overlap. Budget each directory once,
+  // separately from file reads and the number of selectable skills.
+  const scanned = new Set();
   const warnings = [];
   async function checked(path) {
     const requested = resolve(path);
@@ -61,9 +64,13 @@ try {
       warn: warning => { if (warnings.length < 200) warnings.push(warning.message); },
       stat: bounded(async path => fs.stat(await checked(path))),
       readdir: bounded(async (path, options) => {
-        const entries = await fs.readdir(await checked(path), options);
-        count += entries.length;
-        if (count > 10000) throw Error('Source exceeds preview entry limits.');
+        const directory = await checked(path);
+        const entries = await fs.readdir(directory, options);
+        if (!scanned.has(directory)) {
+          scanned.add(directory);
+          entriesSeen += entries.length;
+          if (scanned.size > 10000 || entriesSeen > 100000) throw Error('Source exceeds preview index limits.');
+        }
         return entries;
       }),
     }, {timeout: 1000});

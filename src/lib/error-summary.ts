@@ -81,6 +81,9 @@ export function errorSummary(message: string, zh: boolean): string | null {
   if (/Source record is missing but CLI paths remain/i.test(message)) return t("安装记录已丢失，以下目录仍存在。", "The installation record is missing. The following folders remain.");
   if (/Source inspection expired|Source differs from its inspection session/i.test(message)) return t("来源检查已失效，请点击“检查来源”。", "The source check expired. Click Inspect source.");
   if (/Source content changed since preview|Source changed while checking|Source changed or selected skill is unavailable/i.test(message)) return t("安装来源已变化，请重新检查并确认。", "Installation source changed. Inspect and confirm again.");
+  if (/Source exceeds preview index limits|Source exceeds 200 skill preview limit/i.test(message)) return t("来源中的文件或技能过多，请指定技能子目录后重试。", "Too many entries or skills to preview. Choose a skill subdirectory and try again.");
+  if (/Source (file )?exceeds (preview|verification) limits/i.test(message)) return t("技能文件过大，无法完成校验。请检查技能目录中的文件。", "Skill files exceed verification limits. Check the files in the skill directory.");
+  if (/Operation too slow|Clone timed out|Repository operation exceeded 10 minutes/i.test(message)) return t("仓库下载停滞或操作超时，请检查网络并刷新安装状态后重试。", "The repository transfer stalled or timed out. Check your connection and refresh the installation status before retrying.");
   if (/Cannot recheck source repository|Cannot resolve source reference/i.test(message)) return t("无法读取安装来源，请点击“检查来源”重试。", "Could not read the installation source. Click Inspect source to retry.");
   if (/Skill source changed/i.test(message)) return t("安装来源已变化，请从详情重新操作。", "Installation source changed. Review its details.");
   if (/Pi removal content changed|Pi removal target is no longer available/i.test(message)) return t("卸载目标已变化，请重新打开卸载确认。", "The uninstall target changed. Open uninstall again.");

@@ -432,6 +432,14 @@
 Authorized current work: CLI-managed visibility remains external; native Pi invocation uses true/false/source-default metadata, with independent update/local-content evidence, no automatic local-edit overwrite and field-only recovery after original lifecycle updates. See [spec 0006](0006-pi-skill-management.md) for the source, lock, preference-journal and package-owner contract. Original CLI lock authority and non-local execution boundaries remain unchanged. Implementation and isolated acceptance evidence are recorded in that spec; earlier all-external Pi acceptance does not cover this increment.
 
 
+<a id="large-git-sources"></a>
+
+### 2026-12-14 — 大型 Git 仓库的来源检查和安装
+
+- 第一批修复来源校验。桌面与 DSH 共用[发现适配器](../../scripts/inspect-upstream-discovery.mjs)。同一个目录被目录优先级和全量查找重复访问时只计一次，最多扫描 10,000 个目录、100,000 个条目。保留文档字节、候选数量、目录边界和链接校验。Git HTTP 连续 90 秒低于每秒 1 字节时中止，外层单次 Git 下载或安装进程上限 10 分钟。原版安装器自身的超时仍然有效。
+- 第二批优化读取。桌面和 DSH 在临时目录中浅克隆并请求延迟下载文件内容，再[根据 Git 目录树检出技能](../../scripts/prepare-skill-tree.mjs)。服务端忽略过滤请求时可能传输完整浅克隆。检出清单、锁文件及候选技能的完整目录，用于原版发现、分组和内容比对。根目录本身是技能时，其全目录都属于校验范围。
+- 桌面预览会话按原约定复用仓库，引用变化时重新计算目录范围。更新检查同一仓库和引用复用同一份检出。DSH 继续按预览提交复核。写入交给未修改的原版安装器，使用原始远端来源，安装阶段仍可能完整克隆一次。验收覆盖仓库根地址、嵌套技能、分支与标签移动、共享目录、原始来源和更新状态。
+
 ### 2026-10-18 — 原版预览发现与选择规则补齐
 
 用户批准按上游通用规则修复，不针对单一仓库。已移除独立递归扫描，复用固定原版 `discoverSkills`、`filterSkills`、frontmatter 解析和元数据净化；补齐目录优先级、同名去重与内部过滤顺序、仓库根锁及子目录范围。实际 GitHub 根地址在隔离桌面包中预览一个技能并安装成功，正文与附件和所选来源逐字节一致；本地/Git × 全局/项目的通用原版 CLI 回归也比较完整目录。136 项原生通过、3 项可选忽略，134 项前端/脚本通过；同名大小写歧义、危险链接、超限及过期确认保护保留。适用范围、其他来源审计、构建和验证边界见 [上游命令映射](../research/upstream-command-map.md#preview-discovery-alignment--2026-10-18)。

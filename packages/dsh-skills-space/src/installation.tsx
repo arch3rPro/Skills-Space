@@ -93,7 +93,7 @@ export function Installation({ config, start, preview, install, chooseDirectory,
         setDraft({ value: installName.value, occupied: true });
         return;
       }
-      const known = ['occupied', 'preview-expired', 'selection', 'installation-busy', 'destination'].includes(code);
+      const known = ['source-index-limit', 'source-content-limit', 'source-timeout', 'occupied', 'preview-expired', 'selection', 'installation-busy', 'destination'].includes(code);
       if (plan) setRequested(selected);
       setUncertain(step === 3 && !known);
       if (step === 3) {
@@ -101,6 +101,9 @@ export function Installation({ config, start, preview, install, chooseDirectory,
         setStep(code === 'destination' ? 2 : 0);
       }
       setMessage(code === 'occupied' ? t('目标已有同名技能，未继续安装。可核对目标托管技能。', 'The destination has a skill with the same name. Installation stopped; inspect managed skills at the destination.')
+        : code === 'source-index-limit' ? t('来源中的文件或技能过多，请指定技能子目录后重试。', 'Too many entries or skills to preview. Choose a skill subdirectory and try again.')
+        : code === 'source-content-limit' ? t('技能文件过大，无法完成校验。请检查技能目录中的文件。', 'Skill files exceed verification limits. Check the files in the skill directory.')
+        : code === 'source-timeout' ? t('读取来源超时，请检查网络后重试。', 'Reading the source timed out. Check your connection and try again.')
         : code === 'preview-expired' || code === 'selection' ? t('来源或预览已变化，请重新预览。', 'The source or preview changed. Preview it again.')
         : code === 'installation-busy' ? t('此目标正被其他技能操作使用，请稍后重新预览。', 'Another skill operation is using this destination. Preview again after it finishes.')
         : code === 'destination' ? t('安装位置已变化，请重新选择全局共享目录或项目根目录。', 'The destination changed. Select the global shared directory or a project root again.')

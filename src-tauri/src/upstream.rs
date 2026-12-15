@@ -287,6 +287,21 @@ fn terminate_process(child: &mut std::process::Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
+// Bound stalled HTTP transfers separately from a large, active Git download.
+const GIT_TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
+fn run_git_transfer(
+    command: &mut Command,
+    progress: Option<Channel<InstallationProgress>>,
+) -> Result<ProcessResult, String> {
+    command.env("GIT_HTTP_LOW_SPEED_LIMIT", "1").env("GIT_HTTP_LOW_SPEED_TIME", "90");
+    run_process_with_progress(command, GIT_TRANSFER_TIMEOUT, progress).map_err(|error| {
+        if error.starts_with("Operation timed out") {
+            "Repository operation exceeded 10 minutes. Refresh actual state before retrying.".into()
+        } else {
+            error
+        }
+    })
+}
 fn run_process(command: &mut Command) -> Result<ProcessResult, String> {
     run_process_with_timeout(command, Duration::from_secs(120))
 }
@@ -484,12 +499,8 @@ impl Engine {
         command
             .arg(self.resources.join("skills/bin/cli.mjs"))
             .args(dsh::cli_args(args));
-        if args.first().is_some_and(|arg| arg == "add") {
-            run_process_with_progress(
-                &mut command,
-                Duration::from_secs(120),
-                self.progress.clone(),
-            )
+        if args.first().is_some_and(|arg| matches!(arg.as_str(), "add" | "update")) {
+            run_git_transfer(&mut command, self.progress.clone())
         } else {
             run_process(&mut command)
         }
@@ -1386,40 +1397,57 @@ fn validate_git_url(input: &str) -> Result<(), String> {
             .into(),
     )
 }
+fn prepare_skill_tree(engine: &Engine, root: &Path, revision: &str) -> Result<(), String> {
+    engine.report_installation("fetching", 0, 0);
+    let result = run_git_transfer(
+        engine.command(&engine.node, &engine.home)
+            .arg(engine.resources.join("prepare-skill-tree.mjs"))
+            .arg(root)
+            .arg(revision),
+        None,
+    )?;
+    if !result.success {
+        return Err(format!("Cannot prepare Git skill directories: {}", result.stderr));
+    }
+    Ok(())
+}
 fn clone_repository(engine: &Engine, location: &GitSource) -> Result<TemporaryDirectory, String> {
+    let temp = clone_index(engine, location)?;
+    prepare_skill_tree(engine, &temp.0.join("repo"), if location.reference.as_deref().is_some_and(is_commit) { "FETCH_HEAD" } else { "HEAD" })?;
+    Ok(temp)
+}
+fn clone_index(engine: &Engine, location: &GitSource) -> Result<TemporaryDirectory, String> {
     engine.report_installation("cloning", 0, 0);
     let temp = TemporaryDirectory::new()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
     let mut command = engine.command(Path::new("git"), &engine.home);
-    command.args(["-c", "core.hooksPath=/dev/null", "clone", "--depth", "1"]);
+    command.args(["-c", "core.hooksPath=/dev/null", "clone", "--depth", "1",
+        "--filter=blob:none", "--no-checkout"]);
     if engine.progress.is_some() {
         command.arg("--progress");
     }
     let pinned = location.reference.as_deref().filter(|s| is_commit(s));
-    if let Some(commit) = pinned {
-        let repo = temp.0.join("repo");
-        fs::create_dir(&repo).map_err(|e| e.to_string())?;
-        inspection_session::git(engine, &repo, &["init", "--quiet"])?;
-        inspection_session::git(engine, &repo, &["fetch", "--depth", "1", "--no-tags", "--", &location.url, commit])?;
-        inspection_session::git(engine, &repo, &["checkout", "--detach", "FETCH_HEAD"])?;
-        if !inspection_session::git(engine, &repo, &["rev-parse", "HEAD"])?.trim().eq_ignore_ascii_case(commit) {
-            return Err("Could not verify the requested Git commit.".into());
-        }
-        return Ok(temp);
-    }
-    if let Some(reference) = &location.reference {
+    if let Some(reference) = location.reference.as_deref().filter(|_| pinned.is_none()) {
         command.arg("--branch").arg(reference);
     }
     command
         .arg("--")
         .arg(&location.url)
         .arg(temp.0.join("repo"));
-    let output = run_process_with_progress(
-        &mut command,
-        Duration::from_secs(120),
-        engine.progress.clone(),
-    )?;
+    let output = run_git_transfer(&mut command, engine.progress.clone())?;
     if !output.success {
         return Err(format!("Cannot inspect repository: {}", output.stderr));
+    }
+    let repo = temp.0.join("repo");
+    if let Some(commit) = pinned {
+        inspection_session::git(engine, &repo, &["fetch", "--depth", "1", "--no-tags", "--filter=blob:none", "--", "origin", commit])?;
+        if !inspection_session::git(engine, &repo, &["rev-parse", "FETCH_HEAD"])?.trim().eq_ignore_ascii_case(commit) {
+            return Err("Could not verify the requested Git commit.".into());
+        }
     }
     Ok(temp)
 }

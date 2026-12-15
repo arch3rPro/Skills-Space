@@ -76,12 +76,11 @@ pub(super) fn release(engine: &Engine, id: &str) -> Result<(), String> {
     Ok(())
 }
 pub(super) fn git(engine: &Engine, root: &Path, args: &[&str]) -> Result<String, String> {
-    let result = run_process_with_progress(
+    let result = run_git_transfer(
         engine
             .command(Path::new("git"), root)
             .args(["-c", "core.hooksPath=/dev/null"])
             .args(args),
-        Duration::from_secs(120),
         engine.progress.clone(),
     )?;
     if !result.success {
@@ -140,17 +139,14 @@ pub(super) fn refresh(
                 "--depth",
                 "1",
                 "--no-tags",
+                "--filter=blob:none",
                 "--progress",
                 "--",
                 &location.url,
                 resolved_ref.trim_end_matches("^{}"),
             ],
         )?;
-        git(
-            engine,
-            checkout,
-            &["checkout", "--detach", "--force", "FETCH_HEAD"],
-        )?;
+        prepare_skill_tree(engine, checkout, "FETCH_HEAD")?;
         git(engine, checkout, &["clean", "-ffd"])?;
         // A moving remote between advertisement and fetch must be re-reviewed.
         if git(engine, checkout, &["rev-parse", "HEAD"])?.trim() != oid {
@@ -211,12 +207,6 @@ pub(super) fn inspect(
         let path = std::env::temp_dir().join(&id);
         fs::rename(&checkout.0, &path).map_err(|e| e.to_string())?;
         checkout.0 = path;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&checkout.0, fs::Permissions::from_mode(0o700))
-                .map_err(|e| e.to_string())?;
-        }
         (
             id,
             Session {
@@ -369,6 +359,40 @@ mod tests {
             .filter(|l| l.contains("built-in: git") && l.contains(" clone "))
             .count()
     }
+    #[test]
+    #[ignore = "public large repository, isolated HOME only"]
+    fn large_github_skill_preview_install_and_update_check() {
+        let fixture = TemporaryDirectory::new().unwrap();
+        let home = fixture.0.join("home");
+        for agent in [".codex", ".claude"] {
+            fs::create_dir_all(home.join(agent)).unwrap();
+        }
+        let e = super::super::tests::engine(&home);
+        let repo = "trycua/cua";
+        let name = "cua-driver";
+        let preview = inspect(&e, repo, false, None).unwrap();
+        let selected = preview.skills.iter().find(|skill| skill.name == name).unwrap();
+        assert!(selected.signature.is_some());
+        let mut op = operation(&e, repo, &preview, false, false);
+        op.skills = vec![name.into()];
+        eprintln!("Verified large repository preview, installing selected skill");
+        let result = apply(&e, &op).unwrap();
+        assert!(result.items.len() == 1 && result.items[0].status == "complete",
+            "{}: {}", result.logs, result.items.first().map_or("missing result", |item| item.message.as_str()));
+        let lock = e.lock(&op.target).unwrap();
+        let entry = &lock["skills"][name];
+        assert_eq!(entry["source"], repo);
+        assert_eq!(entry["sourceType"], "github");
+        assert_eq!(entry["skillPath"], "libs/cua-driver/rust/Skills/cua-driver/SKILL.md");
+        let shared = home.join(".agents/skills").join(name);
+        assert_eq!(dunce::canonicalize(home.join(".claude/skills").join(name)).unwrap(),
+            dunce::canonicalize(&shared).unwrap());
+        eprintln!("Verified GitHub origin and shared target, checking updates");
+        let checks = check_updates(&e, &op.target).unwrap();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].status, "current", "{}", checks[0].message);
+    }
+
     #[test]
     fn batch_session_installs_two_skills_with_two_clones_in_both_scopes_and_modes() {
         for (project, copy) in [(false, false), (true, true)] {
@@ -617,7 +641,9 @@ mod tests {
                 .unwrap();
             } else {
                 git(&e, &repo, &["checkout", "-b", "next"]).unwrap();
-                fs::write(repo.join("new.txt"), "next branch").unwrap();
+                document(&repo.join("libs/nested/Skills/gamma"), "gamma");
+                fs::write(repo.join("libs/nested/Skills/gamma/new.txt"), "next branch").unwrap();
+                fs::write(repo.join("unrelated.bin"), "not skill data").unwrap();
                 commit(&e, &repo);
                 refresh(
                     &e,
@@ -628,7 +654,8 @@ mod tests {
                     },
                 )
                 .unwrap();
-                assert!(root.join("new.txt").exists());
+                assert_eq!(fs::read_to_string(root.join("libs/nested/Skills/gamma/new.txt")).unwrap(), "next branch");
+                assert!(!root.join("unrelated.bin").exists());
             }
             drop(session);
             assert!(!root.exists(), "{source}");
@@ -703,7 +730,12 @@ mod tests {
             let repeated = inspect(&e, &source, false, Some(&id)).unwrap();
             assert_eq!(repeated.session_id, preview.session_id);
             assert_eq!(clones(&e), 1);
-            assert!(root.join("repo/unrelated.txt").exists());
+            // The moved ref must advance even when only an excluded file changed.
+            let checkout = root.join("repo");
+            assert_eq!(git(&e, &checkout, &["rev-parse", "HEAD"]).unwrap(),
+                git(&e, &repo, &["rev-parse", "HEAD"]).unwrap());
+            assert!(git(&e, &checkout, &["rev-parse", "--verify", "HEAD:unrelated.txt"]).is_ok());
+            assert!(!checkout.join("unrelated.txt").exists());
             assert_eq!(
                 preview.skills[0].selection_fingerprint,
                 repeated.skills[0].selection_fingerprint

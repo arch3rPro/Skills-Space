@@ -1054,6 +1054,11 @@ fn zero_exit_noop_does_not_verify_install_or_removal() {
     )
     .unwrap();
     fs::copy(
+        engine.resources.join("prepare-skill-tree.mjs"),
+        resources.join("prepare-skill-tree.mjs"),
+    )
+    .unwrap();
+    fs::copy(
         engine.resources.join("inspect-upstream-discovery.mjs"),
         resources.join("inspect-upstream-discovery.mjs"),
     )

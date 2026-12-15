@@ -9,6 +9,9 @@ test("project validation keeps its specific cause in both languages", () => {
 });
 
 test("source validation distinguishes missing skills, paths and permissions", () => {
+  assert.match(errorSummary("Cannot preview original skill discovery: Source exceeds preview index limits.", true) ?? "", /子目录/);
+  assert.match(errorSummary("Source file exceeds preview limits.", true) ?? "", /技能文件过大/);
+  assert.match(errorSummary("Cannot recheck source repository: Operation too slow.", true) ?? "", /停滞/);
   assert.match(errorSummary("No reliably previewable skills. Invalid document", true) ?? "", /有效的 SKILL.md/);
   assert.match(errorSummary("The source skill filter does not identify one visible skill. Review the name or explicitly show internal skills; no installation was started.", true) ?? "", /显示内部技能/);
 

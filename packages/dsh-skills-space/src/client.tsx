@@ -79,7 +79,7 @@ async function request<T>(query: Record<string, string> = {}, options?: RequestI
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     if(error?.error==='configuration-open'&&typeof error.message==='string')throw new Error(error.message);
-    throw new Error(["destination", "directory-fields", "directory-conflict", "occupied", "preview-expired", "selection", "installation-busy", "creation-directory", "creation-unverified", "creation-failed", "removal-conflict", "removal-unavailable", "policy-selection", "policy-conflict", "policy-unavailable"].includes(error?.error) ? error.error : `Skills Space request failed (${response.status})`);
+    throw new Error(["destination", "directory-fields", "directory-conflict", "occupied", "source-index-limit", "source-content-limit", "source-timeout", "preview-expired", "selection", "installation-busy", "creation-directory", "creation-unverified", "creation-failed", "removal-conflict", "removal-unavailable", "policy-selection", "policy-conflict", "policy-unavailable"].includes(error?.error) ? error.error : `Skills Space request failed (${response.status})`);
   }
   return response.json();
 }

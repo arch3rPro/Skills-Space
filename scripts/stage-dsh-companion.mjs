@@ -11,6 +11,7 @@ if (JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version 
   throw Error('Desktop and companion must stage the same upstream skills package.');
 const agents = readUpstreamAgents(readFileSync(join(packageRoot, upstreamChunk), 'utf8'));
 const destination = new URL('../packages/dsh-skills-space/dist/', import.meta.url);
+copyFileSync(new URL('./prepare-skill-tree.mjs', import.meta.url), new URL('prepare-skill-tree.mjs', destination));
 copyFileSync(new URL('./install-reviewed-git.mjs', import.meta.url), new URL('install-reviewed-git.mjs', destination));
 copyFileSync(new URL('./inspect-upstream-discovery.mjs', import.meta.url), new URL('discover.mjs', destination));
 copyFileSync(new URL('./inspect-upstream-source.mjs', import.meta.url), new URL('source.mjs', destination));

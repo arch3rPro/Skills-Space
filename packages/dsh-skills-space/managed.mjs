@@ -17,6 +17,7 @@ export function skillVersion(content) {
   return skillVersionFromContent(content, yaml);
 }
 
+const prepareTree = fileURLToPath(new URL('./dist/prepare-skill-tree.mjs', import.meta.url));
 const gitInstaller = fileURLToPath(new URL('./dist/install-reviewed-git.mjs', import.meta.url));
 const discover = fileURLToPath(new URL('./dist/discover.mjs', import.meta.url));
 const agentMetadata = new URL('./dist/agents.json', import.meta.url);
@@ -61,12 +62,14 @@ export function managedCandidate(candidate, workspace, entries) {
   return candidate.source === source && candidate.path === path && Object.hasOwn(entries, candidate.name);
 }
 
+const gitTimeout = 600_000;
 function gitEnvironment(directory) {
   return {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP,
     HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
     ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE,
     GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'https',
+    GIT_HTTP_LOW_SPEED_LIMIT: '1', GIT_HTTP_LOW_SPEED_TIME: '90',
     GH_CONFIG_DIR: directory, GH_PROMPT_DISABLED: '1', GIT_ASKPASS: '', DISABLE_TELEMETRY: '1',
   };
 }
@@ -415,7 +418,7 @@ export function managedLifecycle(withFileLock) {
       const { parse } = createRequire(packagePath)('yaml');
       let checkout = local ? await realpath(parsed.localPath) : join(directory, 'source');
       const env = gitEnvironment(directory);
-      const options = { cwd: directory, env, signal, timeout: 60000, maxBuffer: 2 * 1024 * 1024 };
+      const options = { cwd: directory, env, signal, timeout: !local && parsed.type !== 'well-known' ? gitTimeout : 60000, maxBuffer: 2 * 1024 * 1024 };
       if (parsed.type === 'well-known') {
         const inspected = await execute(process.execPath, [providerInspector, parsed.url, alias ? '--alias' : '', alias?.from ?? '', alias?.to ?? '', packagePath], options);
         const published = JSON.parse(inspected.stdout);
@@ -441,11 +444,11 @@ export function managedLifecycle(withFileLock) {
       let source = checkout;
       let git;
       if (!local && parsed.type !== 'well-known') {
-        await execute('git', ['clone', '--depth=1', '--no-tags', '--', parsed.url, checkout], options);
+        await execute('git', ['clone', '--depth=1', '--no-tags', '--filter=blob:none', '--no-checkout', '--', parsed.url, checkout], options);
         if (parsed.ref) {
-          await execute('git', ['-C', checkout, 'fetch', '--depth=1', '--', 'origin', parsed.ref], options);
-          await execute('git', ['-C', checkout, 'checkout', '--detach', 'FETCH_HEAD'], options);
+          await execute('git', ['-C', checkout, 'fetch', '--depth=1', '--filter=blob:none', '--', 'origin', parsed.ref], options);
         }
+        await execute(process.execPath, [prepareTree, checkout, parsed.ref ? 'FETCH_HEAD' : 'HEAD'], options);
         const { stdout: revision } = await execute('git', ['-C', checkout, 'rev-parse', 'HEAD'], options);
         if (!/^[a-f\d]{40}$/.test(revision.trim())) throw new InstallRejection('source');
         source = input.trim();
@@ -502,6 +505,11 @@ export function managedLifecycle(withFileLock) {
       const token = randomUUID();
       plans.set(token, { kind: 'install', source: parsed.type === 'well-known' ? parsed.url : source, git, alias, files, hashes, selections, sourceRevisions, fileDetails, contents, sourceTree, sourceLockHashes, target, names, expires: now + previewLifetime, website: parsed.type === 'well-known', download: parsed.type === 'well-known' });
       return { token, skills, skillFilter: parsed.skillFilter ?? null, warnings };
+    } catch (error) {
+      if (/Source exceeds preview index limits|Source exceeds 200 skill preview limit/.test(error.stderr)) throw new InstallRejection('source-index-limit');
+      if (/Source (file )?exceeds preview limits/.test(error.stderr)) throw new InstallRejection('source-content-limit');
+      if (error.killed || /Operation too slow|Clone timed out/i.test(error.stderr)) throw new InstallRejection('source-timeout');
+      throw error;
     } finally { await rm(directory, { recursive: true, force: true }); }
   }
   async function install(token, names, target, rename) {
@@ -532,7 +540,7 @@ export function managedLifecycle(withFileLock) {
       if (alias || plan.website) {
         // Reuse the same source inspection and upstream document rewrite as updates.
         // Compare published bytes by source name, then verify installed bytes by alias.
-        const checked = await preview(plan.source, target, AbortSignal.timeout(60000), { includeInternal: true, alias });
+        const checked = await preview(plan.source, target, AbortSignal.timeout(gitTimeout), { includeInternal: true, alias });
         const current = plans.get(checked.token);
         plans.delete(checked.token);
         if (!current || current.git?.commit !== plan.git?.commit || current.download !== plan.download ||
@@ -545,7 +553,7 @@ export function managedLifecycle(withFileLock) {
       const args = installArgs(plan, installedNames);
       const env = { ...gitEnvironment(directory), XDG_STATE_HOME: process.env.XDG_STATE_HOME };
       let processFailed = false;
-      try { await execute(process.execPath, args, { cwd: root, env, timeout: 120000, maxBuffer: 2 * 1024 * 1024 }); }
+      try { await execute(process.execPath, args, { cwd: root, env, timeout: plan.git ? gitTimeout : 120000, maxBuffer: 2 * 1024 * 1024 }); }
       catch { processFailed = true; }
       finally { await rm(directory, { recursive: true, force: true }); }
       const installed = [];

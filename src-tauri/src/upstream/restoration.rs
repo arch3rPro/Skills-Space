@@ -804,8 +804,8 @@ fn restore_file_commits(
         if original != item.skill {
             request["rename"] = serde_json::json!({(original): item.skill});
         }
-        let result = run_process(engine.command(&engine.node, &project)
-            .arg(engine.resources.join("install-reviewed-git.mjs")).arg(request.to_string()))?;
+        let result = run_git_transfer(engine.command(&engine.node, &project)
+            .arg(engine.resources.join("install-reviewed-git.mjs")).arg(request.to_string()), engine.progress.clone())?;
         if !result.success {
             return Err(format!("Could not restore {} at its installed commit: {}", item.skill, result.stderr));
         }

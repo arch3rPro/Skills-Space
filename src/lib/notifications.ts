@@ -26,7 +26,7 @@ export function useFeedbackError(zh: boolean): [string, (message: string, fallba
 }
 
 export type InstallationProgressState = {
-  stage: "checking" | "cloning" | "installing" | "verifying";
+  stage: "checking" | "cloning" | "fetching" | "installing" | "verifying";
   detail: string | null;
   completed: number;
   total: number;
@@ -38,7 +38,8 @@ export function useInstallationProgress(progress: InstallationProgressState | nu
     if (!progress) { toast.dismiss(id); return; }
     const labels = {
       checking: zh ? "正在检查来源…" : "Checking source…",
-      cloning: zh ? "正在克隆仓库…" : "Cloning repository…",
+      cloning: zh ? "正在获取仓库目录…" : "Reading the repository tree…",
+      fetching: zh ? "正在下载技能文件…" : "Downloading skill files…",
       installing: zh ? "正在安装技能…" : "Installing skills…",
       verifying: zh ? "正在核验安装结果…" : "Verifying installation…",
     };
