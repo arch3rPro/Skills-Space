@@ -5,7 +5,7 @@ import { BookOpenIcon, BugIcon, CircleArrowUpIcon, FolderOpenIcon, GitBranchIcon
 import GithubIcon from "@lobehub/icons/es/Github";
 import { BulkSelectionBar } from "@/components/bulk-selection-bar";
 import { Hint } from "@/components/hint";
-import { UpdateCheckFailures, UpdateMetadata, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
+import { UpdateCheckFailures, SkillDetailVersion, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
 import { mergeUpdateChecks, updateSourceKey, updateSourceOptions, type ReviewedUpdate, type UpdateChange, type UpdateOrigin } from "@/lib/skill-updates";
 import { InventoryCard, InventoryCardFooter, InventoryCardHeader } from "@/components/inventory-card";
 import { InventoryEmpty } from "@/components/inventory-empty";
@@ -17,7 +17,7 @@ import { Modal, ModalActions } from "@/components/modal";
 import { OperationResults } from "@/components/operation-results";
 import { OverflowText } from "@/components/overflow-text";
 import { PresetChoiceCards } from "@/components/preset-choice-cards";
-import { SkillDetail, SkillDetailField, SkillDetailHeader, SkillDetailMetadata, SkillDetailPath, SkillDetailVersion } from "@/components/skill-detail";
+import { SkillDetail, SkillDetailField, SkillDetailHeader, SkillDetailMetadata, SkillDetailPath } from "@/components/skill-detail";
 import { dshPresetText, dshSourceLabel, canChangeDsh, dshBatchEligibility, type DshSkillState, type DshPolicyAction } from "@/lib/dsh";
 import { skillSourceUrl, type OperationResult, type SkillDiff, type Target } from "@/lib/upstream";
 import { DshPolicySwitch, DshPolicyChannels } from "@/components/dsh-policy-controls";
@@ -158,8 +158,7 @@ function DetailsMetadata({ skill, home, t, collection, onOpen, version, fingerpr
   const website = installation?.sourceType === 'well-known'
     ? skillSourceUrl({ ...installation, installSource: installation.updateOrigin?.address }) : null;
   return <SkillDetailMetadata>
-      <SkillDetailVersion version={version} revision={fingerprint} state={versionState} zh={t('zh', 'en') === 'zh'}/>
-      <UpdateMetadata origin={skill.installation?.updateOrigin} zh={t('zh', 'en') === 'zh'} />
+      <SkillDetailVersion origin={skill.installation?.updateOrigin} version={version} revision={fingerprint} state={versionState} zh={t('zh', 'en') === 'zh'}/>
       <SkillDetailField icon={FolderOpenIcon} label={t('技能位置', 'Skill location')}>
         <SkillDetailPath path={skill.path} home={home} openLabel={t('打开目录', 'Open folder')} onOpen={onOpen}/>
       </SkillDetailField>

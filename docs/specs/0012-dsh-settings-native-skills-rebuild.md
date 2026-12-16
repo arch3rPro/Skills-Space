@@ -870,7 +870,7 @@ The subsequent layout correction moves project selection into the same direct-ch
 
 ### 38.19 Companion update consistency and remaining work (2026-11-12, uncommitted)
 
-2026-12-14 补充：已安装技能详情与桌面共用版本和内容指纹字段，优先读取技能声明版本，缺失时显示「未声明版本」。网站来源链接优先使用发布地址。安装记录的摘要仅用于核验和更新。
+2026-12-14 补充：已安装技能详情与桌面端共用版本组件，依次展示技能声明版本、安装时的 Git 提交和当前内容指纹，跳过缺失项。三项均缺失时显示「暂无版本信息」。网站来源链接优先使用发布地址。安装记录的摘要仅用于核验和更新。
 
 2026-12-14 补充：伴随插件预览和更新检查采用[大型 Git 仓库读取规则](0004-upstream-capability-completion-plan.md#large-git-sources)。安装与更新仍由原版安装器核对提交并写入。
 

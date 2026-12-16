@@ -15,6 +15,24 @@ await build({entryPoints:['src/components/skill-document.tsx'],outfile:output,bu
 const {SkillDocument}=await import(pathToFileURL(output).href);
 const render=content=>renderToStaticMarkup(createElement(SkillDocument,{content,zh:true,onOpenExternal:()=>{}}));
 
+test('installed skill details prioritize declared versions, installed commits and local fingerprints',async()=>{
+ const outfile=resolve('.scratch/skill-document-check/version.mjs');
+ await build({entryPoints:['src/components/skill-updates.tsx'],outfile,bundle:true,platform:'node',format:'esm',packages:'external',jsx:'automatic',logLevel:'silent'});
+ const {SkillDetailVersion}=await import(pathToFileURL(outfile).href);
+ const commit='a'.repeat(40),revision='b'.repeat(64);
+ const origin={kind:'github',commit,ref:'main'};
+ const detail=props=>renderToStaticMarkup(createElement(TooltipPrimitive.Provider,null,
+   createElement(SkillDetailVersion,{version:null,revision,state:'ready',zh:true,...props})))
+   .replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+ assert.equal(detail({version:'1.2.3',origin}), '版本 1.2.3 当前提交 aaaaaaa 内容指纹 bbbbbbb 更新依据 main');
+ assert.equal(detail({origin}), '当前提交 aaaaaaa 内容指纹 bbbbbbb 更新依据 main');
+ assert.equal(detail({origin:{...origin,ref:commit},revision:null,zh:false}), 'Pinned commit aaaaaaa');
+ assert.equal(detail({origin:{kind:'well-known',commit}}), '内容指纹 bbbbbbb');
+ assert.equal(detail({revision:null}), '版本 暂无版本信息');
+ assert.equal(detail({state:'loading',version:'stale'}), '版本 加载中…');
+ assert.equal(detail({state:'error'}), '版本 读取失败');
+});
+
 test('pending documents expose a skeleton; settled empty or failed reads do not remain loading',()=>{
  const pending=renderToStaticMarkup(createElement(SkillDocument,{content:'',loading:true,zh:true,onOpenExternal:()=>{}}));
  assert(pending.includes('aria-busy="true"'));

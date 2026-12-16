@@ -1,6 +1,6 @@
 import { builtinInventorySkill, useBuiltinSkills, type InventorySkill } from "@/components/builtin-skills";
 import { createWorkshopSession, workshop, type BuiltinSkill } from "@/lib/workshop";
-import { SkillDetail, SkillDetailHeader, SkillDetailMetadata, SkillDetailVersion, SkillMetadataField, SkillVersionMetadata } from "@/components/skill-detail";
+import { SkillDetail, SkillDetailHeader, SkillDetailMetadata, SkillMetadataField, SkillVersionMetadata } from "@/components/skill-detail";
 import { createMarketplaceSession } from "@/lib/marketplace";
 import { type VersionReadState } from '@/components/version-value';
 import { createPiPackageCache } from '@/lib/pi-package-cache';
@@ -20,7 +20,7 @@ import { useCodexManagement } from "@/hooks/use-codex-management";
 import { installedCodexPluginCount, codexSkillDisplayName, codexSkillToggleHint, reconcileCodexInventory, codexOrigin, codexToggleSelection, mergeCodexStates } from "@/lib/codex";
 import { PiPackageUpdateDialog } from "@/components/pi-package-update-dialog";
 import { piActionSkills, piPackageBlocker, type PiPackageResult } from "@/lib/pi";
-import { UpdateCheckFailures, UpdateMetadata, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
+import { UpdateCheckFailures, SkillDetailVersion, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
 import { desktopUpdateChecks, matchesUpdate, retainUpdateChecks, selectedUpdates, updateCheckScope, updateSourceKey, updateSourceOptions } from "@/lib/skill-updates";
 import { Hint } from "@/components/hint";
 import { ClipboardCheckIcon, ListStartIcon, ZapIcon, ScaleIcon } from "lucide-react";
@@ -1413,10 +1413,9 @@ function App() {
         <SkillDetailMetadata>
           {builtinDetail
             ? <SkillVersionMetadata label={t("版本", "Version")} value={documentVersion} fullValue={builtinDetail.revision ?? documentVersion} state={documentReadState} zh={zh} />
-            : <SkillDetailVersion version={documentVersion} revision={documentRevision} state={documentReadState} zh={zh} />}
+            : <SkillDetailVersion origin={detail.updateOrigin} version={documentVersion} revision={documentRevision} state={documentReadState} zh={zh} />}
           {detailAgentState?.codex?.pluginId && isNativeSkillForAgent(detail,"codex") &&
             <SkillVersionMetadata label={t("插件版本", "Plugin version")} value={documentPluginVersion} state={documentReadState} zh={zh} />}
-          <UpdateMetadata origin={detail.updateOrigin} zh={zh} />
           <SkillMetadataField label={t("技能位置", "Skill location")}>
             {detailPaths.length > 1 ? <SkillDirectoryMenu label={t("安装目录", "Installation folders")} directories={detailPaths.map(item => ({
               path: item.path,

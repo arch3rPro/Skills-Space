@@ -24,7 +24,8 @@ export function diffLines(value: string): Array<{kind: string; oldLine: number |
   });
 }
 export function shortSkillVersion(value: string | null): string | null {
-  return value && /^[a-f0-9]{32,64}$/i.test(value) ? value.slice(0,7) : value;
+  const hash = value?.match(/^(?:sha256:([a-f0-9]{64})|([a-f0-9]{32,64}))$/i);
+  return hash ? (hash[1] ?? hash[2]).slice(0, 7) : value;
 }
 
 

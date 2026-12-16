@@ -3,7 +3,7 @@ import type { ReactNode, Ref } from 'react';
 import { BackButton } from '@/components/back-button';
 import { OverflowText } from '@/components/overflow-text';
 import { Hint } from '@/components/hint';
-import { FingerprintIcon, HistoryIcon, type LucideIcon } from 'lucide-react';
+import { HistoryIcon, type LucideIcon } from 'lucide-react';
 import { VersionValue, type VersionReadState } from '@/components/version-value';
 import { displayHomePath } from '@/lib/upstream';
 
@@ -36,17 +36,6 @@ export function SkillDetailPath({ path, home, openLabel, onOpen }: { path: strin
   return <Hint text={displayPath} align="start"><button type="button" className="interactive-path block max-w-full truncate text-left font-mono text-xs" onClick={onOpen} aria-label={`${openLabel} ${displayPath}`}>{displayPath}</button></Hint>;
 }
 
-export function SkillDetailVersion({ version, revision, state, zh }: {
-  version: string | null; revision: string | null; state: VersionReadState; zh: boolean;
-}) {
-  return <>
-    <SkillVersionMetadata label={zh ? "版本" : "Version"} value={version} state={state} zh={zh}
-      emptyLabel={zh ? "未声明版本" : "No version declared"} />
-    <SkillVersionMetadata fingerprint label={zh ? "内容指纹" : "Content fingerprint"} value={revision}
-      fullValue={revision && `SHA-256 · ${revision}`} state={state} zh={zh} emptyLabel={zh ? "无法计算" : "Unavailable"} />
-  </>;
-}
-
 export function SkillMetadataField({ label, icon, children }: {
   label: string;
   icon?: ReactNode;
@@ -60,16 +49,15 @@ export function SkillMetadataField({ label, icon, children }: {
   </div>;
 }
 
-export function SkillVersionMetadata({ label, value, fullValue = value, state, zh, emptyLabel, fingerprint }: {
+export function SkillVersionMetadata({ label, value, fullValue = value, state, zh, emptyLabel, icon: Icon = HistoryIcon }: {
   label: string;
   value: string | null;
   fullValue?: string | null;
   state: VersionReadState;
   zh: boolean;
   emptyLabel?: string;
-  fingerprint?: boolean;
+  icon?: LucideIcon;
 }) {
-  const Icon = fingerprint ? FingerprintIcon : HistoryIcon;
   return <SkillMetadataField label={label} icon={<Icon className="size-4" aria-hidden="true" />}>
     <Hint text={state === "ready" ? fullValue ?? undefined : undefined} focusable>
       <span className={state === "ready" && value ? "font-mono tabular-nums" : undefined}>

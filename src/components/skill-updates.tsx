@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
+import { CircleAlertIcon, FingerprintIcon, GitBranchIcon, GitCommitHorizontalIcon } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Modal, ModalActions } from "@/components/modal";
 import { errorSummary } from "@/lib/error-summary";
 import { InventoryToolbarSearch } from "@/components/inventory-toolbar";
-import { Hint } from "@/components/hint";
 import { SkillDetailField, SkillVersionMetadata } from "@/components/skill-detail";
-import { VersionValue } from "@/components/version-value";
+import { VersionValue, type VersionReadState } from "@/components/version-value";
 import {
   DropdownMenuGroup, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRadioGroup, DropdownMenuRadioItem,
   DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
@@ -153,20 +153,46 @@ function trackingRef(origin: UpdateOrigin, zh: boolean) {
   return origin.ref || (zh ? "默认分支" : "Default branch");
 }
 
-export function UpdateMetadata({ origin, zh }: { origin?: UpdateOrigin | null; zh: boolean }) {
-  if (!origin || !["github", "git", "gitlab"].includes(origin.kind)) return null;
+export function SkillDetailVersion({ version, revision, state, origin, zh }: {
+  version: string | null;
+  revision: string | null;
+  state: VersionReadState;
+  origin?: UpdateOrigin | null;
+  zh: boolean;
+}) {
+  const git = origin && ["github", "git", "gitlab"].includes(origin.kind) ? origin : null;
+  const commit = git?.commit?.trim();
+  const pinned = commit && git?.ref?.toLowerCase() === commit.toLowerCase();
+  const declared = version?.trim();
+  const fingerprint = revision?.trim();
   return <>
-    {origin.commit && <SkillVersionMetadata label={zh ? "安装提交" : "Installed commit"} value={origin.commit} state="ready" zh={zh} />}
-    <SkillDetailField icon={GitBranchIcon} label={zh ? "跟踪分支、标签或提交" : "Tracked branch, tag or commit"}>
-      {trackingRef(origin, zh)}
-    </SkillDetailField>
+    {(state !== "ready" || declared || (!commit && !fingerprint)) &&
+      <SkillVersionMetadata label={zh ? "版本" : "Version"} value={declared || null} state={state} zh={zh}
+        emptyLabel={zh ? "暂无版本信息" : "Version unavailable"} />}
+    {commit && <SkillVersionMetadata icon={GitCommitHorizontalIcon}
+      label={pinned ? (zh ? "固定提交" : "Pinned commit") : (zh ? "当前提交" : "Installed commit")}
+      value={commit} fullValue={`Git · ${commit}`} state="ready" zh={zh} />}
+    {state === "ready" && fingerprint && <SkillVersionMetadata icon={FingerprintIcon}
+      label={zh ? "内容指纹" : "Content fingerprint"} value={fingerprint}
+      fullValue={`SHA-256 · ${fingerprint}`} state="ready" zh={zh} />}
+    {git && !pinned && <SkillDetailField icon={GitBranchIcon} label={zh ? "更新依据" : "Tracked branch, tag or commit"}>
+      {trackingRef(git, zh)}
+    </SkillDetailField>}
   </>;
 }
 
 export function Revision({ value, zh }: { value?: string | null; zh: boolean }) {
-  return <Hint text={value ?? undefined} focusable><span className="font-mono tabular-nums">
-    <VersionValue value={value ?? null} zh={zh} />
-  </span></Hint>;
+  if (!value) return <span>{zh ? "未知" : "Unknown"}</span>;
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <span tabIndex={0} className="min-w-0 font-mono tabular-nums [overflow-wrap:anywhere]">
+        <VersionValue value={value} zh={zh} />
+      </span>
+    </TooltipTrigger>
+    <TooltipContent className="max-w-[min(20rem,calc(100vw-2rem))]">
+      <span className="min-w-0 break-all font-mono">{value}</span>
+    </TooltipContent>
+  </Tooltip>;
 }
 
 export function UpdateReviewList({ items, home, zh, onCompare }: {

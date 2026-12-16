@@ -26,5 +26,6 @@ test("unified diff keeps independent old/new line numbers across multiple hunks"
  assert.deepEqual(rows.filter(row=>row.kind!=="hunk").map(row=>[row.oldLine,row.newLine]),[[2,2],[3,null],[null,3],[null,11]]);
  assert.equal(shortSkillVersion("759f1e56d0d2fdd3819d2a53b81e72767c08d914"),"759f1e5");
  assert.equal(shortSkillVersion("1234567890abcdef1234567890abcdef"),"1234567");
+ assert.equal(shortSkillVersion("sha256:" + "57c1a21" + "f".repeat(57)), "57c1a21");
  assert.equal(shortSkillVersion("1.3.0"),"1.3.0");
 });
