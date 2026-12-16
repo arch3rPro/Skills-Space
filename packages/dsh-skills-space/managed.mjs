@@ -25,7 +25,10 @@ const sourceParser = fileURLToPath(new URL('./dist/source.mjs', import.meta.url)
 const providerInspector = fileURLToPath(new URL('./dist/provider.mjs', import.meta.url));
 const downloader = fileURLToPath(new URL('./dist/download.mjs', import.meta.url));
 const previewLifetime = 10 * 60 * 1000;
-const originalSkillHashes = readUpstream(require.resolve('skills/package.json')).then(skillFolderHashes);
+const upstream = readUpstream(require.resolve('skills/package.json'));
+const originalSkillHashes = upstream.then(skillFolderHashes);
+const comparisonHashes = upstream.then(source => skillFolderHashes(source, async (path, options) =>
+  (await readdir(path, options)).filter(entry => !cacheEntry(entry))));
 const trashCommand = '/usr/bin/trash';
 
 export class InstallRejection extends Error {}
@@ -173,9 +176,21 @@ export async function skillFingerprint(path) {
   return digest.digest('hex');
 }
 
+// Keep installation versions and pre-write content hashes byte-exact.
+function cacheFile(name) {
+  return name === '.DS_Store' || /^(?:thumbs\.db|.*\.pyc)$/i.test(name);
+}
+function cacheEntry(entry) {
+  return entry.isDirectory() ? entry.name === '__pycache__' : entry.isFile() && cacheFile(entry.name);
+}
+function changedPaths(original, current, equal) {
+  return [...new Set([...original.keys(), ...current.keys()])].filter(path => {
+    const parts = path.split('/');
+    return !cacheFile(parts.pop()) && !parts.includes('__pycache__') && !equal(original.get(path), current.get(path));
+  }).sort();
+}
 async function compareContents(original, current, revision, version) {
-  const names = [...new Set([...original.keys(), ...current.keys()])].sort();
-  const changed = names.filter(name => !original.get(name)?.equals(current.get(name) ?? Buffer.alloc(0)) || !current.has(name));
+  const changed = changedPaths(original, current, (a, b) => a && b && a.equals(b));
   if (changed.length > 100) throw new InstallRejection('diff-unavailable');
   const files = changed.map(name => {
     const before = original.get(name), after = current.get(name);
@@ -222,14 +237,16 @@ async function compareContents(original, current, revision, version) {
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
-async function gitTreeHash(directory) {
+async function gitTreeHash(directory, ignoreCache = false) {
   async function tree(path) {
     const children = [];
     for (const entry of await readdir(path, { withFileTypes: true })) {
       if (entry.name === '.git' || entry.name === 'node_modules') continue;
       const child = join(path, entry.name);
+      if (ignoreCache && cacheEntry(entry)) continue;
       if (!entry.isDirectory() && !entry.isFile()) throw new InstallRejection('update-unavailable');
       const bytes = entry.isDirectory() ? await tree(child) : await readFile(child);
+      if (ignoreCache && entry.isDirectory() && !bytes.length) continue;
       const mode = entry.isDirectory() ? '40000' : (await stat(child)).mode & 0o111 ? '100755' : '100644';
       const object = createHash('sha1').update(`${entry.isDirectory() ? 'tree' : 'blob'} ${bytes.length}\0`).update(bytes).digest();
       children.push({ name: entry.name, mode, object, directory: entry.isDirectory() });
@@ -246,9 +263,11 @@ async function installedRevisionMatches(directory, entry) {
   if (typeof recorded !== 'string') return null;
   if (/^[a-f\d]{64}$/i.test(recorded)) {
     const { hash, legacyHash } = await (await originalSkillHashes)(directory);
-    return recorded === hash || recorded === legacyHash;
+    if (recorded === hash || recorded === legacyHash) return true;
+    const filtered = await (await comparisonHashes)(directory);
+    return recorded === filtered.hash || recorded === filtered.legacyHash;
   }
-  if (/^[a-f\d]{40}$/i.test(recorded)) return await gitTreeHash(directory) === recorded;
+  if (/^[a-f\d]{40}$/i.test(recorded)) return await gitTreeHash(directory) === recorded || await gitTreeHash(directory, true) === recorded;
   return null;
 }
 
@@ -623,7 +642,7 @@ export function managedLifecycle(withFileLock) {
     }
     const currentFiles = await fileHashes(installed);
     const latestFiles = plan.fileDetails.get(name);
-    const changedFiles = [...new Set([...currentFiles.keys(), ...latestFiles.keys()])].filter(path => currentFiles.get(path) !== latestFiles.get(path)).sort();
+    const changedFiles = changedPaths(currentFiles, latestFiles, Object.is);
     plans.set(inspected.token, { ...plan, kind: 'update', name, entry, currentHash, latestHash });
     const recordedMatch = await recordedSnapshotMatches(target, name, entry, installed, signal);
     return { token: inspected.token, name, source: entry.source, changed: latestHash !== currentHash,
@@ -764,12 +783,13 @@ export function managedLifecycle(withFileLock) {
     const website = entry?.sourceType === 'well-known' && typeof entry.wellKnownDigest === 'string';
     if (!pinned && !website) return direct;
     try {
-      const inspected = await preview(pinned ?? source, target, signal ?? AbortSignal.timeout(gitTimeout), { includeInternal: true, alias: aliasOf(entry, name), captureName: website ? name : null });
+      const inspected = await preview(pinned ?? source, target, signal ?? AbortSignal.timeout(gitTimeout), { includeInternal: true, alias: aliasOf(entry, name), only: website ? name : null });
       const plan = plans.get(inspected.token);
       plans.delete(inspected.token);
       if (pinned && plan?.git?.commit !== (entry.commit ?? recorded)) return null;
       if (website && plan?.digests?.get(name) !== entry.wellKnownDigest) return null;
-      return (website ? plan.contents && contentHashMap(plan.contents) : plan.hashes.get(name)) === await contentHash(installed);
+      const original = plan?.fileDetails.get(name);
+      return original ? !changedPaths(original, await fileHashes(installed), Object.is).length : null;
     } catch { return null; }
   }
   async function update(token, target) {

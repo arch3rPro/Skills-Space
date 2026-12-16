@@ -23,12 +23,64 @@ fn read(engine: &Engine) -> Result<serde_json::Value, String> {
     }
     Ok(value)
 }
-fn signatures(inventory: &Inventory, name: &str) -> Option<BTreeMap<String, String>> {
+// Only local edit detection and its preview ignore generated files. Mutation
+// guards, content revisions and upstream version hashes still cover all files.
+pub(super) fn ignored(name: &str, directory: bool) -> bool {
+    if directory {
+        name == "__pycache__"
+    } else {
+        name == ".DS_Store"
+            || name.eq_ignore_ascii_case("Thumbs.db")
+            || name.to_ascii_lowercase().ends_with(".pyc")
+    }
+}
+
+pub(super) fn comparison_files(signature: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut files = document_diff::files(signature)?;
+    files.retain(|path, _| {
+        let mut parts = path.rsplit('/');
+        !ignored(parts.next().unwrap_or_default(), false) && !parts.any(|part| ignored(part, true))
+    });
+    Ok(files)
+}
+
+pub(super) fn content_matches(engine: &Engine, skill: &Skill, source: &[u8]) -> bool {
+    let expected = if skill.agents.iter().any(|id| id == "eve") {
+        eve::signature(engine, source).and_then(|bytes| comparison_files(&bytes))
+    } else {
+        comparison_files(source)
+    };
+    let mut installed = Vec::new();
+    visit_signature(Path::new(&skill.path), 0, true, |bytes| {
+        installed.extend_from_slice(bytes)
+    })
+    .is_some()
+        && expected.is_ok_and(|files| document_diff::files(&installed).ok() == Some(files))
+}
+
+fn signatures(
+    inventory: &Inventory,
+    name: &str,
+    legacy: Option<&serde_json::Value>,
+) -> Option<BTreeMap<String, String>> {
     inventory
         .skills
         .iter()
         .filter(|s| s.name == name && s.source_type.as_deref() != Some("local-sync"))
-        .map(|s| Some((s.path.clone(), digest_hex(tree_digest(Path::new(&s.path))?))))
+        .map(|s| {
+            use sha2::{Digest, Sha256};
+            let root = Path::new(&s.path);
+            let mut digest = Sha256::new();
+            visit_signature(root, 0, true, |bytes| digest.update(bytes))?;
+            let mut hash = digest_hex(digest.finalize().into());
+            // An older installation may already have contained cache files.
+            if let Some(old) = legacy.and_then(|paths| paths[&s.path].as_str()) {
+                if hash != old && digest_hex(tree_digest(root)?) == old {
+                    hash = old.to_owned();
+                }
+            }
+            Some((s.path.clone(), hash))
+        })
         .collect()
 }
 pub(super) fn remember(
@@ -38,7 +90,7 @@ pub(super) fn remember(
     inventory: &Inventory,
 ) -> Result<(), String> {
     let lock = engine.lock(target)?;
-    let observed = signatures(inventory, name)
+    let observed = signatures(inventory, name, None)
         .filter(|v| !v.is_empty())
         .ok_or("Installed content cannot be verified.")?;
     let path = location(engine);
@@ -60,7 +112,7 @@ pub(super) fn remember(
     let _guard = pi::SettingsLock::acquire(&path)?;
     let mut data = read(engine)?;
     data["records"][key(target, name)?] =
-        serde_json::json!({"lock":lock["skills"][name],"paths":observed});
+        serde_json::json!({"lock":lock["skills"][name],"paths":observed,"ignoreCache":true});
     pi::write_bytes(
         &path,
         &serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?,
@@ -103,7 +155,8 @@ fn state_from_records(
     if record.is_null() || record["lock"] != lock["skills"][name] {
         return None;
     }
-    let observed = signatures(inventory, name)?;
+    let legacy = (record["ignoreCache"] != true).then_some(&record["paths"]);
+    let observed = signatures(inventory, name, legacy)?;
     Some(if serde_json::to_value(observed).ok()? == record["paths"] {
         "clean"
     } else {
@@ -134,12 +187,47 @@ mod tests {
         assert!(installed.items.iter().all(|i| i.status == "complete"));
         let actual = e.inventory(&global()).unwrap();
         assert_eq!(state(&e, &global(), "fixture-skill", &actual), "clean");
-        fs::write(
-            Path::new(&actual.skills[0].path).join("reference.txt"),
-            "local",
-        )
-        .unwrap();
+        let path = Path::new(&actual.skills[0].path);
+        let mut legacy = read(&e).unwrap();
+        let id = key(&global(), "fixture-skill").unwrap();
+        legacy["records"][&id]
+            .as_object_mut()
+            .unwrap()
+            .remove("ignoreCache");
+        let before = tree_signature(path).unwrap();
+        fs::create_dir_all(path.join("tools/__pycache__")).unwrap();
+        for file in [
+            ".DS_Store",
+            "tools/Thumbs.db",
+            "tools/mod.pyc",
+            "tools/__pycache__/extra",
+        ] {
+            fs::write(path.join(file), "cache").unwrap();
+        }
+        assert_ne!(tree_signature(path).unwrap(), before);
+        assert!(content_matches(&e, &actual.skills[0], &before));
+        assert_eq!(
+            state_from_records(
+                &legacy,
+                &e.lock(&global()).unwrap(),
+                &global(),
+                "fixture-skill",
+                &actual
+            ),
+            Some("clean")
+        );
+        assert_eq!(state(&e, &global(), "fixture-skill", &actual), "clean");
+        remember(&e, &global(), "fixture-skill", &actual).unwrap();
+        fs::write(path.join(".DS_Store"), "new cache").unwrap();
+        assert_eq!(state(&e, &global(), "fixture-skill", &actual), "clean");
+        fs::write(path.join("reference.txt"), "local").unwrap();
         assert_eq!(state(&e, &global(), "fixture-skill", &actual), "modified");
+        assert!(!content_matches(&e, &actual.skills[0], &before));
+        let revision = document_diff::revision(&tree_signature(path).unwrap());
+        let diff =
+            document_diff::compare(&e, &global(), path.to_str().unwrap(), &revision).unwrap();
+        assert_eq!(diff.files.len(), 1);
+        assert_eq!(diff.files[0].path, "reference.txt");
         fs::write(
             Path::new(&actual.skills[0].path).join("reference.txt"),
             "original",

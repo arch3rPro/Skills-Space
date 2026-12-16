@@ -65,12 +65,20 @@ fn inspected(
     let skill = inventory
         .skills
         .iter()
-        .find(|s| s.path == path && s.cli_managed)
+        .find(|s| s.path == path && (s.cli_managed || !fresh && s.source_type.as_deref() == Some("local-sync")))
         .ok_or("This skill has no recorded source for comparison.")?;
     let root = fs::canonicalize(&skill.path).map_err(|e| e.to_string())?;
     let local = tree_signature(&root).ok_or("Local files could not be inspected.")?;
     if revision(&local) != expected {
         return Err("Skill changed. Reopen its details before comparing.".into());
+    }
+    if !fresh && skill.source_type.as_deref() == Some("local-sync") {
+        let signature = skill_sync::comparison_source(engine, target, skill)?;
+        let version = revision(&signature);
+        let source = SourceSnapshot {
+            signature: Some(signature), internal: false, hashes: vec![version.clone()], commit: None,
+        };
+        return Ok((root, local, source, version));
     }
     let lock = engine.lock(target)?;
     let entry = &lock["skills"][&skill.name];
@@ -92,13 +100,13 @@ pub(super) fn compare(
     expected: &str,
 ) -> Result<SkillDiff, String> {
     let (_, local, source, version) = inspected(engine, target, path, expected, false)?;
-    let original = files(
+    let original = update_safety::comparison_files(
         source
             .signature
             .as_deref()
             .ok_or("Source content exceeds the diff preview limit.")?,
     )?;
-    let current = files(&local)?;
+    let current = update_safety::comparison_files(&local)?;
     Ok(SkillDiff {
         revision: expected.into(),
         version,
@@ -247,7 +255,7 @@ pub(super) fn restore(engine: &Engine, request: &RestoreFile) -> Result<String, 
                         source
                             .signature
                             .as_ref()
-                            .is_some_and(|signature| eve::content_matches(engine, item, signature))
+                            .is_some_and(|signature| update_safety::content_matches(engine, item, signature))
                     })
             {
                 let _ = update_safety::remember(engine, &request.target, &skill.name, &inventory);

@@ -1491,7 +1491,7 @@ fn bounded_signature(root: &Path, source: bool) -> Option<Vec<u8>> {
     signature_profile(root, if source { 1 } else { 0 })
 }
 const MAX_SKILL_CONTENT_BYTES: usize = 16 * 1024 * 1024;
-fn visit_signature(root: &Path, profile: u8, mut sink: impl FnMut(&[u8])) -> Option<()> {
+fn visit_signature(root: &Path, profile: u8, ignore_cache: bool, mut sink: impl FnMut(&[u8])) -> Option<()> {
     fn visit(
         root: &Path,
         path: &Path,
@@ -1499,6 +1499,7 @@ fn visit_signature(root: &Path, profile: u8, mut sink: impl FnMut(&[u8])) -> Opt
         size: &mut usize,
         count: &mut usize,
         profile: u8,
+        ignore_cache: bool,
     ) -> Option<()> {
         let mut entries = fs::read_dir(path)
             .ok()?
@@ -1507,6 +1508,11 @@ fn visit_signature(root: &Path, profile: u8, mut sink: impl FnMut(&[u8])) -> Opt
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
             let kind = entry.file_type().ok()?;
+            if ignore_cache && (kind.is_dir() || kind.is_file())
+                && entry.file_name().to_str().is_some_and(|name| update_safety::ignored(name, kind.is_dir()))
+            {
+                continue;
+            }
             // Consolidation moves the whole folder. Never compare a filtered subset.
             if profile == 3 && (entry.file_name() == ".git" || entry.file_name() == "node_modules"
                 || entry.file_name().to_str().is_none() || !(kind.is_dir() || kind.is_file())) {
@@ -1535,7 +1541,7 @@ fn visit_signature(root: &Path, profile: u8, mut sink: impl FnMut(&[u8])) -> Opt
                 return None;
             }
             if kind.is_dir() {
-                visit(root, &entry.path(), sink, size, count, profile)?;
+                visit(root, &entry.path(), sink, size, count, profile, ignore_cache)?;
             } else if kind.is_file() {
                 let length = usize::try_from(entry.metadata().ok()?.len()).ok()?;
                 let name = relative_path_text(entry.path().strip_prefix(root).ok()?);
@@ -1566,11 +1572,11 @@ fn visit_signature(root: &Path, profile: u8, mut sink: impl FnMut(&[u8])) -> Opt
         }
         Some(())
     }
-    visit(root, root, &mut sink, &mut 0, &mut 0, profile)
+    visit(root, root, &mut sink, &mut 0, &mut 0, profile, ignore_cache)
 }
 fn signature_profile(root: &Path, profile: u8) -> Option<Vec<u8>> {
     let mut result = Vec::new();
-    visit_signature(root, profile, |bytes| result.extend_from_slice(bytes))?;
+    visit_signature(root, profile, false, |bytes| result.extend_from_slice(bytes))?;
     Some(result)
 }
 type TreeDigest = [u8; 32];
@@ -1585,7 +1591,7 @@ fn digest_hex(digest: TreeDigest) -> String {
 fn tree_digest(root: &Path) -> Option<TreeDigest> {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
-    visit_signature(root, 0, |bytes| digest.update(bytes))?;
+    visit_signature(root, 0, false, |bytes| digest.update(bytes))?;
     Some(digest.finalize().into())
 }
 fn inspect(engine: &Engine, source: &str) -> Result<Inspection, String> {
@@ -3696,7 +3702,7 @@ fn check_skill_update(
                     snapshot
                         .signature
                         .as_ref()
-                        .is_some_and(|signature| eve::content_matches(engine, record, signature))
+                        .is_some_and(|signature| update_safety::content_matches(engine, record, signature))
                 })
             {
                 {

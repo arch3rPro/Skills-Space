@@ -61,7 +61,7 @@ pub(super) fn prepare<'a>(
         let requests: Vec<_> = names.iter().map(|&name| {
             let entry = &lock["skills"][name];
             let recorded = entry[revision_key(target, entry)].as_str().filter(|_| {
-                states.as_ref().is_some_and(|states| states[name] != "unverified")
+                states.as_ref().is_some_and(|states| states[name] == "clean")
             });
             let hash = recorded.filter(|value| target.scope == "global"
                 && entry["sourceType"] == "github" && is_commit(value));

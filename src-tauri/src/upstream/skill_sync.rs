@@ -182,6 +182,9 @@ fn source_signature(path: &Path) -> Result<Vec<u8>, String> {
     tree_signature(path).ok_or_else(|| "Skill content could not be inspected.".into())
 }
 fn fingerprint(path: &Path) -> Result<String, String> {
+    fingerprint_files(path, false)
+}
+fn fingerprint_files(path: &Path, ignore_cache: bool) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     fn file(hash: &mut Sha256, path: &Path, name: &str) -> Result<(), String> {
         let mut input = fs::File::open(path).map_err(|e| e.to_string())?;
@@ -204,7 +207,7 @@ fn fingerprint(path: &Path) -> Result<String, String> {
         }
         Ok(())
     }
-    fn visit(hash: &mut Sha256, root: &Path, path: &Path) -> Result<(), String> {
+    fn visit(hash: &mut Sha256, root: &Path, path: &Path, ignore_cache: bool) -> Result<(), String> {
         let mut entries = fs::read_dir(path)
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
@@ -216,8 +219,13 @@ fn fingerprint(path: &Path) -> Result<String, String> {
                 continue;
             }
             let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if ignore_cache && (kind.is_dir() || kind.is_file())
+                && name.to_str().is_some_and(|name| update_safety::ignored(name, kind.is_dir()))
+            {
+                continue;
+            }
             if kind.is_dir() {
-                visit(hash, root, &entry.path())?;
+                visit(hash, root, &entry.path(), ignore_cache)?;
             } else if kind.is_file() {
                 file(
                     hash,
@@ -245,7 +253,7 @@ fn fingerprint(path: &Path) -> Result<String, String> {
     if path.is_file() {
         file(&mut hash, path, "SKILL.md")?;
     } else {
-        visit(&mut hash, path, path)?;
+        visit(&mut hash, path, path, ignore_cache)?;
     }
     Ok(format!("{:x}", hash.finalize()))
 }
@@ -1093,6 +1101,20 @@ pub(super) fn augment(engine: &Engine, target: &Target, inventory: &mut Inventor
         }
     }
 }
+// A sync relation has no historical files. Only use the source while it
+// still represents the recorded copy, and never offer file restoration.
+pub(super) fn comparison_source(engine: &Engine, target: &Target, skill: &Skill) -> Result<Vec<u8>, String> {
+    let data = read(engine)?;
+    let relation = data.records.iter().find(|r| {
+        r.copy && &r.target == target && r.name == skill.name && r.destination == skill.path
+    }).ok_or("This skill has no recorded source for comparison.")?;
+    destination(engine, relation)?;
+    let bytes = relation_signature(engine, relation)?;
+    if document_diff::revision(&bytes) != relation.baseline {
+        return Err("The recorded source version is unavailable.".into());
+    }
+    Ok(bytes)
+}
 pub(super) fn status(engine: &Engine, target: &Target, name: &str) -> Option<UpdateStatus> {
     let data = read(engine).ok()?;
     let records: Vec<_> = data
@@ -1125,6 +1147,8 @@ pub(super) fn status(engine: &Engine, target: &Target, name: &str) -> Option<Upd
             && current
                 .as_ref()
                 .is_ok_and(|v| v != &r.baseline && Some(v) != r.pending.as_ref())
+            && !fingerprint_files(Path::new(&r.destination), true)
+                .is_ok_and(|v| v == r.baseline || Some(&v) == r.pending.as_ref())
         {
             local = "modified";
             message = "Local changes detected; synced copy was retained.".into();
@@ -1806,7 +1830,14 @@ mod tests {
         apply(&e, &op).unwrap();
         let claude = e.home.join(".claude/skills/fixture-skill");
         let windsurf = e.home.join(".codeium/windsurf/skills/fixture-skill");
+        fs::write(claude.join(".DS_Store"), "generated").unwrap();
+        assert_eq!(status(&e, &global(), &o.name).unwrap().local_state, "clean");
         fs::write(claude.join("references/one.txt"), "local edit").unwrap();
+        let revision = document_diff::revision(&tree_signature(&claude).unwrap());
+        let diff = document_diff::compare(&e, &global(), claude.to_str().unwrap(), &revision).unwrap();
+        assert_eq!(diff.files.len(), 1);
+        assert_eq!(diff.files[0].path, "references/one.txt");
+        fs::remove_file(claude.join(".DS_Store")).unwrap();
         fs::write(Path::new(&o.path).join("references/one.txt"), "new source").unwrap();
         let result = propagate(&e, &[o.path.clone()]).unwrap();
         assert_eq!(result.iter().filter(|i| i.status == "failed").count(), 1);

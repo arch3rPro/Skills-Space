@@ -56,12 +56,12 @@ export async function readProjectLock(directory, read, diagnostics) {
   return lock;
 }
 
-export function skillFolderHashes(upstream) {
+export function skillFolderHashes(upstream, readDirectory = readdir) {
   const hashers = runInNewContext(
       upstream.metadata() + upstream.hashes()
       + upstream.block('async function computeLegacySkillFolderHash(', 'async function getLockedSkillState(')
       + '\n({computeSkillFolderHash,computeLegacySkillFolderHash,setFrontmatterName,collectSkillFolderFiles,hashSkillFiles});',
-      { Buffer, createHash, stringify: createRequire(upstream.packagePath)('yaml').stringify, dirname, join, relative, sep, stat, lstat, realpath, readdir, readFile },
+      { Buffer, createHash, stringify: createRequire(upstream.packagePath)('yaml').stringify, dirname, join, relative, sep, stat, lstat, realpath, readdir: readDirectory, readFile },
       { timeout: 1000 },
   );
   return async (directory, installName) => {

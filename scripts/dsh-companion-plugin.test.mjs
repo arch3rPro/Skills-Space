@@ -928,6 +928,13 @@ test("managed updates verify the recorded revision and affect only the selected 
     assert.deepEqual(await lifecycle.update(globalReview.token, global), { updated: ["update-fixture"], failed: false });
     assert.equal(await readFile(join(root, "home/.agents/skills/update-fixture/SKILL.md"), "utf8"), body("Three"));
     assert.equal(await readFile(join(second, ".agents/skills/update-fixture/SKILL.md"), "utf8"), body("Two"));
+    const folder = join(first, ".agents/skills/update-fixture");
+    await mkdir(join(folder, "tools/__pycache__"), { recursive: true });
+    for (const path of [".DS_Store", "tools/Thumbs.db", "tools/mod.pyc", "tools/__pycache__/extra"]) {
+      await writeFile(join(folder, path), "generated");
+    }
+    assert.equal((await lifecycle.checkUpdates(a, ["update-fixture"], signal))[0].localState, "clean");
+    assert.equal((await lifecycle.diffStatus(a, "update-fixture")).modified, false);
     await writeFile(join(first, ".agents/skills/update-fixture/SKILL.md"), body("Local edit"));
     const status = await lifecycle.diffStatus(a, "update-fixture");
     assert.equal(status.modified, true);

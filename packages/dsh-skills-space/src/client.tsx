@@ -5,7 +5,7 @@ import { BookOpenIcon, BugIcon, CircleArrowUpIcon, FolderOpenIcon, GitBranchIcon
 import GithubIcon from "@lobehub/icons/es/Github";
 import { BulkSelectionBar } from "@/components/bulk-selection-bar";
 import { Hint } from "@/components/hint";
-import { UpdateCardStatus, UpdateQuickFilters, UpdateCheckFailures, SkillDetailVersion, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
+import { UpdateCardStatus, UpdateQuickFilters, UpdateCheckFailures, SkillDetailVersion, useUpdateReview, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
 import { filterUpdateResults, type UpdateFilter, updateCheckSummary, mergeUpdateChecks, updateSourceKey, updateSourceOptions, type ReviewedUpdate, type UpdateChange, type UpdateOrigin } from "@/lib/skill-updates";
 import { InventoryCard, InventoryCardFooter, InventoryCardHeader } from "@/components/inventory-card";
 import { InventoryEmpty } from "@/components/inventory-empty";
@@ -167,7 +167,8 @@ function DetailsMetadata({ skill, home, t, collection, onOpen, version, fingerpr
       </SkillDetailField>
     </SkillDetailMetadata>;
 }
-function Details({ skill, home, collection, workspace, revision, t, onRetry, onOpen }: {
+function Details({ skill, home, collection, workspace, revision, t, onRetry, onOpen, viewDiff }: {
+  viewDiff: boolean;
   skill: Skill; home: string; collection: string; workspace: string; revision: number; t: Translate; onRetry: () => void; onOpen?: () => void;
 }) {
   const load = useCallback((signal: AbortSignal) => request<{ content: string; version: string | null; revision: string | null }>({ inventory: "1", ...(workspace ? { workspace } : {}), skill: skill.id }, { signal }), [workspace, skill.id]);
@@ -181,9 +182,11 @@ function Details({ skill, home, collection, workspace, revision, t, onRetry, onO
     <DetailsMetadata skill={skill} home={home} collection={collection} t={t} onOpen={onOpen} version={state?.data?.version ?? null} fingerprint={state?.data?.revision ?? null} versionState={versionState}/>
     {!skill.discoverable && <p className="text-sm text-muted-foreground">{t('已安装到共享目录，尚未确认当前预设能否识别此文件。', 'Installed in the shared directory; discovery is not confirmed for the selected preset.')}</p>}
     {skill.shadowed && <p className="text-sm text-muted-foreground">{t('存在优先级更高的同名技能。', 'A higher-priority skill has the same name.')}</p>}
-    {!state ? <Loading label={t('读取技能正文', 'Reading skill document')} /> : state.failed
+    {viewDiff && !comparison ? <Loading label={t('正在读取差异', 'Loading diff')} />
+      : viewDiff && !comparison?.data?.revision ? <><Notice title={t('无法核实本地差异，请重新检查。', 'Cannot verify local changes. Check again.')} /><Button variant="outline" className="self-start" disabled={comparison?.refreshing} onClick={onRetry}>{t('重试', 'Retry')}</Button></>
+      : !state ? <Loading label={t('读取技能正文', 'Reading skill document')} /> : state.failed
       ? <><Notice title={t('无法读取技能正文', 'Could not read the skill document')} /><Button variant="outline" className="self-start" disabled={state.refreshing} onClick={onRetry}>{t('重试', 'Retry')}</Button></>
-      : <SkillDocument key={comparison?.data?.revision ?? 'document'} content={state.data?.content ?? ''} zh={t('zh', 'en') === 'zh'}
+      : <SkillDocument defaultView={viewDiff ? 'diff' : undefined} key={comparison?.data?.revision ?? 'document'} content={state.data?.content ?? ''} zh={t('zh', 'en') === 'zh'}
           showDiff={comparison?.data?.modified === true && !!comparison.data.revision}
           onDiff={comparison?.data?.revision ? () => request<SkillDiff>({ inventory: '1', ...(workspace ? { workspace } : {}), skill: skill.id, diff: '1', revision: comparison.data!.revision! }) : undefined}
           onOpenExternal={url => window.open(url, '_blank', 'noopener,noreferrer')} />}
@@ -205,6 +208,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const [workspace, setWorkspace] = useState(preferences.workspace);
   const [preset, setPreset] = useState(preferences.preset);
   const [filters, setFilters] = useState(preferences.filters);
+  const [viewDiff, setViewDiff] = useState(false);
   const [openSkill, setOpenSkill] = useState('');
   const [localRevision, setRevision] = useState(0);
   const revision = localRevision + inventoryRevision;
@@ -433,7 +437,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   }
   async function refreshContext() { setCheckingContext(true); try { await reload(); refresh(); } finally { setCheckingContext(false); } }
   const listScroller = () => cardGrid.current?.closest<HTMLElement>('[data-dsh-inventory-scroll]') ?? null;
-  function showCard(item: Skill) { if (!busy) { lastCard.current = item.id; listScroll.current = listScroller()?.scrollTop ?? 0; setOpenSkill(item.id); } }
+  function showCard(item: Skill, diff = false) { if (!busy) { setViewDiff(diff); lastCard.current = item.id; listScroll.current = listScroller()?.scrollTop ?? 0; setOpenSkill(item.id); } }
   function workspaceLabel(item: Bootstrap['workspaces'][number]) { return config.workspaces.some(other => other.id !== item.id && other.title === item.title) ? `${item.title} · ${item.path}` : item.title; }
   async function revealSkill(item: Skill) {
     if (locating) return;
@@ -487,17 +491,19 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
       setUpdateReview(undefined); onMutation(); refresh();
     } finally { setUpdating(false); }
   }
+  const batchReview = useUpdateReview(batchUpdate?.items ?? [], batchUpdate ?? null, t('zh', 'en') === 'zh', updating);
   async function applyBatchUpdate() {
-    if (!batchUpdate || updating) return;
+    if (!batchUpdate || updating || !batchReview.selected.length) return;
     setUpdating(true);
     const updated: string[] = [];
     const current: string[] = [];
     const failed: string[] = [];
-    for (const item of batchUpdate.items) {
+    for (const item of batchReview.selected) {
       const { name, skill, installation } = item;
       try {
-        const review = await writeRequest<{ token: string; changed: boolean }>('update-preview', { ...batchUpdate.destination, skill, installation, review: item.review });
+        const review = await writeRequest<{ token: string; changed: boolean; localModified: boolean | null }>('update-preview', { ...batchUpdate.destination, skill, installation, review: item.review });
         if (!review.changed) { current.push(name); continue; }
+        if (review.localModified && item.localState !== 'modified') { failed.push(name); continue; }
         const result = await writeRequest<{ updated: string[]; failed: boolean }>('update', { ...batchUpdate.destination, token: review.token });
         if (!result.failed && result.updated.includes(name)) updated.push(name);
         else failed.push(name);
@@ -576,15 +582,15 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
     </AlertDialogContent>
   </AlertDialog>;
   const showBatchUpdate = <AlertDialog open={!!batchUpdate || !!batchUpdateResult} onOpenChange={open => { if (!open && !updating) { setBatchUpdate(undefined); setBatchUpdateResult(undefined); restoreFocus(); } }}>
-    <AlertDialogContent size={batchUpdate && batchUpdate.items.length > 1 ? "wide" : "default"}><AlertDialogHeader><AlertDialogTitle>{batchUpdateResult ? t('更新结果', 'Update result') : t('批量更新', 'Update selected skills')}</AlertDialogTitle>
+    <AlertDialogContent size={batchUpdate && batchUpdate.items.length > 1 ? "wide" : "default"}><AlertDialogHeader><AlertDialogTitle>{batchUpdateResult ? t('更新结果', 'Update result') : batchReview.title}</AlertDialogTitle>
       <AlertDialogDescription>{batchUpdateResult
         ? t(`已更新 ${batchUpdateResult.updated.length} 项，已是最新 ${batchUpdateResult.current.length} 项，未完成 ${batchUpdateResult.failed.length} 项。`, `${batchUpdateResult.updated.length} updated, ${batchUpdateResult.current.length} already current, ${batchUpdateResult.failed.length} unfinished.`)
-        : t(`将更新选中的 ${batchUpdate?.items.length ?? 0} 项技能。更新会覆盖这些技能的本地修改。`, `Update ${batchUpdate?.items.length ?? 0} selected skills. Local changes to these skills will be overwritten.`)}</AlertDialogDescription>
+        : batchUpdate && batchReview.impact}</AlertDialogDescription>
       {!!batchUpdateResult?.failed.length && <p className="text-sm text-destructive">{batchUpdateResult.failed.join('、')}</p>}
     </AlertDialogHeader>
-    {batchUpdate && <AlertDialogBody><UpdateReviewList items={batchUpdate.items} home={config.userHome} zh={t('zh', 'en') === 'zh'} onCompare={url => void storeBackend.open(url)} /></AlertDialogBody>}
+    {batchUpdate && <AlertDialogBody><UpdateReviewList items={batchUpdate.items} overwrite={batchReview.overwrite} home={config.userHome} zh={t('zh', 'en') === 'zh'} onCompare={url => void storeBackend.open(url)} /></AlertDialogBody>}
     <AlertDialogFooter><AlertDialogCancel disabled={updating}>{batchUpdateResult ? t('完成', 'Done') : t('取消', 'Cancel')}</AlertDialogCancel>
-      {batchUpdate && <Button disabled={updating} onClick={() => void applyBatchUpdate()}>{updating ? t('更新中…', 'Updating…') : t('确认更新', 'Update')}</Button>}</AlertDialogFooter>
+      {batchUpdate && <Button disabled={updating || !batchReview.selected.length} onClick={() => void applyBatchUpdate()}>{updating ? t('更新中…', 'Updating…') : batchReview.action}</Button>}</AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
   if (detailOpen && detail) return <SkillDetail>
@@ -594,7 +600,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
         onClick={event => void reviewSkillUpdate(detail, event.currentTarget)}><CircleArrowUpIcon data-icon="inline-start" className="text-skill-update" aria-hidden="true"/>{t('更新技能', 'Update skill')}</Button>}
         {detail.removable && <Hint text={t('卸载', 'Uninstall')}><Button variant="ghost" size="icon-sm" disabled={busy || state?.refreshing}
         aria-label={t(`卸载 ${detail.name}`, `Uninstall ${detail.name}`)} onClick={event => void reviewRemoval([detail], event.currentTarget)}><Trash2Icon aria-hidden="true"/></Button></Hint>}</>}/>
-    <Details key={detail.id} skill={detail} home={config.userHome} collection={skillLifecycle(detail)} workspace={workspaceId} revision={revision} t={t} onRetry={refresh} onOpen={config.reveal ? () => void revealSkill(detail) : undefined}/>
+    <Details viewDiff={viewDiff} key={detail.id} skill={detail} home={config.userHome} collection={skillLifecycle(detail)} workspace={workspaceId} revision={revision} t={t} onRetry={refresh} onOpen={config.reveal ? () => void revealSkill(detail) : undefined}/>
     {showRemoval}
     {showUpdate}
     {showBatchUpdate}
@@ -644,7 +650,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
           {partial && <Alert><AlertDescription>{directoryState.failed.length ? t(`以下预设的技能目录未能完整读取：${presetNames(directoryState.failed)}。请检查目录设置后刷新。`, `Skill directories could not be fully read for ${presetNames(directoryState.failed)}. Check their directory settings and refresh.`) : state.data?.managedPartial ? t('共享技能目录未能完整读取，请刷新重试。', 'The shared skill directory could not be fully read. Refresh to retry.') : t('部分技能文件无法读取，请刷新重试。', 'Some skill files could not be read. Refresh to retry.')}</AlertDescription></Alert>}
           {!visible.length ? <InventoryEmpty kind={state.data?.ownership === 'error' ? 'failed' : partial ? 'failed' : filtered ? 'filtered' : 'managed'} zh={t('zh', 'en') === 'zh'} disabled={state.refreshing || (!filtered && !anyTarget)} onRetry={refresh} onClear={clearFilters} onAdd={add} />
             : <div ref={cardGrid} className="skill-grid grid gap-3" data-dsh-inventory-grid>{cardItems.map(item => <InventoryCard key={item.id} onOpen={selecting && !selectable(item) ? undefined : () => selecting ? toggleSkill(item.id) : showCard(item)}>
-              <InventoryCardHeader control={<>{!selecting && <UpdateCardStatus entry={checked(item)} zh={t('zh', 'en') === 'zh'} />}{skillSwitch(item)}</>} selection={selecting && <Checkbox aria-label={t(`选择 ${item.name}`, `Select ${item.name}`)} disabled={busy || !selectable(item)} checked={chosen.includes(item)} onCheckedChange={() => toggleSkill(item.id)} />}
+              <InventoryCardHeader control={<>{!selecting && <UpdateCardStatus entry={checked(item)} onViewDiff={() => showCard(item, true)} zh={t('zh', 'en') === 'zh'} />}{skillSwitch(item)}</>} selection={selecting && <Checkbox aria-label={t(`选择 ${item.name}`, `Select ${item.name}`)} disabled={busy || !selectable(item)} checked={chosen.includes(item)} onCheckedChange={() => toggleSkill(item.id)} />}
                 heading={selecting ? <span className="block max-w-full truncate">{item.name}</span> : <button type="button" ref={element => { if (element) cardButtons.current.set(item.id, element); else cardButtons.current.delete(item.id); }} className="block max-w-full truncate text-left" onClick={() => showCard(item)}>{item.name}</button>}
                 information={!selecting && item.shadowed && <Hint text={t('存在优先级更高的同名技能。', 'A higher-priority skill has the same name.')}><button type="button" className={buttonVariants({ variant: 'ghost', size: 'icon-xs' })} aria-label={t(`查看 ${item.name} 的技能信息`, `View skill information for ${item.name}`)} onClick={() => showCard(item)}><InfoIcon aria-hidden="true" /></button></Hint>}
                 description={<OverflowText className="min-h-10 line-clamp-2 leading-5" text={item.description} />} />

@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CircleAlertIcon, FilePenLineIcon, FingerprintIcon, GitBranchIcon, GitCommitHorizontalIcon } from "lucide-react";
+import { ChevronDownIcon, CircleAlertIcon, FilePenLineIcon, FingerprintIcon, GitBranchIcon, GitCommitHorizontalIcon } from "lucide-react";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Modal, ModalActions } from "@/components/modal";
 import { errorSummary } from "@/lib/error-summary";
@@ -247,32 +249,114 @@ export function Revision({ value, zh }: { value?: string | null; zh: boolean }) 
   </Tooltip>;
 }
 
-export function UpdateReviewList({ items, home, zh, onCompare }: {
+export function updateReviewImpact(items: ReviewedUpdate[], zh: boolean) {
+  const modified = items.filter(item => item.localState === "modified").length;
+  const uncertain = items.filter(item => !item.localState || item.localState === "unverified").length;
+  const impact = zh ? "共用这些技能的智能体也会使用新版本。" : "Agents sharing these skills will also use the new versions.";
+  if (modified || uncertain) {
+    const warnings = [
+      modified && (zh ? `${modified} 个技能的本地修改会被覆盖。` : `Local edits to ${modified} ${modified === 1 ? "skill" : "skills"} will be overwritten. `),
+      uncertain && (zh ? `${uncertain} 个技能未能核实是否有本地修改，更新可能覆盖这些修改。` : `Local changes could not be verified for ${uncertain} ${uncertain === 1 ? "skill" : "skills"} and may be overwritten. `),
+    ];
+    return warnings.filter(Boolean).join("") + impact;
+  }
+  return impact;
+}
+
+// Overwrite choices belong to this confirmation only, even when the same
+// selection is reopened after cancellation.
+export function useUpdateReview<T extends ReviewedUpdate>(items: T[], batch: object | null, zh: boolean, busy: boolean) {
+  const [choice, setChoice] = useState<{ batch: object; names: string[] }>();
+  const names = choice?.batch === batch ? choice.names : [];
+  const selected = batch ? items.filter(item => item.localState !== "modified" || names.includes(item.name)) : items;
+  const count = selected.length;
+  const retained = items.length - count;
+  const overwrite = batch ? {
+    names, busy,
+    toggle(name: string, checked: boolean) {
+      setChoice({ batch, names: checked ? [...names, name] : names.filter(value => value !== name) });
+    },
+  } : undefined;
+  return {
+    selected, overwrite,
+    title: count ? (zh ? `更新 ${count} 个技能？` : `Update ${count} skills?`) : (zh ? "选择要更新的技能" : "Choose skills to update"),
+    action: count ? (zh ? `更新 ${count} 个技能` : `Update ${count} skills`) : (zh ? "更新" : "Update"),
+    impact: !count ? (zh ? "所选技能都有本地修改。勾选允许覆盖的技能后再更新。" : "All selected skills have local edits. Choose which edits to overwrite.")
+      : (retained ? (zh ? `${retained} 个有本地修改的技能将保留当前版本。` : `${retained} locally edited skills will keep their current version. `) : "") + updateReviewImpact(selected, zh),
+  };
+}
+
+const reviewColumns = "grid min-w-0 grid-cols-[minmax(0,1fr)_min(5rem,21%)_1rem_min(5rem,21%)_min(5rem,19%)_1.5rem] items-center gap-x-1 text-center [overflow-wrap:anywhere]";
+
+export function UpdateReviewList({ items, home, zh, onCompare, overwrite }: {
+  overwrite?: ReturnType<typeof useUpdateReview>["overwrite"];
   items: ReviewedUpdate[]; home: string; zh: boolean; onCompare: (url: string) => void;
 }) {
-  return <dl aria-label={zh ? "版本更新" : "Version updates"} className="grid min-w-0 gap-4 text-sm">
-    {items.map(item => {
-      const { origin } = item;
-      const url = origin && compareCommits(origin, item.latestCommit);
-      const git = origin && ["github", "git", "gitlab"].includes(origin.kind);
-      return <div key={item.name} className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
-        <dt className="font-medium">{item.name}</dt>
-        <dd className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          <span>{zh ? "内容版本" : "Content version"}</span>
-          <Revision value={item.currentRevision} zh={zh} /><span>→</span><Revision value={item.latestRevision} zh={zh} />
-        </dd>
-        {origin && <dd className="text-xs text-muted-foreground">{updateSourceLabel(origin, home)}{git && <> · {trackingRef(origin, zh)}</>}</dd>}
-        {git && (origin.commit || item.latestCommit) && <dd className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          <span>{zh ? "提交" : "Commit"}</span>
-          <Revision value={origin.commit} zh={zh} /><span>→</span><Revision value={item.latestCommit} zh={zh} />
-          {url && <a className="skill-metadata-link" href={url} onClick={event => { event.preventDefault(); onCompare(url); }}>
-            {zh ? "对比提交" : "Compare commits"}
-          </a>}
-        </dd>}
-        {item.paths.map(path => <dd key={path} className="font-mono text-xs text-muted-foreground">{displayHomePath(path, home)}</dd>)}
-        {item.localState === "modified" && <dd className="text-xs text-destructive">{zh ? "更新会覆盖本地修改" : "Local edits will be overwritten"}</dd>}
-        {item.localState === "unverified" && <dd className="text-xs text-muted-foreground">{zh ? "无法确认是否有本地修改" : "Local changes could not be verified"}</dd>}
-      </div>;
-    })}
-  </dl>;
+  return <div className="min-w-0 text-sm">
+    <div className={`${reviewColumns} pb-2 text-xs text-muted-foreground`}>
+      <span className="text-left">{zh ? "技能" : "Skill"}</span>
+      <span>{zh ? "当前版本" : "Current"}</span><span />
+      <span>{zh ? "更新后" : "New"}</span>
+      <span>{zh ? "本地修改" : "Local edits"}</span>
+    </div>
+    <ul aria-label={zh ? "版本更新" : "Version updates"} className="divide-y border-t">
+      {items.map(item => {
+        const { origin } = item;
+        const url = origin && compareCommits(origin, item.latestCommit);
+        const git = origin && ["github", "git", "gitlab"].includes(origin.kind);
+        const source = origin && updateSourceLabel(origin, home);
+        const details = source || item.paths.length || (git && (origin.commit || item.latestCommit));
+        const modified = item.localState === "modified";
+        const keep = modified && overwrite && !overwrite.names.includes(item.name);
+        return <li key={item.name}>
+          <Collapsible defaultOpen={!overwrite && items.length === 1}>
+            <div className={`${reviewColumns} py-2`}>
+              <span className="text-left font-medium">{item.name}</span>
+              <Revision value={item.currentRevision} zh={zh} />
+              <span className="text-muted-foreground">→</span>
+              <Revision value={item.latestRevision} zh={zh} />
+              <span className={modified && !keep ? "text-xs font-medium text-destructive" : "text-xs text-muted-foreground"}>
+                {keep ? (zh ? "保留" : "Keep") : modified ? (zh ? "会被覆盖" : "Overwrite")
+                  : item.localState === "clean" ? (zh ? "无" : "None") : (zh ? "未核实" : "Unverified")}
+              </span>
+              {!!details && <CollapsibleTrigger asChild>
+                <Button className="group" size="icon-xs" variant="ghost" aria-label={zh ? `${item.name} 的更新详情` : `Update details for ${item.name}`}>
+                  <ChevronDownIcon aria-hidden="true" className="transition-transform group-data-[state=open]:rotate-180" />
+                </Button>
+              </CollapsibleTrigger>}
+            </div>
+            {modified && overwrite && <label className="flex w-fit items-center gap-2 pb-2 text-xs">
+              <Checkbox checked={!keep} disabled={overwrite.busy} aria-label={zh ? `覆盖 ${item.name} 的本地修改` : `Overwrite local edits to ${item.name}`}
+                onCheckedChange={checked => overwrite.toggle(item.name, checked === true)} />
+              {zh ? "覆盖本地修改并更新" : "Overwrite local edits and update"}
+            </label>}
+            <CollapsibleContent>
+              <dl className="grid min-w-0 gap-1.5 pb-3 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                {source && <div className="flex gap-2">
+                  <dt className="shrink-0">{zh ? "安装来源" : "Source"}</dt>
+                  <dd>{source}{git && (!origin.ref || origin.ref !== origin.commit) && <> · {trackingRef(origin, zh)}</>}</dd>
+                </div>}
+                {git && (origin.commit || item.latestCommit) && <div className="flex flex-wrap items-center gap-x-2">
+                  <dt>{origin.commit && item.latestCommit ? (zh ? "提交" : "Commits")
+                    : item.latestCommit ? (zh ? "目标提交" : "New commit") : (zh ? "当前提交" : "Installed commit")}</dt>
+                  <dd className="flex flex-wrap items-center gap-x-2">
+                    {origin.commit && <Revision value={origin.commit} zh={zh} />}
+                    {origin.commit && item.latestCommit && <span>→</span>}
+                    {item.latestCommit && <Revision value={item.latestCommit} zh={zh} />}
+                    {url && <a className="skill-metadata-link" href={url} onClick={event => { event.preventDefault(); onCompare(url); }}>
+                      {zh ? "对比提交" : "Compare commits"}
+                    </a>}
+                  </dd>
+                </div>}
+                {item.paths.length > 0 && <div className="flex gap-2">
+                  <dt className="shrink-0">{zh ? "安装位置" : "Location"}</dt>
+                  <dd className="min-w-0 font-mono">{item.paths.map(path => <div key={path}>{displayHomePath(path, home)}</div>)}</dd>
+                </div>}
+              </dl>
+            </CollapsibleContent>
+          </Collapsible>
+        </li>;
+      })}
+    </ul>
+  </div>;
 }
