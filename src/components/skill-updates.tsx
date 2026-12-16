@@ -1,18 +1,20 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { CircleAlertIcon, FingerprintIcon, GitBranchIcon, GitCommitHorizontalIcon } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { CircleAlertIcon, FilePenLineIcon, FingerprintIcon, GitBranchIcon, GitCommitHorizontalIcon } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Button } from "@/components/ui/button";
 import { Modal, ModalActions } from "@/components/modal";
 import { errorSummary } from "@/lib/error-summary";
 import { InventoryToolbarSearch } from "@/components/inventory-toolbar";
+import { Hint } from "@/components/hint";
 import { SkillDetailField, SkillVersionMetadata } from "@/components/skill-detail";
 import { VersionValue, type VersionReadState } from "@/components/version-value";
 import {
   DropdownMenuGroup, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRadioGroup, DropdownMenuRadioItem,
   DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
-import { compareCommits, updateSourceLabel, type ReviewedUpdate, type UpdateOrigin } from "@/lib/skill-updates";
-import { displayHomePath } from "@/lib/upstream";
+import { compareCommits, updateSourceLabel, type ReviewedUpdate, type UpdateOrigin, type UpdateFilter, type UpdateFilterCounts } from "@/lib/skill-updates";
+import { displayHomePath, type UpdateStatus } from "@/lib/upstream";
 
 type Choice = { value: string; label: string };
 
@@ -94,6 +96,56 @@ export function UpdateSourceChoices({ types, sources, value, onChange, zh }: Sou
 }
 
 type FailedCheck = { name: string; installation: string; message?: string };
+
+export function UpdateQuickFilters({ counts, active, onChange, zh, disabled, children }: {
+  counts: UpdateFilterCounts; active: UpdateFilter; onChange: (value: UpdateFilter) => void;
+  zh: boolean; disabled: boolean; children?: ReactNode;
+}) {
+  if (!counts.available && !counts.modified && !counts.issues) return null;
+  const labels: Record<UpdateFilter, string> = {
+    all: zh ? "全部" : "All", available: zh ? "可更新" : "Updates available",
+    modified: zh ? "本地修改" : "Local changes", issues: zh ? "更新异常" : "Update issues",
+  };
+  const options: UpdateFilter[] = ["all", "available", "modified", "issues"];
+  return <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
+    <ToggleGroup type="single" size="xs" className="segmented-control min-w-0 shrink-0 overflow-x-auto"
+      aria-label={zh ? "更新筛选" : "Filter by update"} disabled={disabled} value={active}
+      onValueChange={value => onChange(options.find(key => key === value) ?? "all")}>
+      {options.map(key => counts[key] > 0 && <ToggleGroupItem key={key} value={key} className="shrink-0 gap-1.5">
+        {labels[key]}<span className="tabular-nums text-muted-foreground">{counts[key]}</span>
+      </ToggleGroupItem>)}
+    </ToggleGroup>
+    {active === "issues" && children}
+  </div>;
+}
+
+export function UpdateCardStatus({ entry, zh, onViewDiff }: {
+  onViewDiff?: () => void;
+  entry?: Pick<UpdateStatus, "status" | "localState"> & { message?: string }; zh: boolean;
+}) {
+  if (!entry) return null;
+  const modified = zh ? "本地修改" : "Local changes";
+  const viewDiff = zh ? "查看本地修改" : "View local changes";
+  const missing = entry.status === "removed";
+  const issue = missing ? (zh ? "来源中找不到" : "Missing upstream") : (zh ? "检查失败" : "Check failed");
+  return <>
+    {entry.localState === "modified" && (onViewDiff ? <Hint text={viewDiff}>
+      <Button type="button" size="icon-xs" variant="ghost" aria-label={viewDiff} onClick={onViewDiff}>
+        <FilePenLineIcon aria-hidden="true" />
+      </Button>
+    </Hint> : <Hint text={modified} focusable>
+      <span className="inline-flex shrink-0 text-muted-foreground"><FilePenLineIcon className="size-4" aria-hidden="true" />
+        <span className="sr-only">{modified}</span></span>
+    </Hint>)}
+    {(missing || entry.status === "unknown") && <Hint focusable text={missing
+      ? (zh ? "来源中已找不到此技能，本地文件已保留。" : "The source no longer lists this skill. Local files were kept.")
+      : checkFailureReason(entry.message ?? "", zh)}>
+      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-destructive">
+        <CircleAlertIcon className="size-3.5" aria-hidden="true" />{issue}
+      </span>
+    </Hint>}
+  </>;
+}
 
 function checkFailureReason(message: string, zh: boolean) {
   if (/Cannot read discovery index/.test(message)) return zh ? "无法读取网站的技能列表。" : "Could not read the website’s skill list.";

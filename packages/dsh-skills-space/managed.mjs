@@ -666,7 +666,7 @@ export function managedLifecycle(withFileLock) {
             const currentRevision = entry.wellKnownDigest, latestRevision = published?.digest;
             const installed = join(root, '.agents/skills', name);
             const currentHash = await contentHash(installed).catch(() => null);
-            const status = !currentHash || !currentRevision || !latestRevision ? 'unknown'
+            const status = published?.removed ? 'removed' : !currentHash || !currentRevision || !latestRevision ? 'unknown'
               : currentRevision === latestRevision ? 'current' : 'available';
             const review = status === 'available' ? websiteReview(installation, currentHash, latestRevision) : null;
             const local = await installedRevisionMatches(installed, entry).catch(() => null);

@@ -958,11 +958,12 @@ test("website index and direct skill download preview through the pinned provide
     const project = join(root, "project"); await mkdir(project);
     const skill = name => "---\\nname: " + name + "\\ndescription: Website fixture\\n---\\nWebsite body\\n";
     let indexed = false;
+    let published = true;
     let websiteBody = skill("website-fixture");
     const server = createServer((request, response) => {
       if (indexed && request.url === "/.well-known/agent-skills/index.json") {
         response.setHeader("content-type", "application/json");
-        response.end(JSON.stringify({ skills: [{ name: "website-fixture", description: "Website fixture", files: ["SKILL.md"] }] }));
+        response.end(JSON.stringify({ skills: [{ name: published ? "website-fixture" : "other-skill", description: "Website fixture", files: ["SKILL.md"] }] }));
       } else if (request.url === "/.well-known/agent-skills/website-fixture/SKILL.md") response.end(websiteBody);
       else if (request.url === "/direct/SKILL.md") response.end(skill("download-fixture"));
       else { response.statusCode = 404; response.end(); }
@@ -1010,6 +1011,11 @@ test("website index and direct skill download preview through the pinned provide
       const difference = await lifecycle.reviewDiff(target, "website-fixture", status.revision, signal);
       assert.equal(difference.files[0].path, "SKILL.md");
       assert.ok(difference.files[0].diff.includes("+Local edit"));
+      published = false;
+      const missing = await lifecycle.checkUpdates(target, ["website-fixture", "web-alias"], signal);
+      assert.deepEqual(missing.map(row => row.status), ["removed", "removed"]);
+      assert.equal(missing[0].localState, "modified");
+      assert.ok(missing.every(row => !row.review));
     } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
   `, Boolean(archive), true);
 });

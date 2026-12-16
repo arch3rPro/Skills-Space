@@ -74,12 +74,13 @@ export function isNativeSkillForAgent(skill: InstalledSkill, agent: string): boo
 
 export function agentSkillOrigin(skill: InstalledSkill, agent?: string): "builtin" | "package" | "directory" | null {
   if(skillCollection(skill,agent)!=="agent")return null;
-  if(agent==="codex")return skill.codexState?.origin === "system" || skill.codexState?.origin === "admin" ? "builtin" : skill.codexState?.pluginId ? "package" : "directory";
+  if((!agent || agent==="codex") && (skill.codexState?.origin === "system" || skill.codexState?.origin === "admin"))return "builtin";
+  // A receiving Agent can see a synced plugin as a directory. Its source is still the plugin.
+  if(skill.codexState?.pluginId)return "package";
+  if(agent==="codex")return "directory";
   if(agent==="hermes-agent")return skill.hermesOrigin === "builtin" ? "builtin" : "directory";
   if(agent==="pi")return skill.piState?.origin === "package" ? "package" : "directory";
   if(agent==="deepseek-harness")return skill.dshState?.source === "bundled" ? "builtin" : "directory";
-  if(skill.codexState?.origin === "system" || skill.codexState?.origin === "admin")return "builtin";
-  if(skill.codexState?.pluginId)return "package";
   if(skill.hermesOrigin === "builtin")return "builtin";
   return skill.piState?.origin === "package" ? "package" : "directory";
 }

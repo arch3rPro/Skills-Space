@@ -1,5 +1,46 @@
 import { displayHomePath, skillCollection, type InstalledSkill, type UpdateStatus } from "./upstream.ts";
 
+export type UpdateFilter = "all" | "available" | "modified" | "issues";
+export type UpdateFilterCounts = Record<UpdateFilter, number>;
+type CheckResult = Pick<UpdateStatus, "status" | "localState">;
+
+// Count cards before pagination. Local edits are independent of the remote status.
+export function filterUpdateResults<T>(rows: T[], lookup: (row: T) => CheckResult | undefined, requested: string) {
+  const groups: Record<UpdateFilter, T[]> = { all: rows, available: [], modified: [], issues: [] };
+  for (const row of rows) {
+    const result = lookup(row);
+    if (!result) continue;
+    if (result.status === "available") groups.available.push(row);
+    if (result.localState === "modified") groups.modified.push(row);
+    if (result.status === "unknown" || result.status === "removed") groups.issues.push(row);
+  }
+  const counts: UpdateFilterCounts = {
+    all: rows.length, available: groups.available.length, modified: groups.modified.length, issues: groups.issues.length,
+  };
+  const active: UpdateFilter = (requested === "available" || requested === "modified" || requested === "issues")
+    && counts[requested] ? requested : "all";
+  return { active, counts, rows: groups[active] };
+}
+
+export function updateCheckSummary(entries: Pick<UpdateStatus, "status">[], zh: boolean) {
+  const available = entries.filter(item => item.status === "available").length;
+  const unknown = entries.filter(item => item.status === "unknown").length;
+  const removed = entries.filter(item => item.status === "removed").length;
+  const parts: string[] = [];
+  if (available) parts.push(zh ? `${available} 个可更新` : `${available} available`);
+  if (removed) parts.push(zh ? `${removed} 个在来源中已找不到` : `${removed} missing from the source`);
+  if (unknown) parts.push(zh ? `${unknown} 个检查失败` : `${unknown} failed`);
+  const total = entries.length;
+  const failed = unknown > 0 || removed > 0;
+  if (!total) return { message: zh ? "没有可检查的技能。" : "No skills to check.", failed };
+  if (!parts.length) return { message: zh ? "未发现可用更新。" : "No updates available.", failed };
+  if (!zh) return { message: `Checked ${total} ${total === 1 ? "skill" : "skills"}. ${parts.join(", ")}.`, failed };
+  if (total === available) return { message: `有 ${available} 个技能可更新。`, failed };
+  if (total === unknown) return { message: `有 ${unknown} 个技能检查失败。`, failed };
+  if (total === removed) return { message: `来源中已找不到 ${removed} 个技能。`, failed };
+  return { message: `${total} 个技能中，${parts.join("，")}。`, failed };
+}
+
 // The host supplies the lock identity. Labels and repository grouping are presentation only.
 export type UpdateOrigin = {
   id: string;
@@ -95,9 +136,10 @@ export function updateCheckScope(skills: InstalledSkill[], agent: string | null,
   const managed = skills.filter(skill => (!agent || skill.agents.includes(agent)) && skill.updateable
     && skillCollection(skill, agent ?? undefined) === "managed");
   const ids = [...new Set(managed.flatMap(skill => skill.cliManaged && skill.updateOrigin ? [skill.updateOrigin.id] : []))];
-  // Synced copies have no installation ID. Agent checks retain the normal sync lifecycle.
+  // Omitting both scopes checks the entire inventory, including unsupported skills.
+  // Use names for all-source checks so synced copies without installation IDs are included.
   const names = [...new Set(managed.filter(skill => skill.cliManaged || skill.sourceType === "local-sync").map(skill => skill.name))];
-  return { ids, installations: bySource ? ids : undefined, skills: agent && !bySource ? names : undefined };
+  return { ids, installations: bySource ? ids : undefined, skills: bySource ? undefined : names };
 }
 
 // Origin IDs include scope and the lock entry. An inventory read never proves a new revision.

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {codexToggleSelection,mergeCodexStates,type CodexSkillState,type CodexSnapshot} from './codex.ts';
-import {skillCollection,canRemove,removalTargetAgents,type InstalledSkill} from './upstream.ts';
+import {agentSkillOrigin,skillCollection,canRemove,removalTargetAgents,type InstalledSkill} from './upstream.ts';
 import {canAgentSkillAction,skillAgentState} from './agent-skill-actions.ts';
 const state:CodexSkillState={documentPath:'/real/SKILL.md',installationPath:'/link',origin:'standalone',runtimeScope:'user',inScope:true,enabled:true,pluginId:null,canToggle:true,needsConfirmation:false,toggleScope:'user',lifecycleOwner:'skills-cli'};
 const skill:InstalledSkill={name:'same',path:'/link',agents:['codex','pi'],source:null,sourceUrl:null,description:'fixture',codexState:state};
@@ -40,6 +40,9 @@ test('snapshot merge retains physical link ownership and never treats a missing 
  assert.equal(linked.codexState?.pluginId,'demo@test');
  assert.equal(linked.codexState?.syncLinks?.[0].paths[0].path,'/alias');
  assert.equal(skillCollection(linked,'pi'),'agent');
+ for (const agent of ['pi', 'codex', undefined]) {
+  assert.equal(agentSkillOrigin(linked, agent),'package','a synced plugin keeps its source type across Agent filters');
+ }
  assert.equal(canRemove([linked],['same'],['codex']),false);
  assert.equal(canRemove([linked],['same'],['pi']),false);
  const absent=mergeCodexStates(inventory,{...snapshot,skills:[]})!.skills[0].codexState!;

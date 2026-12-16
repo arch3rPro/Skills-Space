@@ -5,8 +5,8 @@ import { BookOpenIcon, BugIcon, CircleArrowUpIcon, FolderOpenIcon, GitBranchIcon
 import GithubIcon from "@lobehub/icons/es/Github";
 import { BulkSelectionBar } from "@/components/bulk-selection-bar";
 import { Hint } from "@/components/hint";
-import { UpdateCheckFailures, SkillDetailVersion, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
-import { mergeUpdateChecks, updateSourceKey, updateSourceOptions, type ReviewedUpdate, type UpdateChange, type UpdateOrigin } from "@/lib/skill-updates";
+import { UpdateCardStatus, UpdateQuickFilters, UpdateCheckFailures, SkillDetailVersion, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
+import { filterUpdateResults, type UpdateFilter, updateCheckSummary, mergeUpdateChecks, updateSourceKey, updateSourceOptions, type ReviewedUpdate, type UpdateChange, type UpdateOrigin } from "@/lib/skill-updates";
 import { InventoryCard, InventoryCardFooter, InventoryCardHeader } from "@/components/inventory-card";
 import { InventoryEmpty } from "@/components/inventory-empty";
 import { InventoryToolbar, InventoryToolbarBatchSelect, InventoryToolbarCheckUpdates, InventoryToolbarFilterTrigger, InventoryToolbarRefresh, InventoryToolbarSearch } from "@/components/inventory-toolbar";
@@ -190,12 +190,12 @@ function Details({ skill, home, collection, workspace, revision, t, onRetry, onO
   </section>;
 }
 function hasInstallationTarget(config: Bootstrap) { return config.installGlobal || config.workspaces.some(item => item.installable); }
-type Filters = { source: string; query: string; status: string };
+type Filters = { source: string; query: string; status: string; update: UpdateFilter };
 type Preferences = { workspace: string; preset: string; filters: Map<string, Filters> };
-type UpdateEntry = UpdateChange & { name: string; message?: string; installation: string; review?: string | null; status: 'available' | 'current' | 'unknown' };
+type UpdateEntry = UpdateChange & { name: string; message?: string; installation: string; review?: string | null; status: 'available' | 'current' | 'unknown' | 'removed' };
 type UpdateItem = ReviewedUpdate & { skill: string; installation: string; review: string };
 type SessionView = { scope: string; global: Preferences; project: Preferences };
-const emptyFilters: Filters = { source: 'all', query: '', status: 'all' };
+const emptyFilters: Filters = { source: 'all', query: '', status: 'all', update: 'all' };
 const inventoryPreferences = (): Preferences => ({ workspace: '', preset: 'all', filters: new Map() });
 
 function InventoryPage({ config, project, t, preferences, reload, onInstall, inventoryRevision, onMutation, onCount, onDetailChange, getScrollContainer, toolbarLayout = "scroll" }: {
@@ -276,7 +276,10 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const state = useRequest(load, inventoryKey, revision);
   const updateEntries = updateSnapshot?.key === inventoryKey ? updateSnapshot.entries : [];
   const updatesById = new Map(updateEntries.map(item => [item.installation, item]));
-  const checked = (item: Skill) => updatesById.get(item.installation?.updateOrigin?.id ?? '');
+  const checked = (item: Skill) => {
+    const entry = item.managedUpdateable ? updatesById.get(item.installation?.updateOrigin?.id ?? '') : undefined;
+    return entry?.name === item.name ? entry : undefined;
+  };
   function updateItem(item: Skill): UpdateItem | null {
     const entry = checked(item);
     if (!item.managedUpdateable || !entry?.review || entry.status !== 'available' || entry.name !== item.name) return null;
@@ -291,11 +294,11 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const items = allItems;
   const anyTarget = hasInstallationTarget(config);
   const add = () => onInstall({ workspace: workspaceId || null });
-  const { source, query, status } = filters.get(context) ?? emptyFilters;
+  const { source, query, status, update } = filters.get(context) ?? emptyFilters;
   function changeFilters(next: Partial<Filters>) {
     const updated = new Map(filters).set(context, { ...emptyFilters, ...filters.get(context), ...next });
     preferences.filters = updated; setFilters(updated);
-    if (next.source !== undefined || next.status !== undefined) setSelection(undefined);
+    if (next.source !== undefined || next.status !== undefined || next.update !== undefined) setSelection(undefined);
   }
   const sources = [{ value: 'all', label: t('全部来源', 'All sources') }, ...[...new Map(
     allItems.map(item => [inventorySourceKey(item), { value: inventorySourceKey(item), label: inventorySource(item, skillLifecycle(item), t) }]),
@@ -309,18 +312,19 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const scopedItems = items.filter(inSource);
   const managedStatus = ['enabled', 'disabled'].includes(status) ? status : 'all';
   const needle = query.trim();
-  const visible = filterInventory(scopedItems, 'all', query, 'all', managedStatus);
+  const quick = filterUpdateResults(filterInventory(scopedItems, 'all', query, 'all', managedStatus), checked, update);
+  const visible = quick.rows;
   const wideInventoryPageSize = useWideInventoryPageSize();
   const [cardPageSizeOverride, setCardPageSizeOverride] = useState<number | null>(null);
   const cardPageSize = cardPageSizeOverride ?? wideInventoryPageSize;
   const [cardPageChoice, setCardPageChoice] = useState({ key: '', page: 1 });
-  const cardPageKey = JSON.stringify([context, query, sourceFilter, managedStatus]);
+  const cardPageKey = JSON.stringify([context, query, sourceFilter, managedStatus, quick.active]);
   const cardPageCount = Math.max(1, Math.ceil(visible.length / cardPageSize));
   const cardPage = cardPageChoice.key === cardPageKey ? Math.min(cardPageChoice.page, cardPageCount) : 1;
   const cardItems = visible.slice((cardPage - 1) * cardPageSize, cardPage * cardPageSize);
   useEffect(() => {
-    if (state?.data && state.data.ownership !== 'error' && !state.data.managedPartial && (source !== sourceFilter || status !== managedStatus)) changeFilters({ source: sourceFilter, status: managedStatus });
-  }, [context, source, sourceFilter, status, managedStatus, state?.data]);
+    if (state?.data && state.data.ownership !== 'error' && !state.data.managedPartial && (source !== sourceFilter || status !== managedStatus || update !== quick.active)) changeFilters({ source: sourceFilter, status: managedStatus, update: quick.active });
+  }, [context, source, sourceFilter, status, managedStatus, update, quick.active, state?.data]);
   function clearFilters() {
     changeFilters(emptyFilters); setOpenSkill('');
     preferences.preset = 'all'; setPreset('all');
@@ -332,7 +336,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const filterCount = Number(sourceFilter !== 'all') + Number(managedStatus !== 'all') + Number(presetId !== 'all');
   const updateable = scopedItems.filter(item => item.managedUpdateable && item.installation?.updateOrigin);
   const installations = bySource || presetId !== 'all' ? [...new Set(updateable.flatMap(item => item.installation?.updateOrigin?.id ?? []))] : undefined;
-  const failedChecks = updateable.flatMap(item => {
+  const failedChecks = visible.flatMap(item => {
     const entry = checked(item);
     return entry?.status === 'unknown' ? [entry] : [];
   });
@@ -447,11 +451,10 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
           : await request<UpdateEntry[]>({ 'check-updates': '1', ...(workspaceId ? { workspace: workspaceId } : {}) });
         if (!current()) return;
         setUpdateSnapshot({ key: inventoryKey, entries: mergeUpdateChecks(updateEntries, entries, selected) });
-        const available = entries.filter(item => item.status === 'available').length;
-        const unknown = entries.filter(item => item.status === 'unknown').length;
-        const summary = available ? t(available + ' 项技能可更新。', available + ' skills have updates.') : t('更新检查完成。', 'Update check complete.');
-        if (unknown) notifyError(summary + t(unknown + ' 项未能检查，请重试。', ' ' + unknown + ' could not be checked. Retry.'), t('zh', 'en') === 'zh');
-        else notifySuccess(summary);
+        const zh = t('zh', 'en') === 'zh';
+        const summary = updateCheckSummary(entries, zh);
+        if (summary.failed) notifyError('', zh, undefined, summary.message);
+        else notifySuccess(summary.message);
       } catch {
         if (current()) notifyError(t('检查失败，请刷新列表后重试。', 'Check failed. Refresh the list and retry.'), t('zh', 'en') === 'zh');
       }
@@ -610,21 +613,24 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
             <DropdownMenuContent align="start" className="dsh-filter-menu">
               {project && selectedWorkspace && <><DropdownMenuLabel>{t('项目', 'Project')}</DropdownMenuLabel><DropdownMenuRadioGroup value={workspaceId} onValueChange={value => { onCount('project', null); preferences.workspace = value; setWorkspace(value); setSelection(undefined); setOpenSkill(''); }}>{config.workspaces.map(item => <DropdownMenuRadioItem key={item.id} value={item.id} title={workspaceLabel(item)}><span className="truncate">{workspaceLabel(item)}</span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup><DropdownMenuSeparator /></>}
               <UpdateSourceChoices types={sources} sources={installationSources} value={sourceFilter} zh={t('zh', 'en') === 'zh'}
-                onChange={source => changeFilters({ source })} />
+                onChange={source => changeFilters({ source, update: 'all' })} />
               <DropdownMenuSeparator /><DropdownMenuLabel>{t('状态', 'Status')}</DropdownMenuLabel><DropdownMenuRadioGroup value={managedStatus} onValueChange={status => changeFilters({ status })}><DropdownMenuRadioItem value="all">{t('全部状态', 'All states')}</DropdownMenuRadioItem><DropdownMenuRadioItem value="enabled">{t('已启用', 'Enabled')}</DropdownMenuRadioItem><DropdownMenuRadioItem value="disabled">{t('已停用', 'Disabled')}</DropdownMenuRadioItem></DropdownMenuRadioGroup>
-              {!!presetChoices.length && <><DropdownMenuSeparator /><DropdownMenuLabel>{t('Agent 预设', 'Agent preset')}</DropdownMenuLabel><DropdownMenuRadioGroup value={presetId} onValueChange={value => { preferences.preset = value; setPreset(value); setSelection(undefined); setOpenSkill(''); }}><DropdownMenuRadioItem value="all">{t('全部预设', 'All presets')}</DropdownMenuRadioItem>{presetChoices.map(item => <DropdownMenuRadioItem key={item.id} value={item.id}>{presetText(item, t).name}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></>}
+              {!!presetChoices.length && <><DropdownMenuSeparator /><DropdownMenuLabel>{t('智能体预设', 'Agent preset')}</DropdownMenuLabel><DropdownMenuRadioGroup value={presetId} onValueChange={value => { preferences.preset = value; setPreset(value); setSelection(undefined); setOpenSkill(''); }}><DropdownMenuRadioItem value="all">{t('全部预设', 'All presets')}</DropdownMenuRadioItem>{presetChoices.map(item => <DropdownMenuRadioItem key={item.id} value={item.id}>{presetText(item, t).name}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></>}
               {filterCount > 0 && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={clearFilters}>{t('清除筛选', 'Clear filters')}</DropdownMenuItem></>}
             </DropdownMenuContent>
           </DropdownMenu>
           <InventoryToolbarRefresh label={t('刷新', 'Refresh')} busy={!!state?.refreshing || checkingContext} disabled={checkingContext} onClick={() => void refreshContext()} />
         </div>
         <div className="toolbar-actions ml-auto flex shrink-0 items-center gap-2">
-          <UpdateCheckFailures key={context+sourceFilter} failures={failedChecks} disabled={busy || checkingContext || checkingUpdates || !!state?.refreshing} zh={t('zh', 'en') === 'zh'} retry={ids => void checkUpdates(ids)} />
           <InventoryToolbarCheckUpdates label={t('检查更新', 'Check updates')} disabledReason={bySource && !updateable.length ? t('此来源下没有可检查更新的技能', 'No skills from this source support update checks') : undefined} scope={bySource ? activeSource?.label : undefined} checking={checkingUpdates} disabled={busy || checkingContext || checkingUpdates || !!state?.refreshing || !updateable.length} onClick={() => void checkUpdates()} />
           {(selecting || eligible.length > 0) && <InventoryToolbarBatchSelect buttonRef={bulkTrigger} label={t('批量选择', 'Select multiple')} cancelLabel={t('取消选择', 'Cancel selection')} selecting={selecting} disabled={busy || (!selecting && !eligible.length)} onClick={() => { setSelection(selecting ? undefined : { context, ids: [] }); setOpenSkill(''); }} />}
           <Button size="sm" disabled={!anyTarget} onClick={add}><PackagePlusIcon data-icon="inline-start" />{t('安装技能', 'Add skills')}</Button>
         </div>
       </InventoryToolbar>}
+      {enabled && <UpdateQuickFilters counts={quick.counts} active={quick.active} zh={t('zh', 'en') === 'zh'}
+        disabled={busy || checkingContext || !!state?.refreshing} onChange={value => changeFilters({ update: value })}>
+          <UpdateCheckFailures key={context+sourceFilter} failures={failedChecks} disabled={busy || checkingContext || checkingUpdates || !!state?.refreshing} zh={t('zh', 'en') === 'zh'} retry={ids => void checkUpdates(ids)} />
+      </UpdateQuickFilters>}
       {selecting && <BulkSelectionBar framed count={chosen.length} disabled={busy || !eligible.length} zh={t('zh', 'en') === 'zh'} onSelectAll={() => selectVisible()} onInvert={() => selectVisible(true)}>{policyControls}<Button variant="outline" size="sm" disabled={busy || !batchUpdateable.length} onClick={event => { rememberTrigger(event.currentTarget); setBatchUpdateResult(undefined); setBatchUpdate({ items: batchUpdateable, destination }); }}><CircleArrowUpIcon data-icon="inline-start" />{t('更新', 'Update')}</Button><Button variant="destructive" size="sm" disabled={busy || !uninstallable.length || exceedsRemovalLimit} onClick={event => void reviewRemoval(chosen, event.currentTarget)}><Trash2Icon data-icon="inline-start" />{t('卸载', 'Uninstall')}</Button></BulkSelectionBar>}
       {exceedsRemovalLimit && <p role="status" className="text-sm text-muted-foreground">{t(`每次最多卸载 ${batchLimit} 项。请减少选择。`, `Select at most ${batchLimit} skills to uninstall at once.`)}</p>}
       {exceedsPolicyLimit && <p role="status" className="text-sm text-muted-foreground">{t(`每次最多为 ${policyLimit} 个技能修改启用状态或调用方式。`, `Change enablement or invocation for at most ${policyLimit} skills at once.`)}</p>}
@@ -638,9 +644,9 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
           {partial && <Alert><AlertDescription>{directoryState.failed.length ? t(`以下预设的技能目录未能完整读取：${presetNames(directoryState.failed)}。请检查目录设置后刷新。`, `Skill directories could not be fully read for ${presetNames(directoryState.failed)}. Check their directory settings and refresh.`) : state.data?.managedPartial ? t('共享技能目录未能完整读取，请刷新重试。', 'The shared skill directory could not be fully read. Refresh to retry.') : t('部分技能文件无法读取，请刷新重试。', 'Some skill files could not be read. Refresh to retry.')}</AlertDescription></Alert>}
           {!visible.length ? <InventoryEmpty kind={state.data?.ownership === 'error' ? 'failed' : partial ? 'failed' : filtered ? 'filtered' : 'managed'} zh={t('zh', 'en') === 'zh'} disabled={state.refreshing || (!filtered && !anyTarget)} onRetry={refresh} onClear={clearFilters} onAdd={add} />
             : <div ref={cardGrid} className="skill-grid grid gap-3" data-dsh-inventory-grid>{cardItems.map(item => <InventoryCard key={item.id} onOpen={selecting && !selectable(item) ? undefined : () => selecting ? toggleSkill(item.id) : showCard(item)}>
-              <InventoryCardHeader control={skillSwitch(item)} selection={selecting && <Checkbox aria-label={t(`选择 ${item.name}`, `Select ${item.name}`)} disabled={busy || !selectable(item)} checked={chosen.includes(item)} onCheckedChange={() => toggleSkill(item.id)} />}
+              <InventoryCardHeader control={<>{!selecting && <UpdateCardStatus entry={checked(item)} zh={t('zh', 'en') === 'zh'} />}{skillSwitch(item)}</>} selection={selecting && <Checkbox aria-label={t(`选择 ${item.name}`, `Select ${item.name}`)} disabled={busy || !selectable(item)} checked={chosen.includes(item)} onCheckedChange={() => toggleSkill(item.id)} />}
                 heading={selecting ? <span className="block max-w-full truncate">{item.name}</span> : <button type="button" ref={element => { if (element) cardButtons.current.set(item.id, element); else cardButtons.current.delete(item.id); }} className="block max-w-full truncate text-left" onClick={() => showCard(item)}>{item.name}</button>}
-                information={!selecting && (item.shadowed || checked(item)?.localState === 'modified') && <Hint text={[item.shadowed && t('存在优先级更高的同名技能。', 'A higher-priority skill has the same name.'), checked(item)?.localState === 'modified' && t('本地已修改', 'Locally modified')].filter(Boolean).join(' · ')}><button type="button" className={buttonVariants({ variant: 'ghost', size: 'icon-xs' })} aria-label={t(`查看 ${item.name} 的技能信息`, `View skill information for ${item.name}`)} onClick={() => showCard(item)}><InfoIcon aria-hidden="true" /></button></Hint>}
+                information={!selecting && item.shadowed && <Hint text={t('存在优先级更高的同名技能。', 'A higher-priority skill has the same name.')}><button type="button" className={buttonVariants({ variant: 'ghost', size: 'icon-xs' })} aria-label={t(`查看 ${item.name} 的技能信息`, `View skill information for ${item.name}`)} onClick={() => showCard(item)}><InfoIcon aria-hidden="true" /></button></Hint>}
                 description={<OverflowText className="min-h-10 line-clamp-2 leading-5" text={item.description} />} />
               <InventoryCardFooter metadata={<span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"><FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0" /><span className="truncate">{inventorySource(item, skillLifecycle(item), t)}</span></span>}>{skillActions(item)}</InventoryCardFooter>
             </InventoryCard>)}</div>}

@@ -677,8 +677,29 @@ test("update sources merge public GitHub aliases and keep exact Git hosts, ports
   assert.equal(compareCommits(web, web.commit), null);
 });
 
+test("update shortcuts count matching cards independently and keep missing sources distinct from failed checks", async () => {
+  const { filterUpdateResults } = await import("./skill-updates.ts");
+  const checks = new Map<string, Pick<import("./upstream.ts").UpdateStatus, "status" | "localState">>([
+    ["changed", { status: "available", localState: "modified" }],
+    ["failed", { status: "unknown", localState: "unverified" }],
+    ["missing", { status: "removed", localState: "modified" }],
+    ["current", { status: "current" }],
+  ]);
+  const cards = [...checks.keys(), "unchecked"];
+  const select = (value: string) => filterUpdateResults(cards, name => checks.get(name), value);
+  assert.deepEqual(select("all").counts, { all: 5, available: 1, modified: 2, issues: 2 });
+  assert.deepEqual(select("available").rows, ["changed"]);
+  assert.deepEqual(select("modified").rows, ["changed", "missing"]);
+  assert.deepEqual(select("issues").rows, ["failed", "missing"]);
+  checks.set("failed", { status: "current" });
+  assert.deepEqual(select("issues").rows, ["missing"]);
+  checks.delete("missing");
+  assert.equal(select("issues").active, "all");
+  assert.deepEqual(select("issues").rows, cards);
+});
+
 test("source checks replace only requested results and bind updates to the chosen installation paths", async () => {
-  const { desktopUpdateChecks, matchesUpdate, mergeUpdateChecks, selectedUpdates, retainUpdateChecks, updateCheckScope } = await import("./skill-updates.ts");
+  const { desktopUpdateChecks, matchesUpdate, mergeUpdateChecks, selectedUpdates, retainUpdateChecks, updateCheckScope, updateCheckSummary } = await import("./skill-updates.ts");
   const updateOrigin = { id: "first", address: "https://one.invalid/team/repo.git", kind: "git" };
   const shared = { ...inventory.skills[0], cliManaged: true, updateable: true, updateOrigin };
   const copy = { ...shared, path: "/other/review" };
@@ -690,6 +711,12 @@ test("source checks replace only requested results and bind updates to the chose
   const other = { ...peer, name: elsewhere.skill, agents: ["pi"], updateOrigin: { ...updateOrigin, id: "other" } };
   const rows = [{ ...shared, agents: ["codex"] }, { ...copy, agents: ["codex"] }, other];
   const sync = { ...rows[0], name: "synced", cliManaged: false, updateOrigin: null, sourceType: "local-sync" };
+  const untracked = { ...rows[0], name: "untracked", updateable: false, updateOrigin: null };
+  const native = { ...untracked, name: "builtin", cliManaged: false };
+  const all = updateCheckScope([...rows, sync, untracked, native], null, false);
+  assert.deepEqual(all.skills, [shared.name, "elsewhere", "synced"]);
+  assert.equal(updateCheckSummary([{ status: "current" }, { status: "unknown" }], true).failed, true);
+  assert.deepEqual(updateCheckScope([untracked, native], null, false).skills, []);
   const agent = updateCheckScope([...rows, sync], "codex", false);
   assert.deepEqual(agent.skills, [shared.name, "synced"]);
   assert.deepEqual(desktopUpdateChecks(previous, [record], agent.installations, agent.skills), [elsewhere, record]);
