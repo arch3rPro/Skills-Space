@@ -514,8 +514,8 @@ button.workshop-step:hover, button.workshop-step[aria-expanded="true"] { color: 
 .desktop-titlebar[data-sidebar-state="collapsed"][data-controls-hidden="true"] { width: var(--sidebar-width-icon); }
 .desktop-titlebar[data-sidebar-state="collapsed"][data-controls-hidden="true"] .desktop-sidebar-toggle { left: 50%; transform: translateX(-50%); }
 
-/* Pi configuration saves retain action positions and appearance while input is locked. */
-.skill-grid[data-pi-config-pending="true"] [data-preserve-appearance="true"]:disabled { opacity: 1; }
+/* Temporary write locks must not dim otherwise available controls across the grid. */
+.skill-grid[aria-busy="true"] [data-preserve-appearance="true"]:disabled { opacity: 1; }
 
 /* Keep semantic cursor variants (disabled, text and drag) above the ordinary pointer utility. */
 @layer utilities {

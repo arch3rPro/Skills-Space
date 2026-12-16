@@ -316,7 +316,6 @@ function App() {
   const [error, setError] = useFeedbackError(preferences.language !== "en");
   const [busy, setBusyState] = useState(false);
   const setBusy=useCallback((value:boolean)=>{if(value)invalidateInventory();setBusyState(value);},[]);
-  const [piConfigPending, setPiConfigPending] = useState(false);
   const [loading, setLoading] = useState(false);
   const [projectChecking, setProjectChecking] = useState(false);
   const projectRequest = useRef(0);
@@ -704,7 +703,7 @@ function App() {
     const skills = piActionSkills(piBatchSkills,action);
     if (!skills.length || busy) return;
     const invocation = action === "auto" || action === "manual";
-    setBusy(true); setPiConfigPending(true); setError("");
+    setBusy(true); setError("");
     try {
       if (!piSettings) throw new Error(t("请刷新技能列表", "Refresh the skill list."));
       const files=skills.flatMap(skill=>skill.piState?[{file:skill.piState.file,revision:skill.piState.documentRevision}]:[]);
@@ -714,7 +713,7 @@ function App() {
       applyPiState(snapshot);
       notifySuccess(t(`已完成 ${files.length} 项`, `${files.length} completed.`));
     } catch(reason) { await reconcilePiState(); setError(String(reason),invocation?t("调用方式未保存，请重新选择调用方式。","Invocation was not saved. Choose the mode again."):t("启用状态未保存，请重新选择启用或停用。","Enablement was not saved. Choose Enable or Disable again.")); }
-    finally { setBusy(false); setPiConfigPending(false); }
+    finally { setBusy(false); }
   }
 
   function applyPiState(snapshot: PiSettings) {
@@ -735,12 +734,12 @@ function App() {
   }
   async function changePiInvocation(skill: InstalledSkill, manualOnly: boolean, mode?: "default"|"recover") {
     if (!piSettings || !canSetPiInvocation(skill) || !skill.piState || busy) return;
-    setBusy(true); setPiConfigPending(true); setError("");
+    setBusy(true); setError("");
     try {
       applyPiState(await invoke<PiSettings>(skill.piState.managed?"upstream_pi_visibility":"upstream_pi_invocation", {request:{target,file:skill.piState.file,revision:skill.piState.documentRevision,dependencies:piSettings.dependencies,...(skill.piState.managed?{manualOnly:mode==="default"?null:manualOnly}:{mode:mode??(manualOnly?"manual":"auto")})}}));
       notifySuccess(t("已保存", "Saved."));
     } catch(reason) { await reconcilePiState(); setError(String(reason),t("调用方式未保存，请重新选择调用方式。","Invocation was not saved. Choose the mode again.")); }
-    finally { setBusy(false); setPiConfigPending(false); }
+    finally { setBusy(false); }
   }
   async function openPiSkillPackage(skill: InstalledSkill) {
     const state = skill.piState;
@@ -794,10 +793,10 @@ function App() {
   }
   async function togglePiSkill(skill: InstalledSkill, enabled: boolean) {
     if (!piSettings || !canAgentSkillAction(skill,activeSkillAgent,"pi-toggle") || !skill.piState || busy) return;
-    setBusy(true); setPiConfigPending(true); setError("");
+    setBusy(true); setError("");
     try { applyPiState(await invoke<PiSettings>("upstream_pi_toggle", { request: { target, file: skill.piState.file, dependencies: piSettings.dependencies, enabled } })); notifySuccess(enabled ? t("已启用", "Enabled.") : t("已停用", "Disabled.")); }
     catch (reason) { await reconcilePiState(); setError(String(reason),t("启用状态未保存，请重新切换技能开关。","Enablement was not saved. Toggle the skill switch again.")); }
-    finally { setBusy(false); setPiConfigPending(false); }
+    finally { setBusy(false); }
   }
 
   useEffect(() => {
@@ -1322,6 +1321,9 @@ function App() {
       : review ? copyNotice(review, zh) : duplicateReview.failed ? t("未能比对副本，可在详情中重试。", "Could not compare copies. Retry in details.") : null;
     const cardAgentState = skillAgentState(skill,activeSkillAgent);
     const cardHermesState = cardAgentState.hermes;
+    const canToggleCodex = !!codex.snapshot && !codex.snapshot.unavailableReason && !!cardAgentState.codex?.canToggle;
+    const canToggleHermes = !!hermesSettings && !!cardHermesState?.canToggle;
+    const canTogglePi = !!piSettings && !!skill.piState?.canToggle;
     const dshNotice = cardAgentState.dsh ? dshSkillNotice(cardAgentState.dsh,zh) : null;
     const notes = [
       builtIn ? null : duplicateNotice,
@@ -1338,12 +1340,12 @@ function App() {
         if (bulkSelectionMode) { if (!busy && selectable) setSelected(previous => toggle(previous, selectionKey)); return; }
       }}
       onKeyDown={bulkSelectionMode ? event => { if (event.target !== event.currentTarget || event.key !== " " && event.key !== "Enter") return; event.preventDefault(); if (!event.repeat && !busy && selectable) setSelected(previous => toggle(previous, selectionKey)); } : undefined}>
-      <InventoryCardHeader inert={bulkSelectionMode} selection={bulkSelectionMode && <Checkbox className="size-3.5 shrink-0" aria-label={`${t("选择", "Select")} ${displayName}`} disabled={busy || !selectable} checked={checked} />} heading={<button type="button" className="flex w-full min-w-0 cursor-pointer items-center gap-2 text-left" aria-label={`${t("查看技能", "View skill")} ${displayName}`} onClick={() => void cardActions.current.openDetail(skill)}>{codexNative && native && <CodexSkillIcon src={skill.codexState?.icon} fallback={<PackageIcon className="size-4 shrink-0" aria-hidden="true"/>}/>}<OverflowText className="block min-w-0 truncate" text={displayName} /></button>} information={notes.length > 0 && <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="shrink-0 text-primary hover:text-primary" aria-label={`${t("查看技能信息", "View skill information")} ${displayName}`} onClick={() => void cardActions.current.openDetail(skill)}><InfoIcon aria-hidden="true" /></Button></TooltipTrigger><TooltipContent tone="surface" className="whitespace-pre-line">{[...new Set(notes)].join("\n")}</TooltipContent></Tooltip>} control={<>{page === "installed" && skill.updateable && <UpdateCardStatus entry={update} zh={zh} onViewDiff={!bulkSelectionMode && (skill.cliManaged || skill.sourceType === "local-sync") ? () => void cardActions.current.openDetail(skill, true) : undefined} />}{cardAgentState.dsh&&<DshPolicySwitch state={cardAgentState.dsh} name={displayName} project={target.scope==='project'} disabled={busy} zh={zh} onChange={action=>void cardActions.current.changeDshPolicy([skill],action)}/>} {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!cardHermesState.canToggle?0:undefined}><Switch checked={cardHermesState.enabled} disabled={busy||!hermesSettings||!cardHermesState.canToggle} aria-label={`${cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")} ${displayName}`} onCheckedChange={enabled=>cardActions.current.changeHermes(skill,"toggle",enabled)}/></span></TooltipTrigger><TooltipContent>{cardHermesState.canToggle?(cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
-        {cardAgentState.codex && cardAgentState.codex.enabled !== null && <Hint stable text={codexSkillToggleHint(cardAgentState.codex,codex.snapshot?.plugins??[],zh)} disabled={busy||!codex.snapshot||!!codex.snapshot.unavailableReason||!cardAgentState.codex.canToggle}><Switch checked={cardAgentState.codex.enabled===true} disabled={busy||!codex.snapshot||!!codex.snapshot.unavailableReason||!cardAgentState.codex.canToggle} aria-label={`${t("启用技能","Enable skill")} ${displayName}`} onCheckedChange={enabled=>cardActions.current.toggleCodex([skill],enabled)}/></Hint>}
-        {activeSkillAgent === "pi" && skill.piState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!skill.piState.canToggle?0:undefined}><Switch checked={skill.piState.enabled} disabled={busy || !piSettings || !skill.piState.canToggle} aria-label={`${skill.piState.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")} ${displayName}`} onCheckedChange={enabled => void cardActions.current.togglePiSkill(skill, enabled)} /></span></TooltipTrigger><TooltipContent>{piStateReason(skill.piState, zh)}</TooltipContent></Tooltip>}</>} description={<button type="button" className="block w-full min-w-0 cursor-pointer whitespace-normal text-left" onClick={() => void cardActions.current.openDetail(skill)} aria-label={`${t("查看技能", "View skill")} ${displayName}`}><OverflowText className="min-h-10 line-clamp-2 leading-5" text={skill.description || t("暂无描述", "No description")} /></button>} />
+      <InventoryCardHeader inert={bulkSelectionMode} selection={bulkSelectionMode && <Checkbox className="size-3.5 shrink-0" aria-label={`${t("选择", "Select")} ${displayName}`} disabled={busy || !selectable} checked={checked} />} heading={<button type="button" className="flex w-full min-w-0 cursor-pointer items-center gap-2 text-left" aria-label={`${t("查看技能", "View skill")} ${displayName}`} onClick={() => void cardActions.current.openDetail(skill)}>{codexNative && native && <CodexSkillIcon src={skill.codexState?.icon} fallback={<PackageIcon className="size-4 shrink-0" aria-hidden="true"/>}/>}<OverflowText className="block min-w-0 truncate" text={displayName} /></button>} information={notes.length > 0 && <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="shrink-0 text-primary hover:text-primary" aria-label={`${t("查看技能信息", "View skill information")} ${displayName}`} onClick={() => void cardActions.current.openDetail(skill)}><InfoIcon aria-hidden="true" /></Button></TooltipTrigger><TooltipContent tone="surface" className="whitespace-pre-line">{[...new Set(notes)].join("\n")}</TooltipContent></Tooltip>} control={<>{page === "installed" && skill.updateable && <UpdateCardStatus entry={update} zh={zh} onViewDiff={!bulkSelectionMode && (skill.cliManaged || skill.sourceType === "local-sync") ? () => void cardActions.current.openDetail(skill, true) : undefined} />}{cardAgentState.dsh&&<DshPolicySwitch state={cardAgentState.dsh} name={displayName} project={target.scope==='project'} disabled={busy} zh={zh} onChange={action=>void cardActions.current.changeDshPolicy([skill],action)}/>} {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!cardHermesState.canToggle?0:undefined}><Switch data-preserve-appearance={canToggleHermes} checked={cardHermesState.enabled} disabled={busy || !canToggleHermes} aria-label={`${cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")} ${displayName}`} onCheckedChange={enabled=>cardActions.current.changeHermes(skill,"toggle",enabled)}/></span></TooltipTrigger><TooltipContent>{cardHermesState.canToggle?(cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
+        {cardAgentState.codex && cardAgentState.codex.enabled !== null && <Hint stable text={codexSkillToggleHint(cardAgentState.codex,codex.snapshot?.plugins??[],zh)} disabled={busy || !canToggleCodex}><Switch data-preserve-appearance={canToggleCodex} checked={cardAgentState.codex.enabled===true} disabled={busy || !canToggleCodex} aria-label={`${t("启用技能","Enable skill")} ${displayName}`} onCheckedChange={enabled=>cardActions.current.toggleCodex([skill],enabled)}/></Hint>}
+        {activeSkillAgent === "pi" && skill.piState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!skill.piState.canToggle?0:undefined}><Switch data-preserve-appearance={canTogglePi} checked={skill.piState.enabled} disabled={busy || !canTogglePi} aria-label={`${skill.piState.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")} ${displayName}`} onCheckedChange={enabled => void cardActions.current.togglePiSkill(skill, enabled)} /></span></TooltipTrigger><TooltipContent>{piStateReason(skill.piState, zh)}</TooltipContent></Tooltip>}</>} description={<button type="button" className="block w-full min-w-0 cursor-pointer whitespace-normal text-left" onClick={() => void cardActions.current.openDetail(skill)} aria-label={`${t("查看技能", "View skill")} ${displayName}`}><OverflowText className="min-h-10 line-clamp-2 leading-5" text={skill.description || t("暂无描述", "No description")} /></button>} />
       <InventoryCardFooter inert={bulkSelectionMode} metadata={<span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">{builtIn ? <PackageIcon aria-hidden="true" className="size-3.5 shrink-0" /> : dshNativeBatch&&native?<FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0"/>:<SourceIcon skill={skill} agent={activeSkillAgent??undefined} />}<span className="truncate">{sourceLabel}</span></span>}>
-          {(builtIn ? builtin.checks.some(item => item.id === builtIn.id && item.candidate) : update?.status === "available" && updateable) && <Hint stable text={t("可更新", "Update available")} disabled={busy || !!builtIn && builtinActionBusy}><Button size="icon-sm" variant="ghost" disabled={busy || !!builtIn && builtinActionBusy} aria-label={`${t("更新", "Update")} ${displayName}`} onClick={() => builtIn ? cardActions.current.reviewBuiltin(builtIn.id) : void cardActions.current.prepare("update", [skill.name], [], undefined, [skill])}><CircleArrowUpIcon aria-hidden="true" className="text-skill-update" /></Button></Hint>}
-          {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="inline-flex" tabIndex={!cardHermesState.canPreload?0:undefined}><Button variant="ghost" size="icon-sm" data-preserve-appearance={cardHermesState.canPreload} disabled={busy||!hermesSettings||!cardHermesState.canPreload} aria-pressed={cardHermesState.autoLoad} aria-label={`${cardHermesState.autoLoad?t("会话预加载","Session preload"):t("按需加载","Load on demand")} ${displayName}`} onClick={()=>cardActions.current.changeHermes(skill,"preload",!cardHermesState.autoLoad)}>{cardHermesState.autoLoad?<ZapIcon aria-hidden="true"/>:<ClockIcon aria-hidden="true"/>}</Button></span></TooltipTrigger><TooltipContent tone="surface">{cardHermesState.canPreload?(cardHermesState.autoLoad?t("会话预加载","Session preload"):t("按需加载","Load on demand")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
+          {(builtIn ? builtin.checks.some(item => item.id === builtIn.id && item.candidate) : update?.status === "available" && updateable) && <Hint stable text={t("可更新", "Update available")} disabled={busy || !!builtIn && builtinActionBusy}><Button size="icon-sm" variant="ghost" data-preserve-appearance={!builtIn} disabled={busy || !!builtIn && builtinActionBusy} aria-label={`${t("更新", "Update")} ${displayName}`} onClick={() => builtIn ? cardActions.current.reviewBuiltin(builtIn.id) : void cardActions.current.prepare("update", [skill.name], [], undefined, [skill])}><CircleArrowUpIcon aria-hidden="true" className="text-skill-update" /></Button></Hint>}
+          {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="inline-flex" tabIndex={!cardHermesState.canPreload?0:undefined}><Button variant="ghost" size="icon-sm" data-preserve-appearance={!!hermesSettings && cardHermesState.canPreload} disabled={busy||!hermesSettings||!cardHermesState.canPreload} aria-pressed={cardHermesState.autoLoad} aria-label={`${cardHermesState.autoLoad?t("会话预加载","Session preload"):t("按需加载","Load on demand")} ${displayName}`} onClick={()=>cardActions.current.changeHermes(skill,"preload",!cardHermesState.autoLoad)}>{cardHermesState.autoLoad?<ZapIcon aria-hidden="true"/>:<ClockIcon aria-hidden="true"/>}</Button></span></TooltipTrigger><TooltipContent tone="surface">{cardHermesState.canPreload?(cardHermesState.autoLoad?t("会话预加载","Session preload"):t("按需加载","Load on demand")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
           {activeSkillAgent === "pi" && skill.piState && <PiInvocationToggle state={skill.piState} disabled={busy || !piSettings} readOnly={!canSetPiInvocation(skill)} zh={zh} onChange={manualOnly=>void cardActions.current.changePiInvocation(skill,manualOnly)} />}
           {cardAgentState.codex&&<SkillInvocationStatus automatic={cardAgentState.codex.allowImplicitInvocation} zh={zh}/>}
           {cardAgentState.dsh&&<DshPolicyChannels state={cardAgentState.dsh} name={displayName} project={target.scope==='project'} disabled={busy} zh={zh} onChange={action=>void cardActions.current.changeDshPolicy([skill],action)}/>}
@@ -1358,7 +1360,7 @@ function App() {
     hermesSettings, inventory, isVisible, nativeSourceSkills, page, piSettings, t, target.scope, updatesBySkill, zh]);
 
   function skillCards() {
-    return <div className="skill-grid grid auto-rows-fr gap-4" data-inventory-grid data-pi-config-pending={piConfigPending}>
+    return <div className="skill-grid grid auto-rows-fr gap-4" data-inventory-grid aria-busy={busy && !!activeSkillAgent}>
       {cardRows.map(skill => <SkillInventoryCard key={`${skill.name}:${skill.path}`} skill={skill} checked={selectedSet.has(skill.path)} render={renderSkillCard} />)}
     </div>;
   }
