@@ -8,5 +8,5 @@ export function DshDirectoryEmpty({ status, zh }: { status: "none" | "unknown"; 
 
 export function DshPresetEmpty({ zh }: { zh: boolean }) {
   const t = (cn: string, en: string) => zh ? cn : en;
-  return <Empty><EmptyHeader><EmptyMedia variant="icon"><LayersIcon aria-hidden="true"/></EmptyMedia><EmptyTitle>{t('未找到 Agent 预设','No Agent presets found')}</EmptyTitle><EmptyDescription>{t('当前配置中没有可读取的预设声明，可打开配置文件查看。','No readable preset declarations were found in this configuration. Open the configuration file to inspect it.')}</EmptyDescription></EmptyHeader></Empty>;
+  return <Empty><EmptyHeader><EmptyMedia variant="icon"><LayersIcon aria-hidden="true"/></EmptyMedia><EmptyTitle>{t('未找到智能体预设','No Agent presets found')}</EmptyTitle><EmptyDescription>{t('当前配置中没有可读取的预设声明，可打开配置文件查看。','No readable preset declarations were found in this configuration. Open the configuration file to inspect it.')}</EmptyDescription></EmptyHeader></Empty>;
 }

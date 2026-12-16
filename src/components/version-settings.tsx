@@ -48,7 +48,7 @@ export function VersionSettings({zh,disabled}:{zh:boolean;disabled:boolean}) {
   },[]);
   async function openExternal(url:string) {
     try { await openUrl(url); }
-    catch(reason) { const current=language.current;notifyError(String(reason),current,undefined,current?"链接无法打开，请重试。":"Could not open the link. Try again."); }
+    catch(reason) { const current=language.current;notifyError(String(reason),current,undefined,current?"无法打开链接。":"Could not open the link. Try again."); }
   }
   async function check() {
     if(checking||disabled)return;
@@ -89,7 +89,7 @@ export function VersionSettings({zh,disabled}:{zh:boolean;disabled:boolean}) {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 font-medium"><span>Skills Space</span>{loading?<VersionValue value={null} state="loading" zh={zh}/>:<span>{app&&`v${app.current}`}</span>}</div>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span>{t("集中管理 AI Agent 的技能","Manage skills across AI Agents")}</span>
+              <span>{t("集中管理智能体的技能","Manage skills across AI Agents")}</span>
               {cli&&<span>skills CLI v{cli.current}</span>}
             </div>
           </div>
@@ -111,17 +111,17 @@ export function VersionSettings({zh,disabled}:{zh:boolean;disabled:boolean}) {
           <h3 className="font-medium">{t("快速上手","Quick start")}</h3>
           <ol className="list-decimal pl-5 text-sm leading-relaxed text-muted-foreground">
             <li>{t("打开技能商店，或点击「安装技能」选择 Git 仓库、本地目录或下载链接。","Browse the Skill Store, or choose Install skills to use a Git repository, local folder or download URL.")}</li>
-            <li>{t("检查来源，选择技能、目标 Agent 和安装范围，确认安装。","Review the source, select skills, target Agents and scope, then confirm installation.")}</li>
-            <li>{t("在技能空间或对应 Agent 页面查看和管理已安装的技能。","View and manage installed skills in Skill Space or the Agent’s page.")}</li>
+            <li>{t("检查来源，选择技能、目标智能体和安装范围，确认安装。","Review the source, select skills, target Agents and scope, then confirm installation.")}</li>
+            <li>{t("在技能空间或对应智能体页面查看和管理已安装的技能。","View and manage installed skills in Skill Space or the Agent’s page.")}</li>
           </ol>
         </section>
         {[
-          [t("技能空间","Skill Space"),t("集中查看由应用管理的技能，检查更新、查看本地差异，并将技能同步到其他 Agent 或项目。","View app-managed skills, check updates and local changes, and sync skills to other Agents or projects.")],
+          [t("技能空间","Skill Space"),t("集中查看由应用管理的技能，检查更新、查看本地差异，并将技能同步到其他智能体或项目。","View app-managed skills, check updates and local changes, and sync skills to other Agents or projects.")],
           [t("技能商店","Skill Store"),t("浏览榜单或搜索技能，打开卡片查看介绍、安装说明和源码，再选择安装。","Browse rankings or search for skills. Open a card to read its introduction, installation instructions and source before installing.")],
-          [t("全局与项目","Global and projects"),t("全局管理用户范围的技能；添加并选择项目后，管理该项目的技能与 Agent 配置。","Use Global for user-wide skills. Add and select a project to manage that project’s skills and Agent configuration.")],
-          [t("Agent 原生技能","Agent-native skills"),t("查看 Agent 实际目录中的技能。根据 Agent 提供的能力，管理启用状态、自动选择、手动调用或预加载。","View skills in an Agent’s directories. Manage enabled state, automatic selection, manual invocation or preloading where supported by that Agent.")],
+          [t("全局与项目","Global and projects"),t("全局管理用户范围的技能；添加并选择项目后，管理该项目的技能与智能体配置。","Use Global for user-wide skills. Add and select a project to manage that project’s skills and Agent configuration.")],
+          [t("智能体原生技能","Agent-native skills"),t("查看智能体实际目录中的技能。根据智能体提供的能力，管理启用状态、自动选择、手动调用或预加载。","View skills in an Agent’s directories. Manage enabled state, automatic selection, manual invocation or preloading where supported by that Agent.")],
           [t("更新与卸载","Updates and removal"),t("检查更新后核对变更与本地修改，再确认更新。卸载前查看共享影响，选择需要移除的安装位置。","Review available updates and local changes before confirming. When removing a skill, review shared usage and select the installation locations to remove.")],
-          [t("设置","Settings"),t("调整外观、语言和 Node 运行环境，在智能体设置中管理 Agent 的技能目录及相关配置。","Adjust appearance, language and the Node runtime. Use Agent settings to manage skill directories and related configuration.")],
+          [t("设置","Settings"),t("调整外观、语言和 Node 运行环境，在智能体设置中管理智能体的技能目录及相关配置。","Adjust appearance, language and the Node runtime. Use Agent settings to manage skill directories and related configuration.")],
         ].map(([title,description])=><Card key={title} size="sm"><CardHeader><CardTitle>{title}</CardTitle><CardDescription>{description}</CardDescription></CardHeader></Card>)}
       </div>
     </Modal>

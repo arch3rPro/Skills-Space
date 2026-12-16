@@ -45,7 +45,7 @@ export function CreateSkill({ targets, close, create, restoreFocus, t }: {
       const code = error instanceof Error ? error.message : "";
       setError(code === "occupied" ? t("目录已存在。请换一个技能名称。", "A directory already exists. Choose another skill name.")
         : code === "creation-directory" ? t("创建目录已变更。关闭并刷新后重试。", "The destination changed. Close the dialog and refresh before trying again.")
-        : code === "creation-unverified" ? t("文件已写入，但无法确认 DSH 能读取。请刷新库存并检查目录。", "A file was written, but DSH discovery could not be verified. Refresh and check the directory.")
+        : code === "creation-unverified" ? t("文件已写入，但无法确认 DSH 能读取。请刷新技能列表并检查目录。", "A file was written, but DSH discovery could not be verified. Refresh and check the directory.")
         : t("未能创建技能。请检查目录权限后重试。", "Could not create the skill. Check directory permissions and try again."));
     } finally { setPending(false); }
   }
@@ -101,7 +101,7 @@ export function RemoveSkills({ items, excluded = [], kind, close, remove, restor
           ? t("共享目录中的技能将卸载，其他目录中的技能将移至废纸篓。", "Skills in shared directories will be uninstalled; skills in other directories will move to Trash.")
           : kind === 'native'
           ? t("以下文件或目录会移至宿主系统的废纸篓。", "The files or directories below will move to the host system Trash.")
-          : t("将从以下共享技能目录卸载所选技能。使用这些目录的 Agent 会受到影响。", "The selected skills will be uninstalled from the shared directories below. Agents using these directories will be affected.")}</AlertDialogDescription>
+          : t("将从以下共享技能目录卸载所选技能。使用这些目录的智能体会受到影响。", "The selected skills will be uninstalled from the shared directories below. Agents using these directories will be affected.")}</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogBody>
         {source && <p className="mb-3 break-all text-xs text-muted-foreground">{t("来源", "Source")} · {displayHomePath(source, home)}</p>}

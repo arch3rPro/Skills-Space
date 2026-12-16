@@ -19,7 +19,7 @@ export function InstallSourceStep({ includeInternal, onIncludeInternal, ...props
         <Checkbox disabled={props.disabled} checked={includeInternal} onCheckedChange={value => onIncludeInternal(value === true)} aria-describedby={id}/>
         {props.zh ? "显示内部技能" : "Show internal skills"}
       </label>
-      <p id={id} className="mt-2 text-xs text-muted-foreground">{props.zh ? "显示安装来源中默认隐藏的内部技能，供选择安装" : "Show internal skills hidden by default in the installation source so you can select them for installation."}</p>
+      <p id={id} className="mt-2 text-xs text-muted-foreground">{props.zh ? "显示来源中默认隐藏的技能。" : "Show internal skills hidden by default in the installation source so you can select them for installation."}</p>
     </details>
   </>;
 }
@@ -35,7 +35,7 @@ export function InstallSelectionStep({ skills, selected, onSelect, disabled, zh,
   fill?: boolean;
 }) {
   return <div className={cn("flex min-w-0 flex-col gap-2", fill && "min-h-0 flex-1")}>
-    {skillFilter && <p className="text-xs text-muted-foreground">{zh ? "来源指定的技能" : "Skill specified by source"} · {skillFilter}</p>}
+    {skillFilter && <p className="text-xs text-muted-foreground">{zh ? "来源中指定的技能" : "Skill specified by source"} · {skillFilter}</p>}
     {!!warnings?.length && <details><summary className="text-sm">{zh ? "预览限制" : "Preview limitations"}</summary><pre className="whitespace-pre-wrap break-words text-xs">{warnings.join("\n")}</pre></details>}
     <BulkSelectionBar count={selected.length} disabled={disabled} zh={zh} onSelectAll={() => onSelect(skills.map(skill => skill.name))}
       onInvert={() => onSelect(skills.filter(skill => !selected.includes(skill.name)).map(skill => skill.name))}/>

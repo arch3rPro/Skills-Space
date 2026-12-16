@@ -46,7 +46,7 @@ export function InstalledSkillEvaluation({identity,title,document,visibleAgents,
     }catch(e){notifyError(String(e),zh);}finally{setPending(false);}
   }
   return <div className="flex flex-col gap-4">
-    <p className="text-sm text-muted-foreground">{t('只读评估当前 SKILL.md；评估记录保存在本机。','Read-only review of the current SKILL.md. Results are saved locally.')}</p>
+    <p className="text-sm text-muted-foreground">{t('评估不会修改技能文件，评估记录保存在本机。','Read-only review of the current SKILL.md. Results are saved locally.')}</p>
     {running&&<Button className="self-start" variant="outline" onClick={()=>onWorkbench(draft.id)}>{t('查看评估对话','View evaluation conversation')}</Button>}
     <WorkshopEvaluation onConversation={()=>onWorkbench(draft.id)} draft={draft} zh={zh} sourceHash={null} legacyReport="" legacyError={false}
       onStart={record=>{

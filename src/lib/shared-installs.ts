@@ -63,12 +63,12 @@ export function copyNotice(review: SharedReview, zh: boolean) {
     case "protected": {
       const item = review.locations.find(location => location.action === "keep");
       switch (item?.reason) {
-        case "builtin": return zh ? "包含 Agent 内置技能，由 Agent 自行更新。" : "Includes a built-in skill updated by its Agent.";
+        case "builtin": return zh ? "包含智能体内置技能，由智能体自行更新。" : "Includes a built-in skill updated by its Agent.";
         case "plugin": return zh ? "包含插件提供的技能，由插件自行更新。" : "Includes a skill managed by a plugin.";
-        case "sync": return zh ? "有副本正在与其他目录同步，整理会中断同步。" : "A copy is already synced with another folder. Merging would break that connection.";
+        case "sync": return zh ? "部分副本正在同步，整理后将中断现有同步。" : "A copy is already synced with another folder. Merging would break that connection.";
         case "eve": return zh ? "Eve 需要使用单独转换过的文件。" : "Eve needs its own converted files.";
         case "identity": return zh ? "无法确认某个目录的位置或由谁管理。" : "Could not verify the location or owner of one installation.";
-        case "managed": return zh ? "有目录由其他工具或 Agent 管理，不能改为符号链接。" : "An installation managed by an Agent or another tool cannot be replaced with a link.";
+        case "managed": return zh ? "有目录由其他工具或智能体管理，不能改为符号链接。" : "An installation managed by an Agent or another tool cannot be replaced with a link.";
         case "path": return zh ? "有副本不在标准安装目录中，无法自动整理。" : "An installation is outside the standard folders that can be replaced.";
         default: return zh ? "共享目录已被占用或无法使用。" : "The shared destination cannot be used safely. Check the folders first.";
       }

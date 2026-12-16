@@ -20,14 +20,14 @@ function inlineText(text:string) {
 function usabilityHeadline(result:EvaluationResult, zh:boolean) {
   if(result.verdict?.trim())return result.verdict;
   const checks=result.actual?.checks;
-  if(!checks?.length)return zh?'实际使用效果还需要试跑确认':'A trial is needed to judge usability';
+  if(!checks?.length)return zh?'实际效果仍需验证':'A trial is needed to judge usability';
   if(checks.some(c=>c.result==='unverified')&&result.issues.some(issue=>issue.nextStep==='retry_example'))
-    return zh?'还没测出它能否完成这项任务':'This trial could not test the full task';
-  if(checks.some(c=>c.result==='fail'))return zh?'这次的答复还不能直接使用':'This answer needs changes before use';
+    return zh?'尚未验证能否完成该任务':'This trial could not test the full task';
+  if(checks.some(c=>c.result==='fail'))return zh?'本次回答未达到使用要求':'This answer needs changes before use';
   if(checks.some(c=>c.result==='unverified'))return checks.some(c=>c.result==='pass')
-    ?(zh?'部分要求已做到，完整效果仍待确认':'Some requirements were met. The full result is unconfirmed.')
-    :(zh?'这次试跑还无法判断是否好用':'This trial was inconclusive');
-  return zh?'这次试跑满足了已检查的要求':'This trial met the requirements checked';
+    ?(zh?'已满足部分要求，其余要求尚待验证':'Some requirements were met. The full result is unconfirmed.')
+    :(zh?'本次测试未能得出明确结论':'This trial was inconclusive');
+  return zh?'本次测试已满足所有已检查的要求':'This trial met the requirements checked';
 }
 
 export function canImproveIssue(record:EvaluationRecord,issue?:EvaluationIssue){
@@ -58,7 +58,7 @@ export function WorkshopEvaluationResult({record,zh,onEvidence,onImprove}:{
       if(check.result!=='pass')notes.push({text:check.evidence,source:'output'});
     }
   }
-  const sources={file:t('技能说明','Skill instructions'),output:t('实际回答','Answer'),input:t('试跑任务','Trial task'),
+  const sources={file:t('技能说明','Skill instructions'),output:t('实际回答','Answer'),input:t('测试任务','Trial task'),
     material:t('所用材料','Materials'),run:t('验证条件','Trial conditions')};
   return <section className="flex min-w-0 flex-col items-stretch gap-3 text-sm leading-6 [overflow-wrap:anywhere]" aria-label={t('评估结果','Evaluation result')}>
     <h3 className="text-base leading-snug font-semibold">{inlineText(headline)}</h3>
@@ -70,15 +70,15 @@ export function WorkshopEvaluationResult({record,zh,onEvidence,onImprove}:{
           <ReportMarkdown text={focus||t('能否完成技能说明里的主要任务。','Whether the skill can complete its stated task.')} zh={zh}/>
         </section>
         <section className="grid min-w-0 gap-1.5">
-          <h4 className="text-sm font-semibold">{t('任务提交','Task submitted')}</h4>
+          <h4 className="text-sm font-semibold">{t('测试任务','Test task')}</h4>
           {input?<ReportMarkdown text={input} zh={zh}/>:<p className="text-muted-foreground">{t('本次只检查了技能说明。','Only the skill instructions were reviewed.')}</p>}
         </section>
         <section className="grid min-w-0 gap-2 border-t border-border/60 pt-3">
-          <h4 className="flex flex-wrap items-baseline gap-2 text-sm font-semibold">{t('技能答复','Skill response')}
+          <h4 className="flex flex-wrap items-baseline gap-2 text-sm font-semibold">{t('技能回答','Skill response')}
             {!record.example?.provided&&(record.example?.actualModel??record.example?.model)&&<span className="text-xs font-normal text-muted-foreground">{(record.example.actualModel??record.example.model)?.label}</span>}
             {record.example?.provided&&<span className="text-xs font-normal text-muted-foreground">{t('由你提供','Provided by you')}</span>}
           </h4>
-          {output?<ReportMarkdown text={output} zh={zh}/>:<p className="text-muted-foreground">{t('本次没有记录技能答复。','No skill response was recorded.')}</p>}
+          {output?<ReportMarkdown text={output} zh={zh}/>:<p className="text-muted-foreground">{t('本次没有记录技能回答。','No skill response was recorded.')}</p>}
         </section>
       </div>
     </WorkshopDisclosure>

@@ -39,7 +39,7 @@ export function WorkshopOptimization({draft,rounds,composer,findings,onContinue,
     </section>:<section className="grid gap-3">
       {history.length===0?<WorkshopActivityEmpty icon={<WandSparklesIcon aria-hidden="true"/>}
         title={t('暂无优化记录','No revisions yet')}
-        description={t('提出想改进的地方，查看修改效果后再决定是否采用。','Describe a change, review the result, and decide whether to adopt it.')}
+        description={t('描述需要改进的地方，对比修改前后的效果，再决定是否采用。','Describe a change, review the result, and decide whether to adopt it.')}
         action={t('开始优化','Start optimization')} onStart={()=>setPromptOpen(true)} disabled={busy}/>
         :<Button className="justify-self-end" variant="outline" disabled={busy} onClick={()=>setPromptOpen(true)}>{t('再次优化','Start another revision')}</Button>}
       {promptOpen&&<Modal compact open layout="prompt" title={t('优化「'+draft.title+'」','Improve '+draft.title)}
@@ -63,13 +63,13 @@ export function AnswerComparison({original,revised,zh}:{original:WorkshopExample
   const result=revised.comparison;
   const a=original.actualModel??original.model,b=revised.actualModel??revised.model;
   return <section className="grid min-w-0 gap-3 text-sm leading-6 [overflow-wrap:anywhere]">
-    <h3 className="text-base font-semibold">{result?.headline??t('两版实际答复已就绪','Both answers are available')}</h3>
+    <h3 className="text-base font-semibold">{result?.headline??t('两个版本的回答已生成','Both answers are available')}</h3>
     {result&&<><p>{result.explanation}</p>
       {[[t('原版','Original'),result.originalQuote],[t('修改版','Revision'),result.revisedQuote]].map(([label,quote])=><blockquote key={label} className="border-s-2 ps-3">
         <span className="me-2 text-xs text-muted-foreground">{label}</span>{quote}</blockquote>)}
-      {result.limitation&&<p><strong>{t('本次比较的局限','Comparison limits')}</strong> · {result.limitation}</p>}</>}
-    {!original.referenceTime&&<p className="text-muted-foreground">{t('原答复没有记录试跑的时间语境。涉及相对日期时，请核对两版回答所指的日期。','The original reference time was not recorded. Check relative dates in both answers.')}</p>}
-    {a&&b&&(a.id!==b.id||a.provider!==b.provider)&&<p>{t('两次试跑使用了不同模型。','The trials used different models.')}</p>}
+      {result.limitation&&<p><strong>{t('对比说明','Comparison limits')}</strong> · {result.limitation}</p>}</>}
+    {!original.referenceTime&&<p className="text-muted-foreground">{t('原版未记录测试时的日期。如果回答中包含「今天」「明天」等表述，请核对实际日期。','The original reference time was not recorded. Check relative dates in both answers.')}</p>}
+    {a&&b&&(a.id!==b.id||a.provider!==b.provider)&&<p>{t('两次试用的模型不同。','The trials used different models.')}</p>}
     <WorkshopDisclosure label={t('查看原输入和两版完整回答','View input and full answers')}><WorkshopExampleAnswers original={original} revised={revised} compare zh={zh}/></WorkshopDisclosure>
   </section>;
 }
@@ -90,8 +90,8 @@ export function RevisionResult({round,decision,busy,onCompare,onRetry,zh}:{round
   const score=round.evaluations?.slice().reverse().find(e=>e.sourceHash===round.candidateHash&&e.result)?.result;
   return <div className="grid min-w-0 gap-3">
     {original&&answer?<AnswerComparison original={original} revised={answer} zh={zh}/>:<section className="grid gap-2">
-      <h3 className="font-semibold">{original?t('尚未取得修改版答复','Revised answer unavailable'):t('规则已修改，实际效果尚未试跑','Rules changed. The outcome has not been tested.')}</h3>
-      {!original&&onCompare&&<WorkshopDisclosure label={t('用一个例子比较','Try both versions')}><Textarea aria-label={t('试跑输入','Trial input')} value={example} onChange={e=>setExample(e.target.value)}/>
+      <h3 className="font-semibold">{original?t('尚未取得修改版回答','Revised answer unavailable'):t('已修改技能规则，尚未验证实际效果。','Rules changed. The outcome has not been tested.')}</h3>
+      {!original&&onCompare&&<WorkshopDisclosure label={t('用一个例子比较','Try both versions')}><Textarea aria-label={t('测试输入','Trial input')} value={example} onChange={e=>setExample(e.target.value)}/>
         <Button size="sm" disabled={busy||!example.trim()} onClick={()=>onCompare(example)}>{t('运行两版','Run both versions')}</Button></WorkshopDisclosure>}
     </section>}
     {onRetry&&original&&(!answer||(!answer.comparison&&round.run?.phase==='failed'))&&<Button variant="outline" size="sm" disabled={busy} onClick={onRetry}>{answer?t('重试比较','Retry comparison'):t('用原输入重试','Retry saved input')}</Button>}

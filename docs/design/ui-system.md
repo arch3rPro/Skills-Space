@@ -93,6 +93,10 @@ These rules supplement the existing theme, inventory, settings and toolbar rules
 
 ## Information hierarchy and copy
 
+中文界面统一使用「智能体」「安装技能」「安装方式」「安装名称」「按来源卸载」和「本地修改」。智能体名称、命令和技术标识保留原文。工坊用「试用」表示运行示例，用「评估」表示分析表现，模型输出称为「回答」。桌面端与 DSH 插件沿用相同术语。
+
+确认框说明会改动哪些文件、影响哪些智能体、哪些内容会保留。结果页与通知要对应用户选择的操作，区分执行失败、结果无法确认和列表刷新失败。错误提示只引导用户执行当前可用的操作。
+
 Detail metadata pairs an icon with the text value and aligns the icons and values across fields. Reuse SkillMetadataField with a 16px Lucide outline icon slot, a 12px gap, and a 20px first line. Center the icon on the first line, even for wrapping values. A DirectoryLink supplies its own folder icon and aligns to the same slot and gap. When the icon and value do not clearly identify the field, expose the field name on hover and keyboard focus using the shared Hint, and provide its accessible label. Show directory paths on one line and truncate overflow with an ellipsis. Use `~` in place of the user's home directory in both the visible path and the full path shown on hover or focus. Directory actions still open the actual path. Reuse DirectoryLink for this behavior.
 
 The production skill details use eight metadata value types. Sizes are at the default root size and scale with the application text preference.

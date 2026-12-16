@@ -20,9 +20,9 @@ export function InstallReview({ source, target, skills, agents, mode, home, zh, 
   const shared = agents.some(agent => agent.sharedDirectory) || (!sync && mode === "symlink" && dedicated);
   const otherReaders = readers.filter(reader => !agents.some(a => a.id === reader.id)).map(a => a.name);
   const inputId = useId();
-  const error = name?.issue === "occupied" ? t("安装名已被占用，请换一个名称。", "This installation name is taken. Choose another name.")
-    : name?.issue === "empty" ? t("请输入安装名。", "Enter an installation name.")
-    : name?.issue === "dsh" ? t("DSH 安装名最多 64 个字符，只能用小写字母和数字，词间可用单个连字符。", "Use up to 64 lowercase letters or digits, with single hyphens between words for DSH.")
+  const error = name?.issue === "occupied" ? t("该名称已被使用，请更换名称。", "This installation name is taken. Choose another name.")
+    : name?.issue === "empty" ? t("请输入安装名称。", "Enter an installation name.")
+    : name?.issue === "dsh" ? t("DSH 安装名称最多 64 个字符，只能用小写字母和数字，词间可用单个连字符。", "Use up to 64 lowercase letters or digits, with single hyphens between words for DSH.")
     : name?.issue === "invalid" ? t("最多 200 个字符，可用小写字母、数字、下划线、点和单个连字符。首尾不能用点或连字符。", "Use up to 200 lowercase letters, digits, underscores, dots or single hyphens. No leading or trailing dots or hyphens.")
     : null;
   const downloads = skills.filter(skill => skill.downloadUrl);
@@ -31,16 +31,16 @@ export function InstallReview({ source, target, skills, agents, mode, home, zh, 
       <div className="flex min-w-0 items-start gap-4 sm:col-span-2"><dt className="shrink-0 text-muted-foreground">{t("安装来源", "Installation source")}</dt><dd className="min-w-0 break-all">{path(source)}</dd></div>
       <div className="flex min-w-0 items-start gap-4"><dt className="shrink-0 text-muted-foreground">{t("安装范围", "Scope")}</dt><dd className="min-w-0 break-all">{target.scope === "global" ? t("全局", "Global") : path(target.projectPath ?? "")}</dd></div>
       <div className="flex min-w-0 items-start gap-4"><dt className="shrink-0 text-muted-foreground">{t("安装方式", "Mode")}</dt><dd>{!sync && shared && !dedicated && !eve ? t("共享目录", "Shared folder") : mode === "copy" ? t("文件复制", "File copies") : t("符号链接", "Symbolic links")}{eve && mode === "symlink" && <span className="mt-1 block text-xs text-muted-foreground">{t("Eve 使用文件复制", "Eve uses file copies")}</span>}</dd></div>
-      {name && <div className="flex min-w-0 items-start gap-4 sm:col-span-2"><dt className="shrink-0 text-muted-foreground">{t("来源名", "Source name")}</dt><dd className="break-all">{name.original}</dd></div>}
+      {name && <div className="flex min-w-0 items-start gap-4 sm:col-span-2"><dt className="shrink-0 text-muted-foreground">{t("原始名称", "Source name")}</dt><dd className="break-all">{name.original}</dd></div>}
     </dl>
     {shared && <p className="text-sm text-muted-foreground">
-      {sync ? t("同步到共享目录，读取此目录的 Agent 都会受到影响。", "Sync affects all Agents that read the shared folder.")
-        : mode === "symlink" && dedicated ? t("技能保存在共享目录，专属目录通过链接使用同一份文件。", "Dedicated folders link to one installation in the shared folder.")
-        : t("读取共享目录的 Agent 共用一份文件。", "Agents reading the shared folder use the same files.")}
+      {sync ? t("同步后，所有使用该共享目录的智能体都将使用此技能。", "Sync affects all Agents that read the shared folder.")
+        : mode === "symlink" && dedicated ? t("技能保存在共享目录，各智能体通过符号链接使用同一份文件。", "Dedicated folders link to one installation in the shared folder.")
+        : t("使用该目录的智能体共用同一份技能文件。", "Agents reading the shared folder use the same files.")}
       {otherReaders.length > 0 && t(` 也可供 ${otherReaders.join("、")} 使用。`, ` Also available to ${otherReaders.join(", ")}.`)}
     </p>}
     {name && onNameChange ? <Field data-invalid={!!error}>
-      <FieldLabel htmlFor={inputId}>{t("安装名", "Installation name")}</FieldLabel>
+      <FieldLabel htmlFor={inputId}>{t("安装名称", "Installation name")}</FieldLabel>
       <Input id={inputId} value={name.value} onChange={event => onNameChange(event.target.value)}
         autoComplete="off" spellCheck={false} disabled={busy} aria-invalid={!!error} aria-describedby={inputId + "-detail"} />
       {error ? <FieldError id={inputId + "-detail"}>{error}</FieldError> :

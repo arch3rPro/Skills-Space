@@ -122,7 +122,7 @@ export function CodexSettings({ref,zh,home,disabled,onBack,onBusy,onSaved}: Prop
         {setting('appsOpenWorld',t('外部交互','External interactions'),t('允许与外部系统或对象交互的工具。','Allow tools that interact with external systems or entities.'),booleanOptions,t('只影响声明会访问外部环境的工具，不会更改系统联网权限。','Applies only to tools that declare external interactions. System network permissions are unchanged.'))}
       </FieldGroup></CardContent></Card>
       <Card><CardContent><FieldGroup><Field>
-        <div className="flex items-center gap-1"><FieldLabel htmlFor="codex-skill-rules">{t('技能规则','Skill rules')}</FieldLabel><Hint text={t('此处只读，可在技能空间调整技能启停。','Read-only here. Change skill states in Skills Space.')}><Button variant="ghost" size="icon-xs" aria-label={t('技能规则说明','Skill rules help')}><CircleHelpIcon aria-hidden="true"/></Button></Hint></div>
+        <div className="flex items-center gap-1"><FieldLabel htmlFor="codex-skill-rules">{t('技能规则','Skill rules')}</FieldLabel><Hint text={t('此处只读，可在技能空间调整技能的启用状态。','Read-only here. Change skill states in Skills Space.')}><Button variant="ghost" size="icon-xs" aria-label={t('技能规则说明','Skill rules help')}><CircleHelpIcon aria-hidden="true"/></Button></Hint></div>
         <Textarea id="codex-skill-rules" name="codex-skill-rules" aria-label={t('技能规则（只读）','Skill rules (read-only)')} readOnly value={rulesText} rows={4} className="min-h-28 max-h-48 resize-none" spellCheck={false} autoComplete="off" placeholder={t('暂无技能规则','No skill rules')}/>
       </Field></FieldGroup></CardContent></Card>
       <Field orientation="horizontal" className="justify-end"><Button disabled={locked||!writable||!dirty} onClick={()=>void save()}>{saving?t('保存中…','Saving…'):t('保存','Save')}</Button></Field>

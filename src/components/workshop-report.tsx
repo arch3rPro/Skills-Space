@@ -33,7 +33,7 @@ export function WorkshopReportScore({result,trialReport=result,zh,showSummary=tr
       <ReportMarkdown text={result.summary} zh={zh}/></div>}
     {actual ? <section className="grid min-w-0 gap-2">
       <h4 className="flex flex-wrap items-baseline gap-x-2 font-semibold">
-        {t('试跑结果','Trial results')}
+        {t('试用结果','Trial results')}
         <span className="text-xs font-normal tabular-nums text-muted-foreground">{actual.score===null
           ? t('未计分','Unscored') : `${actual.score} / ${actual.max}`}</span>
       </h4>
@@ -45,7 +45,7 @@ export function WorkshopReportScore({result,trialReport=result,zh,showSummary=tr
           </div>
           {check.evidence.trim()!==check.expectation.trim()&&<ReportMarkdown text={check.evidence} zh={zh}/>}
         </li>)}</ul>}
-    </section> : trialReport.scoringBasis ? <ReportMarkdown text={trialReport.scoringBasis} zh={zh}/> : <p className="text-sm text-muted-foreground">{t('本次仅评估技能说明，实际使用效果仍待试跑。','This review covers the instructions. A trial is needed to judge the outcome.')}</p>}
+    </section> : trialReport.scoringBasis ? <ReportMarkdown text={trialReport.scoringBasis} zh={zh}/> : <p className="text-sm text-muted-foreground">{t('本次仅评估了技能说明，尚未验证实际效果。','This review covers the instructions. A trial is needed to judge the outcome.')}</p>}
     <section className="@container grid min-w-0 gap-1.5">
       <h4 className="flex flex-wrap items-baseline gap-x-2 font-semibold">
         {t('技能评估得分','Skill evaluation score')}

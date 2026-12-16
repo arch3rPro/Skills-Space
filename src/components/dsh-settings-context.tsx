@@ -20,7 +20,7 @@ export function DshPresetChoices({rows,presets:declarations,current,configuratio
   const providers=rows.filter(row=>current?.configurationKeys.includes(row.key));
   const select=(preset:DshPreset)=>{const key=dshPresetContextKey(preset,rows,configuration);if(key!==(configuration?.key??current?.key))onChange(key);};
   return <>
-    <PresetChoiceCards label={zh?'Agent 预设':'Agent presets'} disabled={disabled} value={current?.key??''}
+    <PresetChoiceCards label={zh?'智能体预设':'Agent presets'} disabled={disabled} value={current?.key??''}
       choices={presets.map(row=>{const text=dshPresetText(row,zh);return {key:row.key,name:text.name,identifier:row.preset,description:text.description};})}
       onChange={value=>{const preset=presets.find(row=>row.key===value);if(preset)select(preset);}} />
     {providers.length>1&&<Field orientation="responsive"><FieldLabel htmlFor={`${id}-provider`}>{zh?'技能提供器':'Skill provider'}</FieldLabel><Choice id={`${id}-provider`} className="w-48 shrink-0" label={zh?'技能提供器':'Skill provider'} value={configuration?.key??''} options={providers.map(row=>({value:row.key,label:`${row.provider}${row.entryId?` · ${row.entryId}`:''}`,icon:SlidersHorizontalIcon}))} disabled={disabled} onChange={onChange}/></Field>}

@@ -52,7 +52,7 @@ import { ProjectSkillList, DependencyReview, RestoreReview, ProjectSkillResults 
 import { InstallSourceStep, InstallSelectionStep } from "@/components/install-steps";
 import { ExecutionLog } from "@/components/execution-log";
 import { OperationResults } from "@/components/operation-results";
-import { recheckSourceRemoval, retryableSkills } from "@/lib/operation-results";
+import { operationSummary, recheckSourceRemoval, retryableSkills } from "@/lib/operation-results";
 import { RemovalReview } from "@/components/removal-review";
 import { Toaster } from "@/components/ui/sonner";
 import { notifySuccess, notifyError, useFeedbackError, useInstallationProgress, type InstallationProgressState } from "@/lib/notifications";
@@ -164,7 +164,7 @@ function skillSourceFilterKey(skill: InstalledSkill, agent: string | null): stri
 const showSkillAuthoringActions = false;
 const globalTarget: Target = { host: "local", scope: "global", projectPath: null };
 const defaultPreferences: Preferences = { ...cachedAppearance(), language: "zh-CN", installMode: "symlink", projects: [], collapsedSections: [], hiddenAgents: [], visibleAgents: [], agentOrder: [] };
-const steps = ["安装来源", "技能", "安装目标", "确认", "结果"];
+const steps = ["安装来源", "选择技能", "安装目标", "确认安装", "安装结果"];
 const englishSteps = ["Source", "Skills", "Targets", "Review", "Result"];
 type Page = "installed" | "discover" | "agents" | "settings" | "workshop";
 type DependencyFlow = { step: number; discovery: DependencyPlan | null; options: SyncOptions; includeText: string; excludeText: string; target: Target; agents: string[]; plan: DependencyPlan | null; result: DependencyResult | null };
@@ -238,7 +238,7 @@ function App() {
         const restored={...preferencesRef.current,dshContexts:dshSavedContexts.current};
         preferencesRef.current=restored;setPreferences(restored);
       }
-      setError(String(reason),latest?t('配置选择未保存，已恢复上次保存的选择。','Configuration selection was not saved. The last saved selection has been restored.'):t('配置选择保存失败，后续选择仍将继续保存。','A configuration selection could not be saved. Later selections will still be saved.'));
+      setError(String(reason),latest?t('保存失败，已恢复上次选择。','Configuration selection was not saved. The last saved selection has been restored.'):t('本次选择未能保存。','A configuration selection could not be saved. Later selections will still be saved.'));
     }).finally(()=>{
       dshContextWrites.current--;if(!dshContextWrites.current)setSaving(false);
     });
@@ -620,7 +620,7 @@ function App() {
       const snapshot=await invoke<HermesSettings>("upstream_hermes_save",{target,change:{kind:"batch",revision:hermesSettings.revision,changes}});
       applyHermesState(snapshot,true);setHermesPending(null);
       notifySuccess(t(`已完成 ${changes.length} 项`,`${changes.length} completed.`));
-    }catch(reason){const refreshed=await reconcileHermesState();setHermesPending(null);const message=String(reason);setError(refreshed&&/Hermes settings changed|Hermes skill changed or is not editable/i.test(message)?t("技能列表已刷新，请重新选择启用、停用或加载方式。","Skills refreshed. Choose Enable, Disable or a loading mode again."):message,item.kind==="preload"?t("加载方式未保存，请重新选择加载方式。","Loading mode was not saved. Choose the loading mode again."):t("启停设置未保存，请重新选择启用或停用。","Enablement was not saved. Choose Enable or Disable again."));}finally{setBusy(false);}
+    }catch(reason){const refreshed=await reconcileHermesState();setHermesPending(null);const message=String(reason);setError(refreshed&&/Hermes settings changed|Hermes skill changed or is not editable/i.test(message)?t("技能列表已刷新，请重新选择启用、停用或加载方式。","Skills refreshed. Choose Enable, Disable or a loading mode again."):message,item.kind==="preload"?t("加载方式未保存，请重新选择加载方式。","Loading mode was not saved. Choose the loading mode again."):t("启用状态未保存，请重新选择启用或停用。","Enablement was not saved. Choose Enable or Disable again."));}finally{setBusy(false);}
   }
   function changeHermesSkills(selection:InstalledSkill[],kind:"toggle"|"preload",enabled:boolean) {
     const skills=hermesActionSkills(selection,kind,enabled);
@@ -651,13 +651,13 @@ function App() {
     try{
       const next=await invoke<DshSnapshot>("upstream_dsh_policy",{change:{target,contextKey:dshContextKey,revision:snapshot.policy.revision,configurationRevision:snapshot.revision,action,files:skills.flatMap(skill=>skill.dshState?[{file:skill.dshState.file,revision:skill.dshState.documentRevision}]:[])}});
       applyDshSnapshot(next);setDshPolicyPending(null);notifySuccess(dshPolicySaveFeedback(next.policy,zh));
-    }catch(reason){setDshPolicyPending(null);setError(String(reason),t("技能设置未保存，请刷新后重试。","Skill settings were not saved. Refresh and retry."));}
+    }catch(reason){setDshPolicyPending(null);setError(String(reason),t("技能设置未保存，请刷新技能列表后重试。","Skill settings were not saved. Refresh and retry."));}
     finally{setBusy(false);}
   }
   useEffect(()=>{
     if(!dshAgentView||busy||inventory?.dsh?.policy?.status!=="pending"||inventory.dsh.policy.pendingReason!=="apply")return;
     let current=true;
-    const timer=setTimeout(()=>{void invoke<DshSnapshot>("upstream_dsh_settings",{target,contextKey:dshContextKey}).then(snapshot=>{if(current)applyDshSnapshot(snapshot);}).catch(reason=>{if(current)setError(String(reason),t("请刷新以确认 DSH 生效状态。","Refresh to confirm DSH activation."));});},1000);
+    const timer=setTimeout(()=>{void invoke<DshSnapshot>("upstream_dsh_settings",{target,contextKey:dshContextKey}).then(snapshot=>{if(current)applyDshSnapshot(snapshot);}).catch(reason=>{if(current)setError(String(reason),t("请刷新技能列表，查看设置是否生效。","Refresh to confirm DSH activation."));});},1000);
     return ()=>{current=false;clearTimeout(timer);};
   },[dshAgentView,busy,inventory?.dsh?.policy?.status,inventory?.dsh?.policy?.pendingReason,inventory?.dsh?.policy?.revision,dshContextKey,target.scope,target.projectPath]);
 
@@ -668,7 +668,7 @@ function App() {
   async function executeDshRemoval(reviewed:DshRemoval){
     setBusy(true);
     try{await invoke("upstream_dsh_trash",{reviewed});setDshRemoval(null);setInventory(current=>current?{...current,skills:current.skills.filter(skill=>skill.dshState?.file!==reviewed.file),dsh:current.dsh?{...current.dsh,skills:current.dsh.skills.filter(skill=>skill.file!==reviewed.file)}:current.dsh}:current);setSelected(current=>current.filter(file=>file!==reviewed.file));if(detail?.dshState?.file===reviewed.file)setDetail(null);notifySuccess(t("卸载完成","Uninstalled"));try{setInventory(await loadInventory(reviewed.target));}catch{setError(t("卸载完成，请刷新列表","Uninstalled. Refresh the list."));}}
-    catch(reason){setError(String(reason),t("卸载未完成，请重新确认。","Uninstall did not finish. Review it again."));}finally{setBusy(false);}
+    catch(reason){setError(String(reason),t("卸载未完成，请重新确认卸载范围。","Uninstall did not finish. Review it again."));}finally{setBusy(false);}
   }
   async function preparePiRemoval(skill: InstalledSkill) {
     if (!canAgentSkillAction(skill,activeSkillAgent,"pi-trash") || !skill.piState || busy) return;
@@ -703,7 +703,7 @@ function App() {
         : {target,files:files.map(item=>item.file),dependencies:piSettings.dependencies,enabled:action==="enable"}});
       applyPiState(snapshot);
       notifySuccess(t(`已完成 ${files.length} 项`, `${files.length} completed.`));
-    } catch(reason) { await reconcilePiState(); setError(String(reason),invocation?t("调用方式未保存，请重新选择调用方式。","Invocation was not saved. Choose the mode again."):t("启停设置未保存，请重新选择启用或停用。","Enablement was not saved. Choose Enable or Disable again.")); }
+    } catch(reason) { await reconcilePiState(); setError(String(reason),invocation?t("调用方式未保存，请重新选择调用方式。","Invocation was not saved. Choose the mode again."):t("启用状态未保存，请重新选择启用或停用。","Enablement was not saved. Choose Enable or Disable again.")); }
     finally { setBusy(false); setPiConfigPending(false); }
   }
 
@@ -742,7 +742,7 @@ function App() {
       const snapshot = await piPackageCache.load(target);
       if (id !== request.current || detailId !== documentRequest.current) return;
       const pkg = snapshot.packages.find(item => piPackageSkills(item, [skill]).length > 0);
-      if (!pkg) throw new Error(t("未找到所属扩展，请刷新后重试。", "Owning extension not found. Refresh and try again."));
+      if (!pkg) throw new Error(t("未找到该技能所属的扩展包，请刷新列表。", "Owning extension not found. Refresh and try again."));
       documentRequest.current++;
       setPiPackageTab(true);
       setPiPackagePage(pkg.id);
@@ -764,9 +764,9 @@ function App() {
       if(action==="check" && id===request.current) {
         applyPiState(result.snapshot);
         const recordIssue = result.issues?.find(issue => issue.kind === "record");
-        if (recordIssue) setError(recordIssue.message,t("调用记录未保存，请检查文件权限后重新检查扩展更新。","Invocation records were not saved. Check file permissions and package updates again."));
+        if (recordIssue) setError(recordIssue.message,t("无法保存调用设置记录，请检查文件权限后再次检查更新。","Invocation records were not saved. Check file permissions and package updates again."));
         if (result.error) {
-          setPiPackageReview(null);setError(result.error,t("扩展包检查失败，请重新检查。","Package check failed. Check again."));
+          setPiPackageReview(null);setError(result.error,t("扩展包更新检查失败。","Package check failed. Check again."));
         } else if (result.affected.some(item=>item.status==="available")) {
           setPiPackageReview({skill:{...skill,piState:result.snapshot.skills.find(item=>item.file===skill.piState?.file)??skill.piState},result});
         } else {
@@ -774,19 +774,19 @@ function App() {
           if (result.affected.length && result.affected.every(item=>item.status==="current")) { if(!recordIssue) notifySuccess(t("已是最新版本", "Up to date")); }
           else {
             const unavailable=result.affected.find(item=>item.status!=="current");
-            setError(unavailable?`${unavailable.source}：${piPackageBlocker(unavailable,zh) ?? t("未取得扩展包版本，请重新检查。","Package versions are unavailable. Check again.")}`:t("未取得扩展包版本，请重新检查。","Package versions are unavailable. Check again."));
+            setError(unavailable?`${unavailable.source}：${piPackageBlocker(unavailable,zh) ?? t("无法获取扩展包版本。","Package versions are unavailable. Check again.")}`:t("无法获取扩展包版本。","Package versions are unavailable. Check again."));
           }
         }
       }
       else if(action==="update") {applyPiState(result.snapshot);if(result.updated)notifySuccess(t("扩展包已更新", "Package updated."));if(result.error)setPiPackageReview({skill:{...skill,piState:result.snapshot.skills.find(item=>item.file===skill.piState?.file)??skill.piState},result});else {setPiPackageReview(null);if(!result.updated)notifySuccess(t("扩展包已更新", "Package updated."));}}
-    }catch(reason){if(action==="update"){await reconcilePiState();setPiPackageReview(current=>current?{...current,result:{...current.result,error:String(reason)}}:current);}else if(id===request.current)setError(String(reason),t("扩展包检查失败，请重新检查。","Package check failed. Check again."));}
+    }catch(reason){if(action==="update"){await reconcilePiState();setPiPackageReview(current=>current?{...current,result:{...current.result,error:String(reason)}}:current);}else if(id===request.current)setError(String(reason),t("扩展包更新检查失败。","Package check failed. Check again."));}
     finally{if(action==="check")setCheckingPackage(false);else setBusy(false);}
   }
   async function togglePiSkill(skill: InstalledSkill, enabled: boolean) {
     if (!piSettings || !canAgentSkillAction(skill,activeSkillAgent,"pi-toggle") || !skill.piState || busy) return;
     setBusy(true); setPiConfigPending(true); setError("");
     try { applyPiState(await invoke<PiSettings>("upstream_pi_toggle", { request: { target, file: skill.piState.file, dependencies: piSettings.dependencies, enabled } })); notifySuccess(enabled ? t("已启用", "Enabled.") : t("已停用", "Disabled.")); }
-    catch (reason) { await reconcilePiState(); setError(String(reason),t("启停设置未保存，请重新切换技能开关。","Enablement was not saved. Toggle the skill switch again.")); }
+    catch (reason) { await reconcilePiState(); setError(String(reason),t("启用状态未保存，请重新切换技能开关。","Enablement was not saved. Toggle the skill switch again.")); }
     finally { setBusy(false); setPiConfigPending(false); }
   }
 
@@ -805,7 +805,7 @@ function App() {
   async function save(next: Preferences, propagate = false) {
     setSaving(true);
     try { setPreferences(await invoke<Preferences>("upstream_save_preferences", { preferences: next })); }
-    catch (reason) { if (propagate) throw reason; setError(String(reason),t("设置未保存，请重新保存。","Settings were not saved. Save again.")); }
+    catch (reason) { if (propagate) throw reason; setError(String(reason),t("设置保存失败。","Settings were not saved. Save again.")); }
     finally { setSaving(false); }
   }
   function addProject() { if (!busy) setProjectEditor({ path: "", name: "", icon: "folder" }); }
@@ -857,7 +857,7 @@ function App() {
       const plan = await invoke<DependencyPlan>("upstream_dependency_plan", { target: dependencyFlow.target, agents: discover ? [] : dependencyFlow.agents, refresh: discover || refresh, onProgress: startInstallationProgress("checking"), options:{...dependencyFlow.options,include:dependencyFlow.includeText.split(/[,\n]/).map(s=>s.trim()).filter(Boolean),exclude:dependencyFlow.excludeText.split(/[,\n]/).map(s=>s.trim()).filter(Boolean)} });
       if (token !== projectRequest.current) return;
       setDependencyFlow(current => current ? {...current, step: discover ? 1 : 2, discovery: discover ? plan : current.discovery, plan: discover ? null : plan, result:null} : null);
-    } catch (reason) { if(token === projectRequest.current)setDependencyError(String(reason),t("项目技能检查失败，请重新检查。","Project skill check failed. Check again.")); }
+    } catch (reason) { if(token === projectRequest.current)setDependencyError(String(reason),t("无法读取项目依赖中的技能。","Project skill check failed. Check again.")); }
     finally { if(token === projectRequest.current) {setProjectChecking(false);stopInstallationProgress();} }
   }
   async function installDependencies() {
@@ -866,8 +866,8 @@ function App() {
     try {
       const next = await invoke<DependencyResult>("upstream_dependency_install", { plan: dependencyFlow.plan });
       setDependencyFlow((current) => current ? { ...current, step:3, result: next } : null);
-      if (next.items.every(item => item.status === "complete")) notifySuccess(t("依赖技能处理完成", "Dependency skills processed"));
-      else notifyError(t("部分操作未完成，请查看结果", "Some operations are incomplete. Review the results."), zh);
+      if (!next.items.every(item => item.status === "complete")) notifyError("", zh, undefined, t("项目技能导入未完成，请查看结果。", "Project import incomplete. Review the results."));
+      else notifySuccess(t("项目技能导入完成", "Dependency skills processed"));
       await refresh(dependencyFlow.target);
     } catch (reason) { setDependencyError(String(reason),t("依赖技能安装未完成，请重新检查技能。","Dependency installation did not finish. Inspect skills again.")); setDependencyFlow((current) => current ? { ...current, step:1, plan: null } : null); await refresh(dependencyFlow.target); }
     finally { setBusy(false); }
@@ -893,7 +893,7 @@ function App() {
     try {
       const plan = await invoke<RestorePlan>("upstream_restore_plan", { target: restoration.target, onProgress:startInstallationProgress("checking") });
       if(token === projectRequest.current)setRestoration(current => current ? { ...current, plan, result:null } : null);
-    } catch (reason) { if(token === projectRequest.current)setRestoreError(String(reason),t("重新安装检查失败，请重新检查。","Reinstall check failed. Check again.")); }
+    } catch (reason) { if(token === projectRequest.current)setRestoreError(String(reason),t("无法读取重新安装所需的技能信息。","Reinstall check failed. Check again.")); }
     finally { if(token === projectRequest.current){setProjectChecking(false);stopInstallationProgress();} }
   }
   async function restoreProject() {
@@ -902,8 +902,9 @@ function App() {
     try {
       const next = await invoke<RestoreResult>("upstream_restore", { plan: restoration.plan });
       setRestoration((current) => current ? { ...current, result: next } : null);
-      if (next.inventory && next.items.every(item => item.status === "complete")) notifySuccess(t("重新安装完成", "Reinstalled"));
-      else notifyError(t("部分技能未完成，请查看结果", "Some skills were not restored. Review the results."), zh);
+      if (!next.items.every(item => item.status === "complete")) notifyError("", zh, undefined, t("部分技能未能重新安装，请查看结果。", "Some skills were not reinstalled. Review the results."));
+      else if (!next.inventory) notifyError("", zh, undefined, t("重新安装完成，技能列表刷新失败。", "Reinstalled. Could not refresh the skill list."));
+      else notifySuccess(t("重新安装完成", "Reinstalled"));
       await refresh(target);
     } catch (reason) { setRestoreError(String(reason),t("重新安装未完成，请重新检查技能。","Skill restoration did not finish. Inspect the restore list again.")); setRestoration((current) => current ? { ...current, plan: null } : null); await refresh(target); }
     finally { setBusy(false); }
@@ -923,7 +924,7 @@ function App() {
       const plan = reviewed?.plan??await invoke<CreationPlan>("upstream_creation_plan", { directory: creation.directory, name: creation.mode === "child" ? creation.name.trim() : null });
       if(reviewed)setCreation(current=>current?{...current,dshReview:reviewed}:null);
       setCreation((current) => current ? { ...current, plan, directory: plan.directory } : null);
-    } catch (reason) { setCreationError(String(reason),t("创建位置检查失败，请重新检查创建位置。","Could not inspect the creation folder. Inspect it again.")); }
+    } catch (reason) { setCreationError(String(reason),t("无法检查创建位置。","Could not inspect the creation folder. Inspect it again.")); }
     finally { setBusy(false); }
   }
   async function createSkill() {
@@ -996,8 +997,10 @@ function App() {
     try {
       const next = await invoke<OperationResult>("upstream_apply", { operation, onProgress, dshContextKey: contextFor(operation.target) });
       setResult(next); setPending(null); setDetail(null);
-      if (next.inventory && next.items.length && next.items.every(item => item.status === "complete")) notifySuccess(operation.removals?.[0]?.paths[0]?.kind === "sync-link" ? t("已取消同步", "Sync removed") : operation.action === "remove" ? t("卸载完成", "Uninstalled") : operation.action === "update" ? t("更新完成", "Updated") : t("安装完成", "Installed"));
-      else notifyError(t("部分操作未完成，请查看结果", "Some operations are incomplete. Review the results."), zh);
+      const { message, success } = operationSummary(next, operation, zh);
+      if (!success) notifyError("", zh, undefined, message);
+      else if (!next.inventory) notifyError("", zh, undefined, t(`${message}，技能列表刷新失败。`, `${message}. Could not refresh the skill list.`));
+      else notifySuccess(message);
       if (wizard) setWizard((current) => current ? { ...current, step: 4 } : null);
       const completed = next.items.filter(item => item.status === "complete").map(item => item.skill);
       setUpdates(previous => retainUpdateChecks(previous, next.inventory?.skills ?? inventory?.skills ?? [], completed));
@@ -1021,7 +1024,7 @@ function App() {
     } catch (reason) {
       setPending(null);
       if (wizard && String(reason) === "shared-install-conflict") {
-        setWizardError(t("共享目录或目标目录已有独立内容。请换一个安装名，或从已有技能的详情页同步。", "The shared or destination folder already has independent content. Choose another name or sync from the installed skill."));
+        setWizardError(t("目标位置已有技能文件。请更换安装名称，或在已有技能的详情页中选择同步。", "The shared or destination folder already has independent content. Choose another name or sync from the installed skill."));
         return;
       }
       if (wizard && operation.action === "add" && String(reason) === "install-name-occupied") {
@@ -1029,7 +1032,7 @@ function App() {
         return;
       }
       await refresh(target);
-      const feedback=operation.action==="add"?t("安装未完成，请重新检查后重试。","Installation did not finish. Check again and retry."):operation.action==="update"?t("更新未完成，请重新检查更新。","Update did not finish. Check for updates again."):t("卸载未完成，请重新确认。","Uninstall did not finish. Review it again.");
+      const feedback=operation.syncOrigin?t("同步未完成，请重新检查技能和目标目录。","Sync incomplete. Check the skill and destination folders again."):operation.removals?.[0]?.paths[0]?.kind==="sync-link"?t("无法取消同步，请核对技能详情中的同步链接。","Could not stop syncing. Check the link in skill details."):operation.action==="add"?t("安装未完成，请重新检查安装来源。","Installation did not finish. Check again and retry."):operation.action==="update"?t("更新未完成，请重新检查更新。","Update did not finish. Check for updates again."):t("卸载未完成，请重新确认卸载范围。","Uninstall did not finish. Review it again.");
       if (wizard) { setWizardError(String(reason),feedback); if (operation.action === "add") setWizard(current => current ? { ...current, step: current.syncSkill ? 2 : 0, inspection: null, syncReview: undefined } : null); } else setError(String(reason),feedback);
     }
     finally { if (onProgress) stopInstallationProgress(); setBusy(false); }
@@ -1039,7 +1042,7 @@ function App() {
       skills = availableUpdateSkills(inventory?.skills ?? [], skills, updates);
       if (!skills.length) return;
     }
-    if (action === "update" ? !canUpdate(inventory?.skills ?? [], skills) : !canRemove(inventory?.skills ?? [], skills, agents)) { setError(t("存在同名不同安装记录，无法安全按名称操作。请先检查各 Agent 的实际目录。", "Same-name installations are ambiguous. Inspect Agent directories before changing them.")); return; }
+    if (action === "update" ? !canUpdate(inventory?.skills ?? [], skills) : !canRemove(inventory?.skills ?? [], skills, agents)) { setError(t("多个安装位置有同名技能，请先检查各智能体的技能目录。", "Same-name installations are ambiguous. Inspect Agent directories before changing them.")); return; }
     if(action === "update" && filter && skills.every(name=>{
       const records=(inventory?.skills ?? []).filter(skill=>skill.name===name&&skill.agents.includes(filter));
       return records.length>0 && records.every(skill=>skill.sourceType==="local-sync");
@@ -1063,7 +1066,7 @@ function App() {
       setBusy(true); setError("");
       try {
         operation.removals = await invoke<RemovalPlan[]>("upstream_removal_plan", { operation });
-        if (operation.removals.some((plan) => !plan.paths.some((path) => path.selected) || !canRemove(inventory?.skills ?? [], [plan.skill], plan.agents))) throw new Error(t("卸载涉及同名不同目录，无法安全选择目标。请刷新并检查实际目录。", "Removal targets are ambiguous. Refresh and inspect actual directories."));
+        if (operation.removals.some((plan) => !plan.paths.some((path) => path.selected) || !canRemove(inventory?.skills ?? [], [plan.skill], plan.agents))) throw new Error(t("多个目录中存在同名技能，请刷新列表并核对卸载位置。", "Removal targets are ambiguous. Refresh and inspect actual directories."));
         setPending(operation); setResult(null);
       } catch (reason) { setError(String(reason),t("操作目标读取失败，请刷新技能列表。","Could not read operation targets. Refresh skills.")); }
       finally { setBusy(false); }
@@ -1354,7 +1357,7 @@ function App() {
     ? inventory?.skills.find(skill => skill.name === pending.skills[0] && skill.cliManaged && !!skill.source)
     : undefined;
   const syncReady = !wizard?.syncSkill || wizard.syncReview?.state === "matching" && !wizard.syncReview.sharedConflict;
-  const syncUnavailable = wizard?.syncReview ? Object.fromEntries(Object.entries(wizard.syncReview.blockedAgents).filter(([,state])=>state==="matching").map(([id, state]) => [id, { installed: state === "matching", reason: state === "matching" ? t("已有此技能", "Already has this skill") : state === "different" ? t("同名技能内容不同", "Different skill content") : t("需检查已有目录", "Review existing folder") }])) : undefined;
+  const syncUnavailable = wizard?.syncReview ? Object.fromEntries(Object.entries(wizard.syncReview.blockedAgents).filter(([,state])=>state==="matching").map(([id, state]) => [id, { installed: state === "matching", reason: state === "matching" ? t("已安装", "Already has this skill") : state === "different" ? t("同名技能的内容不同", "Different skill content") : t("无法确认目录中的现有内容", "Review existing folder") }])) : undefined;
   const wizardWorkspace = wizard !== null && (!wizard.syncSkill || !!wizard.syncReview && syncReady) && (wizard.step === 2 || wizard.step === 1 && (wizard.inspection?.skills.length ?? 0) > 6);
   const installName = wizard && !wizard.syncSkill ? installationName(wizard.skills, wizard.installName, wizard.agents.includes("deepseek-harness")) : undefined;
   const wizardCopyOnly = wizard !== null && wizard.agents.length > 0 && wizard.agents.every((id) => id === "eve");
@@ -1406,7 +1409,7 @@ function App() {
           {organizeDetail && <Button variant="outline" disabled={busy || loading} onClick={organizeDetail.run}>
             <FoldersIcon data-icon="inline-start" aria-hidden="true" />{organizeDetail.label}
           </Button>}
-          <Hint text={!detail.path ? t("缺少安装来源", "Installation source missing") : t("同步安装到其他智能体", "Sync installation to other agents")} disabled={busy || !detail.path}><Button disabled={busy || !detail.path} onClick={() => startSkillSync(detail)}><PackagePlusIcon aria-hidden="true" />{t("同步技能", "Sync skill")}</Button></Hint></>} />
+          <Hint text={!detail.path ? t("未找到安装来源", "Installation source missing") : t("同步到其他智能体", "Sync installation to other agents")} disabled={busy || !detail.path}><Button disabled={busy || !detail.path} onClick={() => startSkillSync(detail)}><PackagePlusIcon aria-hidden="true" />{t("同步技能", "Sync skill")}</Button></Hint></>} />
         <SkillDetailMetadata>
           {builtinDetail
             ? <SkillVersionMetadata label={t("版本", "Version")} value={documentVersion} fullValue={builtinDetail.revision ?? documentVersion} state={documentReadState} zh={zh} />
@@ -1442,7 +1445,7 @@ function App() {
         }] : []} loading={documentLoading} content={document} zh={zh} showDiff={!!detail.cliManaged && (documentLocalState ?? updatesBySkill.get(detail.name)?.localState ?? detail.piState?.lifecycle?.local) === "modified"} onDiff={refresh => loadSkillDiff(detail,refresh)} onRestore={(difference,file) => restoreSkillFile(detail,difference,file)} onOpenExternal={url => void openUrl(url).catch(reason => setError(String(reason),t("链接无法打开，请检查系统浏览器设置。","Could not open the link. Check your default browser.")))} /></Suspense>
       </SkillDetail> : codexMarkets&&activeSkillAgent==="codex" ? <CodexMarketplaces target={target} home={home} zh={zh} disabled={busy||saving} onBusy={setBusy} onSaved={()=>{if(codexAdding)void codex.loadDirectory();else void codex.load(true);}} onBack={()=>setCodexMarkets(false)}/> : codexPluginPage&&activeSkillAgent==="codex" ? <CodexPluginPage inventorySkills={inventory?.skills ?? []} checkingUpdates={codex.checkingUpdates} onOpenDirectory={path=>void openDirectory(path)} check={codex.checks[codexPluginPage.id]} key={codexPluginPage.id} plugin={codex.snapshot?.plugins.find(plugin=>plugin.id===codexPluginPage.id)??(codexDirectoryDetail?.id===codexPluginPage.id?codexDirectoryDetail:codex.directory?.publicSections.flatMap(section=>section.plugins).find(plugin=>plugin.id===codexPluginPage.id))} snapshot={codexAdding?codex.directory?.snapshot??codex.snapshot:codex.snapshot} home={home} zh={zh} disabled={busy||saving} onBack={()=>{setCodexPluginPage(null);if(codexReturnDetail){void openDetail(codexReturnDetail);setCodexReturnDetail(null);}}} onAction={codex.plugin} onCheck={plugin=>{if(codex.checks[plugin.id]?.canUpdate)codex.reviewPluginUpdate(plugin);else void codex.checkPlugin(plugin);}} onSkill={skill=>void openDetail(skill)} onToggle={(skill,enabled)=>codex.toggle([skill],enabled)}/> : codexAdding&&activeSkillAgent==="codex" ? <CodexPluginDirectory canManageMarkets={target.scope==="global"} view={codexDirectoryView} onView={setCodexDirectoryView} directory={codex.directory} loading={codex.directoryLoading} disabled={busy||saving} zh={zh} query={codexAddQuery} onQuery={setCodexAddQuery} readCategory={codex.readCategory} onBack={()=>setCodexAdding(false)} onRefresh={()=>void codex.loadDirectory()} onMarkets={()=>setCodexMarkets(true)} onAuthorize={codex.authorizeDirectory} onOpen={plugin=>{void codex.prepareDirectoryPlugin(plugin).then(value=>{if(value){setCodexDirectoryDetail(value);setCodexPluginPage({id:value.id});}});}} onInstall={plugin=>codex.plugin(plugin,'install')} onAction={codex.plugin}/> : <>
       {page !== "settings" && page !== "discover" && page !== "workshop" && !(activeSkillAgent==="pi"&&piPackagePage) && <header className="page-heading mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-center gap-3">{activeSkillAgent==="codex"&&codexPluginTab&&codexReturnDetail&&<BackButton label={t("返回技能详情","Back to skill")} disabled={busy} onClick={()=>{setDetail(codexReturnDetail);setCodexReturnDetail(null);setCodexPluginTab(false);}}/>}{page === "agents" && currentAgent && <div className="flex size-10 shrink-0 items-center justify-center"><AgentLogo name={currentAgent.id} size={30} /></div>}<div className="min-w-0"><div className="flex min-w-0 items-center gap-2"><h1 className="truncate text-2xl font-medium tracking-tight">{page === "agents" ? currentAgent?.name ?? t("选择 Agent", "Select an Agent") : labels[page]}</h1>{activeSkillAgent==="pi" && <PiChangeNotice zh={zh}/>}</div>{page === "agents" && <p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground"><span className="inline-flex min-w-0 items-center gap-1.5">{target.scope === "project" && <ProjectIcon name={scopeProject?.icon ?? "folder"} className="size-4 shrink-0" />}<span className="truncate">{scopeLabel}</span></span>{agentUnconfirmed && currentAgent && <AgentStatusBadge agent={currentAgent} zh={zh} />}{dshNativeDirectory && target.scope === "project" && inventory?.dsh?.projectRoot && inventory.dsh.projectRoot !== target.projectPath && <Hint text={t("DSH 从父级 Git 仓库根目录发现项目技能。", "DSH discovers project skills from the parent Git repository root.")} focusable><span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><InfoIcon className="size-3.5" aria-hidden="true"/>{t("使用父级 Git 根目录", "Using the parent Git root")}</span></Hint>}{confirmedPluginDirectory && <DirectoryLink path={confirmedPluginDirectory.directory} home={home} zh={zh} disabled={busy} onOpen={path=>void openDirectory(path)}/>}{!(activeSkillAgent === "codex" && codexPluginTab) && !(activeSkillAgent === "pi" && piPackageTab) && <SkillDirectoryMenu directories={headerDirectories} home={home} zh={zh} disabled={busy || loading} onOpen={path=>void openDirectory(path)} />}</p>}</div></div>
+        <div className="flex min-w-0 items-center gap-3">{activeSkillAgent==="codex"&&codexPluginTab&&codexReturnDetail&&<BackButton label={t("返回技能详情","Back to skill")} disabled={busy} onClick={()=>{setDetail(codexReturnDetail);setCodexReturnDetail(null);setCodexPluginTab(false);}}/>}{page === "agents" && currentAgent && <div className="flex size-10 shrink-0 items-center justify-center"><AgentLogo name={currentAgent.id} size={30} /></div>}<div className="min-w-0"><div className="flex min-w-0 items-center gap-2"><h1 className="truncate text-2xl font-medium tracking-tight">{page === "agents" ? currentAgent?.name ?? t("选择智能体", "Select an Agent") : labels[page]}</h1>{activeSkillAgent==="pi" && <PiChangeNotice zh={zh}/>}</div>{page === "agents" && <p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground"><span className="inline-flex min-w-0 items-center gap-1.5">{target.scope === "project" && <ProjectIcon name={scopeProject?.icon ?? "folder"} className="size-4 shrink-0" />}<span className="truncate">{scopeLabel}</span></span>{agentUnconfirmed && currentAgent && <AgentStatusBadge agent={currentAgent} zh={zh} />}{dshNativeDirectory && target.scope === "project" && inventory?.dsh?.projectRoot && inventory.dsh.projectRoot !== target.projectPath && <Hint text={t("DSH 从父级 Git 仓库根目录发现项目技能。", "DSH discovers project skills from the parent Git repository root.")} focusable><span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><InfoIcon className="size-3.5" aria-hidden="true"/>{t("使用父级 Git 根目录", "Using the parent Git root")}</span></Hint>}{confirmedPluginDirectory && <DirectoryLink path={confirmedPluginDirectory.directory} home={home} zh={zh} disabled={busy} onOpen={path=>void openDirectory(path)}/>}{!(activeSkillAgent === "codex" && codexPluginTab) && !(activeSkillAgent === "pi" && piPackageTab) && <SkillDirectoryMenu directories={headerDirectories} home={home} zh={zh} disabled={busy || loading} onOpen={path=>void openDirectory(path)} />}</p>}</div></div>
       </header>}
       {page === "workshop" && <SkillWorkshop zh={zh} home={home} visibleAgentIds={shownAgents.map(agent=>agent.id)} session={workshopSession.current} onInstall={startInstall} />}
       {page === "discover" && <SkillStore zh={zh} initialPageSize={preferences.storePageSize ?? wideInventoryPageSize} onPageSize={storePageSize => save({...preferencesRef.current, storePageSize}, true)} disabled={busy || saving || !inventory} session={marketplaceSession} onInstall={startInstall} />}
@@ -1473,9 +1476,9 @@ function App() {
             <ActionMenu fitContent={page === "installed" || target.scope === "project"} label={t("更多技能操作", "More skill actions")} disabled={busy || loading} groups={[
               page === "installed" && ambiguous.size > 0 && (duplicateReview.failed || [...reviewGroups.values()].some(needsReview)) ? [duplicateAction(null)] : [],
               showSkillAuthoringActions ? [{label:t("技能测试", "Test skill"),run:() => startUse(),disabled:!inventory,icon:<TerminalIcon aria-hidden="true" />}] : [],
-              [...(showSkillAuthoringActions && page === "installed" ? [{label:t("创建技能", "Create skill"),run:startCreation,icon:<FilePlusIcon aria-hidden="true" />}] : []),...(target.scope === "project" ? [{label:t("项目导入", "Project import"),run:startDependencies,icon:<PackagePlusIcon aria-hidden="true" />},{label:t("重新安装", "Reinstall"),run:startRestore,icon:<RotateCcwIcon aria-hidden="true" />}] : [])],
+              [...(showSkillAuthoringActions && page === "installed" ? [{label:t("创建技能", "Create skill"),run:startCreation,icon:<FilePlusIcon aria-hidden="true" />}] : []),...(target.scope === "project" ? [{label:t("从项目导入", "Project import"),run:startDependencies,icon:<PackagePlusIcon aria-hidden="true" />},{label:t("重新安装", "Reinstall"),run:startRestore,icon:<RotateCcwIcon aria-hidden="true" />}] : [])],
             ]} />
-            <Hint text={t("添加技能", "Add skill")} disabled={busy || loading || !inventory || page === "agents" && !currentAgent}><Button disabled={busy || loading || !inventory || page === "agents" && !currentAgent} aria-label={t("添加技能", "Add skill")} onClick={() => startInstall("", page === "agents" && selectedAgent ? [selectedAgent] : [])}><PackagePlusIcon data-icon="inline-start" aria-hidden="true" /><span>{t("添加技能", "Add skill")}</span></Button></Hint>
+            <Hint text={t("安装技能", "Add skill")} disabled={busy || loading || !inventory || page === "agents" && !currentAgent}><Button disabled={busy || loading || !inventory || page === "agents" && !currentAgent} aria-label={t("安装技能", "Add skill")} onClick={() => startInstall("", page === "agents" && selectedAgent ? [selectedAgent] : [])}><PackagePlusIcon data-icon="inline-start" aria-hidden="true" /><span>{t("安装技能", "Add skill")}</span></Button></Hint>
           </div>
         </InventoryToolbar>}
         {!builtinView && bulkSelectionMode && <BulkSelectionBar framed count={selectedRecords.length} disabled={busy} zh={zh} onSelectAll={()=>setSelected(selectVisible(selected,rows.filter(canSelectSkill).map(skill=>skill.path)))} onInvert={()=>setSelected(selectVisible(selected,rows.filter(canSelectSkill).map(skill=>skill.path),true))}>
@@ -1490,7 +1493,7 @@ function App() {
         {listLoading && <LoadingCards variant="inventory" className="skill-grid" label={builtinView ? t("正在读取内置技能…", "Loading built-in skills…") : t("正在读取安装状态…", "Reading installed state…")} />}
         {!builtinView && !loading && !rows.length && dshUseEmpty && inventory?.dsh && <DshNativeEmpty snapshot={inventory.dsh} zh={zh} disabled={busy||saving} unreadable={dshUnreadablePreset} onOpenConfiguration={path=>void invoke("upstream_dsh_open_configuration",{target,configurationPath:path}).catch(reason=>setError(String(reason),t("配置文件无法打开","Could not open the configuration file")))} onRefresh={()=>void refresh()}/>}
         {!listLoading && !visibleRows.length && (builtinView || !dshUseEmpty) && <InventoryEmpty
-          kind={builtinView ? (builtin.failed || !builtin.rows.length ? "failed" : "filtered") : !inventory?"failed":agentUnconfirmed?"uninstalled":deferredQuery.trim() || page === "installed" && agentFilter || effectiveSourceFilter!=="all" || effectiveStatusFilter!=="all" || dshNativeDirectory&&(dshFileFilter!=="all"||dshPresetFilter!=="all") ? "filtered" : "empty"}
+          kind={builtinView ? (builtin.failed || !builtin.rows.length ? "failed" : "filtered") : !inventory?"failed":agentUnconfirmed ? (currentAgent?.installationStatus === "configurationOnly" ? "configurationOnly" : "uninstalled") : deferredQuery.trim() || page === "installed" && agentFilter || effectiveSourceFilter!=="all" || effectiveStatusFilter!=="all" || dshNativeDirectory&&(dshFileFilter!=="all"||dshPresetFilter!=="all") ? "filtered" : "empty"}
           zh={zh} disabled={busy}
           onRetry={() => void (builtinView ? builtin.load() : refresh())}
           onClear={() => { if(builtinView){patchBuiltinFilters({query:""});return;}setQuery("");setSourceFilter("all");setStatusFilter("all");if(dshNativeDirectory)patchDshNativeFilters({source:"all",status:"all"});if(page==="installed")setAgentFilter("");setSelected([]); }}
@@ -1523,7 +1526,7 @@ function App() {
         acceptInventoryMutation();
         await refresh(target);
       }} />}
-    <Modal bodyStep={dependencyFlow?.step} busy={busy || useBusy} title={t("项目导入", "Project import")} description={t("查找项目依赖中提供的技能，选择智能体后安装。", "Find skills provided by project dependencies, then choose Agents to install them.")} open={!!dependencyFlow} onClose={closeProjectFlow}>{dependencyFlow && <div className="flex min-w-0 flex-col gap-5 text-sm">
+    <Modal bodyStep={dependencyFlow?.step} busy={busy || useBusy} title={t("从项目导入", "Project import")} description={t("从项目依赖中查找并安装技能。", "Find skills provided by project dependencies, then choose Agents to install them.")} open={!!dependencyFlow} onClose={closeProjectFlow}>{dependencyFlow && <div className="flex min-w-0 flex-col gap-5 text-sm">
       <StepIndicator steps={zh ? ["检查技能", "选择智能体", "确认", "结果"] : ["Skills", "Agents", "Review", "Result"]} current={dependencyFlow.step} />
       <p className="break-all font-mono text-xs text-muted-foreground">{displayPath(dependencyFlow.target.projectPath ?? "")}</p>
       {dependencyFlow.step === 0 && <>
@@ -1548,7 +1551,7 @@ function App() {
         <ModalActions><Button variant="outline" disabled={busy} onClick={()=>setDependencyFlow(current=>current?{...current,step:0,plan:null,result:null}:null)}>{t("返回设置","Back to settings")}</Button>{dependencyFlow.result.items.some(item=>item.status==="complete"&&item.action!=="remove") && <Button variant="outline" disabled={busy} onClick={()=>{showProjectSkills(dependencyFlow.target,dependencyFlow.agents);closeProjectFlow();}}>{t("查看技能","View skills")}</Button>}<Button disabled={busy} onClick={closeProjectFlow}>{t("完成","Done")}</Button></ModalActions>
       </>}
     </div>}</Modal>
-    <Modal bodyStep={restoration?.result ? "result" : restoration?.plan ? "review" : "records"} busy={busy || useBusy} title={t("重新安装", "Reinstall")} description={t("按项目保存的技能来源重新安装，内容以来源当前版本为准。", "Reinstall from the project's recorded skill sources using their current versions.")} open={!!restoration} onClose={closeProjectFlow}>{restoration && <div className="flex min-w-0 flex-col gap-5 text-sm">
+    <Modal bodyStep={restoration?.result ? "result" : restoration?.plan ? "review" : "records"} busy={busy || useBusy} title={t("重新安装", "Reinstall")} description={t("根据项目安装记录重新安装技能，使用来源的当前版本。", "Reinstall from the project's recorded skill sources using their current versions.")} open={!!restoration} onClose={closeProjectFlow}>{restoration && <div className="flex min-w-0 flex-col gap-5 text-sm">
       <p className="break-all font-mono text-xs text-muted-foreground">{displayPath(restoration.target.projectPath ?? "")}</p>
       {restoration.result ? <>
         <ProjectSkillResults result={restoration.result} kind="restore" agents={catalog} home={home} zh={zh} />
@@ -1578,18 +1581,18 @@ function App() {
       </>}
     </div>}</Modal>
     <Modal busy={busy || useBusy} title={t("技能测试", "Test skill")} open={!!useFlow} onClose={() => { if (!useBusy) setUseFlow(null); }}>{useFlow && <Suspense fallback={<p role="status">{t("正在准备会话…", "Preparing session…")}</p>}><UseSkillFlow source={useFlow.source} skill={useFlow.skill} target={useFlow.target} home={home} projects={preferences.projects.map(project => project.path)} zh={zh} icon={(id) => <AgentLogo name={id} size={22} />} onBusy={setUseBusy} /></Suspense>}</Modal>
-    <Modal busy={busy || useBusy} title={wizard?.syncSkill ? t("同步技能", "Sync skill") : t("安装技能", "Install skills")} tall={wizardWorkspace} open={!!wizard} onClose={() => { if (!busy) { inspectionRequest.current++; setWizard(null); } }}>{wizard && <div className={cn("flex flex-col gap-5", wizardWorkspace && "h-full min-h-0")}><StepIndicator steps={wizard.syncSkill ? (zh ? ["选择 Agent", "确认", "结果"] : ["Agents", "Review", "Result"]) : zh ? steps : englishSteps} current={wizard.syncSkill ? wizard.step - 2 : wizard.step} />{wizard.syncSkill && wizard.step === 2 && <p className="break-all text-sm font-medium">{wizard.syncSkill}</p>}{wizard.syncSkill && busy && !wizard.syncReview && <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden="true" />{t("正在检查来源…", "Inspecting source…")}</p>}
+    <Modal busy={busy || useBusy} title={wizard?.syncSkill ? t("同步技能", "Sync skill") : t("安装技能", "Install skills")} tall={wizardWorkspace} open={!!wizard} onClose={() => { if (!busy) { inspectionRequest.current++; setWizard(null); } }}>{wizard && <div className={cn("flex flex-col gap-5", wizardWorkspace && "h-full min-h-0")}><StepIndicator steps={wizard.syncSkill ? (zh ? ["选择智能体", "确认同步", "同步结果"] : ["Agents", "Review", "Result"]) : zh ? steps : englishSteps} current={wizard.syncSkill ? wizard.step - 2 : wizard.step} />{wizard.syncSkill && wizard.step === 2 && <p className="break-all text-sm font-medium">{wizard.syncSkill}</p>}{wizard.syncSkill && busy && !wizard.syncReview && <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden="true" />{t("正在检查来源…", "Inspecting source…")}</p>}
       {wizard.step === 0 && <InstallSourceStep zh={zh} disabled={busy} value={displayPath(wizard.source)}
         onChange={value => setWizard({...wizard,source:expandPath(value),inspection:null,installName:undefined})}
         onBrowse={async () => { try { const path=await open({directory:true}); if(typeof path==="string")setWizard({...wizard,source:path,inspection:null,installName:undefined}); }
-          catch(reason) { setWizardError(String(reason),t("目录选择器无法打开，请直接输入路径。","Could not open the folder picker. Enter the path directly.")); } }}
+          catch(reason) { setWizardError(String(reason),t("无法打开目录选择窗口，请手动输入路径。","Could not open the folder picker. Enter the path directly.")); } }}
         includeInternal={wizard.includeInternal} onIncludeInternal={includeInternal=>{inspectionRequest.current++;setWizardError("");setWizard({...wizard,includeInternal,inspection:null,skills:[],installName:undefined});}}/>}
       {wizard.step === 1 && <InstallSelectionStep skills={wizard.inspection?.skills ?? []} selected={wizard.skills} onSelect={skills=>setWizard(current=>current?{...current,skills,installName:undefined}:null)}
         disabled={busy} zh={zh} fill={wizardWorkspace} skillFilter={wizard.inspection?.skillFilter} warnings={wizard.inspection?.warnings.map(displayPath)}/>}
-      {wizard.step === 2 && (!wizard.syncSkill || wizard.syncReview) && <FieldGroup className="min-h-0 flex-1 gap-4">{wizard.syncSkill && wizard.syncReview && !syncReady && <Alert><InfoIcon aria-hidden="true" /><AlertTitle>{wizard.syncReview.state === "different" ? t("同步内容已变化", "Source and local content differ") : wizard.syncReview.state === "unknown" ? t("无法读取同步内容", "Content could not be verified") : t("共享目录存在冲突", "Shared folder conflict")}</AlertTitle><AlertDescription>{t("点击“重新检查”读取当前技能和目标目录。", "Click Check again to read the current skill and target folders.")}</AlertDescription></Alert>}<div className="grid shrink-0 gap-4 sm:grid-cols-2"><Field className="gap-2"><FieldLabel className="flex h-5 items-center text-xs text-muted-foreground">{t("安装范围", "Installation scope")}</FieldLabel><Choice label={t("安装范围", "Installation scope")} className="w-full" disabled={busy} value={wizard.target.projectPath ?? "global"} options={scopeOptions} onChange={(value) => void changeWizardTarget(chooseScope(value))} /></Field><InstallModeField compact zh={zh} disabled={busy} mode={wizard.copy ? "copy" : "symlink"} copyOnly={wizardCopyOnly} copyReason={t("Eve 使用独立目录，采用文件复制。", "Eve uses independent folders and file copies.")} onChange={mode => setWizard({ ...wizard, copy: mode === "copy" })} /></div>{syncReady && <AgentPicker defaultStatus="confirmed" unavailable={syncUnavailable} fill home={home} agents={orderAgents(wizard.catalog, preferences.agentOrder).filter(agent => !(agent.id === "eve" && wizard.inspection?.skills.some(s => !!s.downloadUrl)))} selected={wizard.agents} disabled={busy || !syncReady} zh={zh} onChange={agents => setWizard({...wizard,agents: agents.filter(id => !syncUnavailable?.[id])})} />}{wizard.agents.includes("eve") && <div className="flex flex-col gap-2 rounded-md border p-3 text-sm"><p className="font-medium">{t("Eve 安装位置", "Eve destinations")}</p>{["root", ...(wizard.catalog.find((a) => a.id === "eve")?.subagents ?? [])].map((slot) => <label className="flex items-center gap-2" key={slot}><Checkbox disabled={busy} checked={wizard.eveSubagents.includes(slot)} onCheckedChange={() => setWizard({ ...wizard, eveSubagents: toggle(wizard.eveSubagents, slot) })} />{slot === "root" ? t("根 Agent", "Root Agent") : slot}</label>)}<p className="text-xs text-muted-foreground">{t("转换为 Eve 技能格式后安装到所选位置。", "Eve converts skill documents and installs only to the selected destinations.")}</p></div>}{wizard.inspection?.provider && <p className="text-xs text-muted-foreground">{t("Eve 暂不支持下载来源。", "Eve does not support download sources.")}</p>}</FieldGroup>}
+      {wizard.step === 2 && (!wizard.syncSkill || wizard.syncReview) && <FieldGroup className="min-h-0 flex-1 gap-4">{wizard.syncSkill && wizard.syncReview && !syncReady && <Alert><InfoIcon aria-hidden="true" /><AlertTitle>{wizard.syncReview.state === "different" ? t("本地技能与来源内容不一致", "Source and local content differ") : wizard.syncReview.state === "unknown" ? t("无法读取同步内容", "Content could not be verified") : t("共享目录存在冲突", "Shared folder conflict")}</AlertTitle><AlertDescription>{t("请重新检查技能和目标目录。", "Click Check again to read the current skill and target folders.")}</AlertDescription></Alert>}<div className="grid shrink-0 gap-4 sm:grid-cols-2"><Field className="gap-2"><FieldLabel className="flex h-5 items-center text-xs text-muted-foreground">{t("安装范围", "Installation scope")}</FieldLabel><Choice label={t("安装范围", "Installation scope")} className="w-full" disabled={busy} value={wizard.target.projectPath ?? "global"} options={scopeOptions} onChange={(value) => void changeWizardTarget(chooseScope(value))} /></Field><InstallModeField compact zh={zh} disabled={busy} mode={wizard.copy ? "copy" : "symlink"} copyOnly={wizardCopyOnly} copyReason={t("Eve 仅支持文件复制。", "Eve uses independent folders and file copies.")} onChange={mode => setWizard({ ...wizard, copy: mode === "copy" })} /></div>{syncReady && <AgentPicker defaultStatus="confirmed" unavailable={syncUnavailable} fill home={home} agents={orderAgents(wizard.catalog, preferences.agentOrder).filter(agent => !(agent.id === "eve" && wizard.inspection?.skills.some(s => !!s.downloadUrl)))} selected={wizard.agents} disabled={busy || !syncReady} zh={zh} onChange={agents => setWizard({...wizard,agents: agents.filter(id => !syncUnavailable?.[id])})} />}{wizard.agents.includes("eve") && <div className="flex flex-col gap-2 rounded-md border p-3 text-sm"><p className="font-medium">{t("Eve 安装位置", "Eve destinations")}</p>{["root", ...(wizard.catalog.find((a) => a.id === "eve")?.subagents ?? [])].map((slot) => <label className="flex items-center gap-2" key={slot}><Checkbox disabled={busy} checked={wizard.eveSubagents.includes(slot)} onCheckedChange={() => setWizard({ ...wizard, eveSubagents: toggle(wizard.eveSubagents, slot) })} />{slot === "root" ? t("根智能体", "Root Agent") : slot}</label>)}<p className="text-xs text-muted-foreground">{t("转换为 Eve 技能格式后安装到所选位置。", "Eve converts skill documents and installs only to the selected destinations.")}</p></div>}{wizard.inspection?.provider && <p className="text-xs text-muted-foreground">{t("Eve 不支持通过下载链接安装。", "Eve does not support download sources.")}</p>}</FieldGroup>}
       {wizard.step === 3 && <InstallReview sync={!!wizard.syncOrigin} readers={wizard.catalog.filter(agent => agent.sharedDirectory && agent.installationStatus === "confirmed")} name={installName} onNameChange={value => setWizard({ ...wizard, installName: { value } })} busy={busy} source={wizard.source} target={wizard.target} skills={(wizard.inspection?.skills ?? []).filter(skill => wizard.skills.includes(skill.name))} agents={orderAgents(wizard.catalog, preferences.agentOrder).filter(agent => wizard.agents.includes(agent.id))} mode={wizard.copy || wizardCopyOnly ? "copy" : "symlink"} eveSubagents={wizard.eveSubagents} overwrites={Object.entries(wizard.syncReview?.blockedAgents ?? {}).filter(([,state])=>state!=="matching").map(([id])=>id)} home={home} zh={zh} />}
       {wizard.step === 4 && resultView(false)}
-      <ModalActions>{wizard.syncSkill && wizard.step < 4 && <Button variant="outline" disabled={busy} onClick={() => { inspectionRequest.current++; setWizard(null); }}>{t("取消", "Cancel")}</Button>}{wizard.syncSkill && wizard.syncReview && !syncReady && wizard.syncOrigin?.target.scope === target.scope && wizard.syncOrigin.target.projectPath === target.projectPath && <Button variant="outline" disabled={busy} onClick={() => { setWizard(null); void checkUpdates(); }}>{t("检查更新", "Check updates")}</Button>}{wizard.step > (wizard.syncSkill ? 2 : 0) && wizard.step < 4 && <Button variant="outline" disabled={busy} onClick={() => setWizard({ ...wizard, step: wizard.step - 1, installName: wizard.installName && { value: wizard.installName.value } })}>{t("上一步", "Back")}</Button>}{wizard.syncSkill && (!wizard.syncReview || !syncReady) && wizard.step < 4 ? <Button disabled={busy} onClick={() => void inspectSource()}>{busy ? t("正在检查…", "Inspecting…") : t("重新检查", "Check again")}</Button> : wizard.step === 0 ? <Button disabled={busy || !wizard.source.trim()} onClick={() => void inspectSource()}>{busy ? t("正在检查…", "Inspecting…") : t("检查来源", "Inspect source")}</Button> : wizard.step < 3 ? <Button disabled={busy || (wizard.step === 1 ? !wizard.skills.length : !wizard.agents.length || wizard.agents.includes("eve") && !wizard.eveSubagents.length)} onClick={() => setWizard({ ...wizard, step: wizard.step + 1 })}>{t("下一步", "Next")}</Button> : wizard.step === 3 ? <Button disabled={busy || !syncReady || !!installName?.issue} onClick={() => void execute({ rename: installName?.rename, syncOrigin: wizard.syncOrigin, target: wizard.target, action: "add", source: wizard.source, skills: wizard.skills, agents: wizard.syncOrigin ? wizard.agents : installAgentIds(wizard.agents, wizard.catalog, wizard.copy), copy: wizard.copy || wizardCopyOnly, eveSubagents: wizard.agents.includes("eve") ? wizard.eveSubagents : [], includeInternal: wizard.includeInternal, inspectionSession: wizard.inspection?.sessionId, sourceHashes: Object.fromEntries((wizard.inspection?.skills ?? []).filter((skill) => wizard.skills.includes(skill.name)).map((skill) => [skill.name, skill.selectionFingerprint])) })}>{busy ? t("安装中…", "Installing…") : wizard.syncSkill ? t("确认同步", "Confirm sync") : t("确认安装", "Confirm installation")}</Button> : <>{resultActions()}<Button onClick={() => { setWizard(null); setResult(null); }}>{t("完成", "Done")}</Button></>}</ModalActions></div>}</Modal>
+      <ModalActions>{wizard.syncSkill && wizard.step < 4 && <Button variant="outline" disabled={busy} onClick={() => { inspectionRequest.current++; setWizard(null); }}>{t("取消", "Cancel")}</Button>}{wizard.syncSkill && wizard.syncReview && !syncReady && wizard.syncOrigin?.target.scope === target.scope && wizard.syncOrigin.target.projectPath === target.projectPath && <Button variant="outline" disabled={busy} onClick={() => { setWizard(null); void checkUpdates(); }}>{t("检查更新", "Check updates")}</Button>}{wizard.step > (wizard.syncSkill ? 2 : 0) && wizard.step < 4 && <Button variant="outline" disabled={busy} onClick={() => setWizard({ ...wizard, step: wizard.step - 1, installName: wizard.installName && { value: wizard.installName.value } })}>{t("上一步", "Back")}</Button>}{wizard.syncSkill && (!wizard.syncReview || !syncReady) && wizard.step < 4 ? <Button disabled={busy} onClick={() => void inspectSource()}>{busy ? t("正在检查…", "Inspecting…") : t("重新检查", "Check again")}</Button> : wizard.step === 0 ? <Button disabled={busy || !wizard.source.trim()} onClick={() => void inspectSource()}>{busy ? t("正在检查…", "Inspecting…") : t("检查来源", "Inspect source")}</Button> : wizard.step < 3 ? <Button disabled={busy || (wizard.step === 1 ? !wizard.skills.length : !wizard.agents.length || wizard.agents.includes("eve") && !wizard.eveSubagents.length)} onClick={() => setWizard({ ...wizard, step: wizard.step + 1 })}>{t("下一步", "Next")}</Button> : wizard.step === 3 ? <Button disabled={busy || !syncReady || !!installName?.issue} onClick={() => void execute({ rename: installName?.rename, syncOrigin: wizard.syncOrigin, target: wizard.target, action: "add", source: wizard.source, skills: wizard.skills, agents: wizard.syncOrigin ? wizard.agents : installAgentIds(wizard.agents, wizard.catalog, wizard.copy), copy: wizard.copy || wizardCopyOnly, eveSubagents: wizard.agents.includes("eve") ? wizard.eveSubagents : [], includeInternal: wizard.includeInternal, inspectionSession: wizard.inspection?.sessionId, sourceHashes: Object.fromEntries((wizard.inspection?.skills ?? []).filter((skill) => wizard.skills.includes(skill.name)).map((skill) => [skill.name, skill.selectionFingerprint])) })}>{busy ? (wizard.syncSkill ? t("同步中…", "Syncing…") : t("安装中…", "Installing…")) : wizard.syncSkill ? t("确认同步", "Confirm sync") : t("确认安装", "Confirm installation")}</Button> : <>{resultActions()}<Button onClick={() => { setWizard(null); setResult(null); }}>{t("完成", "Done")}</Button></>}</ModalActions></div>}</Modal>
     {dshPolicyPending&&<AlertDialog open onOpenChange={open=>{if(!open&&!busy)setDshPolicyPending(null);}}><AlertDialogContent size="sm" aria-busy={busy}><AlertDialogHeader><AlertDialogTitle>{t("修改技能设置？","Change skill settings?")}</AlertDialogTitle><AlertDialogDescription>{t("此技能不在当前项目内，修改也会影响使用同一文件的其他项目和配置。","This skill is outside this project. Other projects and configurations using this file share the change.")}</AlertDialogDescription></AlertDialogHeader><AlertDialogBody className="font-medium">{dshPolicyPending.skills.map(skill=>skill.name).join("、")}</AlertDialogBody><AlertDialogFooter><AlertDialogCancel disabled={busy}>{t("取消","Cancel")}</AlertDialogCancel><AlertDialogAction disabled={busy} onClick={event=>{event.preventDefault();void saveDshPolicy(dshPolicyPending.skills,dshPolicyPending.action);}}>{t("确认","Confirm")}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
     {dshRemoval&&<AlertDialog open onOpenChange={open=>{if(!open&&!busy)setDshRemoval(null);}}><AlertDialogContent size="sm" aria-busy={busy} onEscapeKeyDown={event=>{if(busy)event.preventDefault();}}><AlertDialogHeader><AlertDialogTitle>{t("卸载技能？","Uninstall skill?")}</AlertDialogTitle><AlertDialogDescription>{dshRemoval?.path===dshRemoval?.file?t("所选 Markdown 文件将移至废纸篓，同目录的附件保留。","The selected Markdown file will move to Trash. Sibling attachments are preserved."):t("所选技能目录及其中的附件将移至废纸篓。","The selected skill directory and its attachments will move to Trash.")}</AlertDialogDescription></AlertDialogHeader><AlertDialogBody className="flex min-w-0 flex-col gap-1.5 text-sm"><p className="break-all font-medium">{dshRemoval?.name}</p><p className="break-all font-mono text-xs text-muted-foreground">{displayPath(dshRemoval?.path??"")}</p></AlertDialogBody><AlertDialogFooter><AlertDialogCancel disabled={busy}>{t("取消","Cancel")}</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={busy} onClick={event=>{event.preventDefault();if(dshRemoval)void executeDshRemoval(dshRemoval);}}>{busy?t("卸载中…","Uninstalling…"):t("卸载","Uninstall")}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
     <AlertDialog open={!!piRemoval} onOpenChange={open=>{if(!open&&!busy)setPiRemoval(null);}}>

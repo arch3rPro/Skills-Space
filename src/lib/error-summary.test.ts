@@ -84,17 +84,17 @@ test("invocation recovery guidance distinguishes updated content, conflicts and 
  assert.match(errorSummary("Recovery blocked: source identity or local content changed. Review local edits.",false)??"",/Choose the invocation mode again/);
  const scope=errorSummary("Pi invocation failed",true)??"";assert.match(scope,/调用方式/);assert(!scope.includes("独立本地"));
 
- assert.equal(errorSummary("Invocation record persistence failed: Invocation destination is read-only.",true),"调用记录未保存，请修改文件权限后重新检查扩展更新。");
- assert.equal(errorSummary("Invocation record persistence failed: Unexpected write result",true),"调用记录未保存，请重新检查扩展更新。");
+ assert.equal(errorSummary("Invocation record persistence failed: Invocation destination is read-only.",true),"无法保存调用设置记录，请检查文件权限后再次检查更新。");
+ assert.equal(errorSummary("Invocation record persistence failed: Unexpected write result",true),"调用设置记录未保存，请再次检查扩展包更新。");
 
  assert.match(restored,/已更新/);assert.match(restored,/未恢复/);
 });
 
 test("project restore and trust diagnostics identify the corrective action",()=>{
- assert.equal(errorSummary("Cannot read skills-lock.json: No such file or directory (os error 2)",true),"项目缺少 skills-lock.json，无法恢复技能。");
+ assert.equal(errorSummary("Cannot read skills-lock.json: No such file or directory (os error 2)",true),"项目缺少 skills-lock.json，无法重新安装技能。");
  assert.match(errorSummary("Locked dependency skill is absent from node_modules. Install project dependencies and inspect again.",true)!,/安装项目依赖/);
  assert.match(errorSummary("Pi project trust changed. Reload before saving.",true)!,/重新读取/);
- assert.match(errorSummary("Internal skills are not available in this restore workflow.",true)!,/不支持整份恢复/);
+ assert.match(errorSummary("Internal skills are not available in this restore workflow.",true)!,/无法按此文件重新安装/);
 });
 
 test("Codex authorization guidance distinguishes retry, service access and protected credential storage", () => {

@@ -180,7 +180,7 @@ function Details({ skill, home, collection, workspace, revision, t, onRetry, onO
   const versionState = !state ? 'loading' : state.failed ? 'error' : 'ready';
   return <section aria-label={t('技能预览', 'Skill preview')} className="flex min-w-0 flex-col gap-4">
     <DetailsMetadata skill={skill} home={home} collection={collection} t={t} onOpen={onOpen} version={state?.data?.version ?? null} fingerprint={state?.data?.revision ?? null} versionState={versionState}/>
-    {!skill.discoverable && <p className="text-sm text-muted-foreground">{t('已安装到共享目录，当前预设未确认发现此文件。', 'Installed in the shared directory; discovery is not confirmed for the selected preset.')}</p>}
+    {!skill.discoverable && <p className="text-sm text-muted-foreground">{t('已安装到共享目录，尚未确认当前预设能否识别此文件。', 'Installed in the shared directory; discovery is not confirmed for the selected preset.')}</p>}
     {skill.shadowed && <p className="text-sm text-muted-foreground">{t('存在优先级更高的同名技能。', 'A higher-priority skill has the same name.')}</p>}
     {!state ? <Loading label={t('读取技能正文', 'Reading skill document')} /> : state.failed
       ? <><Notice title={t('无法读取技能正文', 'Could not read the skill document')} /><Button variant="outline" className="self-start" disabled={state.refreshing} onClick={onRetry}>{t('重试', 'Retry')}</Button></>
@@ -419,10 +419,10 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
     if (detail && selected.some(item => item.id === detail.id && wasRemoved(item))) setOpenSkill('');
     if (failed || remaining.length || removal.excluded.length) setRemovalResult({
       inventory: null,
-      logs: failed && selected.every(wasRemoved) ? t('已确认目标已移除，卸载命令返回异常。', 'The selected skills were removed, but the uninstall command reported an error.') : '',
+      logs: failed && selected.every(wasRemoved) ? t('已移除所选技能，但卸载命令返回异常。', 'The selected skills were removed, but the uninstall command reported an error.') : '',
       items: [
         ...selected.map(item => ({ skill: item.name, destination: item.path, status: wasRemoved(item) ? 'complete' as const : 'failed' as const,
-          message: wasRemoved(item) ? '' : t('此技能未卸载，请重新检查。', 'This skill was not uninstalled. Check again.') })),
+          message: wasRemoved(item) ? '' : t('此技能未卸载，请刷新技能列表并核对安装位置。', 'This skill was not uninstalled. Check again.') })),
         ...removal.excluded.map(item => ({ skill: item.name, destination: item.path, status: 'failed' as const, message: removalReason(item.reason, t) })),
       ],
     });
@@ -623,19 +623,19 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
           <UpdateCheckFailures key={context+sourceFilter} failures={failedChecks} disabled={busy || checkingContext || checkingUpdates || !!state?.refreshing} zh={t('zh', 'en') === 'zh'} retry={ids => void checkUpdates(ids)} />
           <InventoryToolbarCheckUpdates label={t('检查更新', 'Check updates')} disabledReason={bySource && !updateable.length ? t('此来源下没有可检查更新的技能', 'No skills from this source support update checks') : undefined} scope={bySource ? activeSource?.label : undefined} checking={checkingUpdates} disabled={busy || checkingContext || checkingUpdates || !!state?.refreshing || !updateable.length} onClick={() => void checkUpdates()} />
           {(selecting || eligible.length > 0) && <InventoryToolbarBatchSelect buttonRef={bulkTrigger} label={t('批量选择', 'Select multiple')} cancelLabel={t('取消选择', 'Cancel selection')} selecting={selecting} disabled={busy || (!selecting && !eligible.length)} onClick={() => { setSelection(selecting ? undefined : { context, ids: [] }); setOpenSkill(''); }} />}
-          <Button size="sm" disabled={!anyTarget} onClick={add}><PackagePlusIcon data-icon="inline-start" />{t('添加技能', 'Add skills')}</Button>
+          <Button size="sm" disabled={!anyTarget} onClick={add}><PackagePlusIcon data-icon="inline-start" />{t('安装技能', 'Add skills')}</Button>
         </div>
       </InventoryToolbar>}
       {selecting && <BulkSelectionBar framed count={chosen.length} disabled={busy || !eligible.length} zh={t('zh', 'en') === 'zh'} onSelectAll={() => selectVisible()} onInvert={() => selectVisible(true)}>{policyControls}<Button variant="outline" size="sm" disabled={busy || !batchUpdateable.length} onClick={event => { rememberTrigger(event.currentTarget); setBatchUpdateResult(undefined); setBatchUpdate({ items: batchUpdateable, destination }); }}><CircleArrowUpIcon data-icon="inline-start" />{t('更新', 'Update')}</Button><Button variant="destructive" size="sm" disabled={busy || !uninstallable.length || exceedsRemovalLimit} onClick={event => void reviewRemoval(chosen, event.currentTarget)}><Trash2Icon data-icon="inline-start" />{t('卸载', 'Uninstall')}</Button></BulkSelectionBar>}
       {exceedsRemovalLimit && <p role="status" className="text-sm text-muted-foreground">{t(`每次最多卸载 ${batchLimit} 项。请减少选择。`, `Select at most ${batchLimit} skills to uninstall at once.`)}</p>}
-      {exceedsPolicyLimit && <p role="status" className="text-sm text-muted-foreground">{t(`每次最多为 ${policyLimit} 个技能修改启停或调用设置。`, `Change enablement or invocation for at most ${policyLimit} skills at once.`)}</p>}
+      {exceedsPolicyLimit && <p role="status" className="text-sm text-muted-foreground">{t(`每次最多为 ${policyLimit} 个技能修改启用状态或调用方式。`, `Change enablement or invocation for at most ${policyLimit} skills at once.`)}</p>}
       <div className="app-content inventory-card-scrollbar min-w-0 p-1" data-dsh-inventory-scroll>
       {!enabled ? <><Notice title={t('暂无项目工作区', 'No project workspaces')} description={t('在 DSH 添加项目后，刷新工作区列表。', 'Add a project in DSH, then refresh the workspace list.')} /><Button variant="outline" className="self-center" disabled={checkingContext} onClick={() => void refreshContext()}>{t('刷新', 'Refresh')}</Button></>
         : !state ? <LoadingCards label={t('读取技能', 'Reading skills')} variant="inventory" className="skill-grid gap-3" />
         : state.failed ? <InventoryEmpty kind="failed" zh={t('zh', 'en') === 'zh'} disabled={state.refreshing} onRetry={refresh} onClear={clearFilters} onAdd={add} />
         : <>
-          {state.data?.policy?.status==='error'&&<Alert variant="destructive"><AlertDescription>{t('技能启停与调用设置无法读取，请检查设置文件后刷新。','Enablement and invocation settings could not be read. Check the settings file and refresh.')}<p className="break-all font-mono text-xs">{state.data.policy.file}</p></AlertDescription></Alert>}
-          {state.data?.ownership === 'error' && <Alert variant="destructive"><AlertDescription role="alert">{t('安装记录无法读取，暂不能确认托管归属或执行卸载。已知条目会保留。', 'Installation records could not be read. Managed ownership and removal are unavailable; known items are retained.')}{visible.length > 0 && <Button variant="outline" size="sm" className="mt-2" disabled={state.refreshing} onClick={refresh}>{t('重新读取安装记录', 'Reload installation records')}</Button>}</AlertDescription></Alert>}
+          {state.data?.policy?.status==='error'&&<Alert variant="destructive"><AlertDescription>{t('技能启用与调用设置无法读取，请检查设置文件后刷新。','Enablement and invocation settings could not be read. Check the settings file and refresh.')}<p className="break-all font-mono text-xs">{state.data.policy.file}</p></AlertDescription></Alert>}
+          {state.data?.ownership === 'error' && <Alert variant="destructive"><AlertDescription role="alert">{t('无法读取安装记录，暂时无法确认哪些技能由 Skills Space 管理。已列出的技能仍会显示，暂时无法卸载。', 'Installation records could not be read. Managed ownership and removal are unavailable; known items are retained.')}{visible.length > 0 && <Button variant="outline" size="sm" className="mt-2" disabled={state.refreshing} onClick={refresh}>{t('重新读取安装记录', 'Reload installation records')}</Button>}</AlertDescription></Alert>}
           {partial && <Alert><AlertDescription>{directoryState.failed.length ? t(`以下预设的技能目录未能完整读取：${presetNames(directoryState.failed)}。请检查目录设置后刷新。`, `Skill directories could not be fully read for ${presetNames(directoryState.failed)}. Check their directory settings and refresh.`) : state.data?.managedPartial ? t('共享技能目录未能完整读取，请刷新重试。', 'The shared skill directory could not be fully read. Refresh to retry.') : t('部分技能文件无法读取，请刷新重试。', 'Some skill files could not be read. Refresh to retry.')}</AlertDescription></Alert>}
           {!visible.length ? <InventoryEmpty kind={state.data?.ownership === 'error' ? 'failed' : partial ? 'failed' : filtered ? 'filtered' : 'managed'} zh={t('zh', 'en') === 'zh'} disabled={state.refreshing || (!filtered && !anyTarget)} onRetry={refresh} onClear={clearFilters} onAdd={add} />
             : <div ref={cardGrid} className="skill-grid grid gap-3" data-dsh-inventory-grid>{cardItems.map(item => <InventoryCard key={item.id} onOpen={selecting && !selectable(item) ? undefined : () => selecting ? toggleSkill(item.id) : showCard(item)}>
@@ -804,11 +804,11 @@ function PluginSettings({ config, failed, reload, changePlacement, t, directoryD
     {failed && <Alert variant="destructive"><AlertDescription role="alert">{t("无法重新读取最新设置，当前显示上次确认的值，草稿仍保留。", "Could not reload the latest settings. Showing the last confirmed values; your draft is retained.")}
       <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => requestLeave(()=>{void refreshSettings();})}>{t("重新读取", "Reload")}</Button>
     </AlertDescription></Alert>}
-    <Card><CardHeader><CardTitle>{t("入口展示位置", "Entry placement")}</CardTitle></CardHeader><CardContent aria-busy={pending}>
-      <ToggleGroup type="single" size="sm" className="segmented-control" disabled={pending} value={config.placement} onValueChange={value => void save(value)} aria-label={t("入口展示位置", "Entry placement")}>
-        <ToggleGroupItem value="settings">{t("仅设置", "Settings")}</ToggleGroupItem>
-        <ToggleGroupItem value="sidebar">{t("仅侧栏", "Sidebar")}</ToggleGroupItem>
-        <ToggleGroupItem value="both">{t("两边显示", "Both")}</ToggleGroupItem>
+    <Card><CardHeader><CardTitle>{t("入口位置", "Entry placement")}</CardTitle></CardHeader><CardContent aria-busy={pending}>
+      <ToggleGroup type="single" size="sm" className="segmented-control" disabled={pending} value={config.placement} onValueChange={value => void save(value)} aria-label={t("入口位置", "Entry placement")}>
+        <ToggleGroupItem value="settings">{t("仅在设置中", "Settings")}</ToggleGroupItem>
+        <ToggleGroupItem value="sidebar">{t("仅在侧栏", "Sidebar")}</ToggleGroupItem>
+        <ToggleGroupItem value="both">{t("设置和侧栏", "Both")}</ToggleGroupItem>
       </ToggleGroup>
       {(pending || result === "failed") && <p className={result === "failed" ? "mt-2 text-sm text-destructive" : "mt-2 text-sm text-muted-foreground"} role="status">
         {pending ? t("正在保存入口位置…", "Saving entry placement…") : t("无法保存入口位置，请重新选择展示位置重试。", "Could not save entry placement. Select a placement again to retry.")}
@@ -816,7 +816,7 @@ function PluginSettings({ config, failed, reload, changePlacement, t, directoryD
     </CardContent></Card>
     <AlertDialog open={confirmLeave} onOpenChange={open=>{if(!open){setConfirmLeave(false);pendingNavigation.current=undefined;}}}>
       <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{t('保存 DSH 设置？','Save DSH settings?')}</AlertDialogTitle>
-        <AlertDialogDescription>{t('有未保存的修改。','You have unsaved changes.')}</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogDescription>{t('修改尚未保存。','You have unsaved changes.')}</AlertDialogDescription></AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel>{t('继续编辑','Keep editing')}</AlertDialogCancel>
           <Button variant="outline" onClick={discardAndContinue}>{t('放弃修改','Discard changes')}</Button>
           <Button disabled={!editor.current?.canSave} onClick={()=>{continuing.current=true;setConfirmLeave(false);editor.current?.save();}}>{t('保存并继续','Save and continue')}</Button>
@@ -828,8 +828,8 @@ function PluginSettings({ config, failed, reload, changePlacement, t, directoryD
       <Hint text={t('重新读取','Reload')}><Button variant="outline" size="icon-sm" disabled={directoryPending||pending||refreshingSettings} aria-label={t('重新读取 DSH 设置','Reload DSH settings')} onClick={()=>requestLeave(()=>{void refreshSettings();})}><RefreshCwIcon aria-hidden="true"/></Button></Hint>
     </div>
     {configurationError&&<Alert variant="destructive" role="alert"><AlertDescription>{configurationError}</AlertDescription></Alert>}
-    <Card><CardHeader><div className="flex min-w-0 items-center justify-between gap-3"><CardTitle>{t('Agent 预设', 'Agent presets')}</CardTitle>{config.configuration&&<Button variant="outline" size="sm" disabled={directoryPending||refreshingSettings||openingConfiguration||!config.configuration.exists||!config.configuration.canOpen} onClick={()=>requestLeave(()=>{void openConfiguration();})}><FilePenLineIcon data-icon="inline-start" aria-hidden="true"/>{openingConfiguration?t('正在打开…','Opening…'):t('打开配置文件','Open configuration file')}</Button>}</div><CardDescription>{t('选择要配置技能目录的 Agent 预设。', 'Choose the Agent preset whose skill directories you want to configure.')}</CardDescription></CardHeader>
-      <CardContent>{config.presets.length ? <PresetChoiceCards label={t('Agent 预设', 'Agent presets')} value={selected?.id ?? ''} disabled={directoryPending||refreshingSettings}
+    <Card><CardHeader><div className="flex min-w-0 items-center justify-between gap-3"><CardTitle>{t('智能体预设', 'Agent presets')}</CardTitle>{config.configuration&&<Button variant="outline" size="sm" disabled={directoryPending||refreshingSettings||openingConfiguration||!config.configuration.exists||!config.configuration.canOpen} onClick={()=>requestLeave(()=>{void openConfiguration();})}><FilePenLineIcon data-icon="inline-start" aria-hidden="true"/>{openingConfiguration?t('正在打开…','Opening…'):t('打开配置文件','Open configuration file')}</Button>}</div><CardDescription>{t('选择要配置技能目录的智能体预设。', 'Choose the Agent preset whose skill directories you want to configure.')}</CardDescription></CardHeader>
+      <CardContent>{config.presets.length ? <PresetChoiceCards label={t('智能体预设', 'Agent presets')} value={selected?.id ?? ''} disabled={directoryPending||refreshingSettings}
         choices={config.presets.map(item => ({ key: item.id, identifier: item.id, ...presetText(item, t) }))} onChange={choosePreset} /> : <DshPresetEmpty zh={t("zh","en")==="zh"}/>}</CardContent>
     </Card>
     {selected && <Card><CardHeader><CardTitle>{t(`技能目录（${presetText(selected, t).name}）`, `Skill directories (${presetText(selected, t).name})`)}</CardTitle></CardHeader>
@@ -874,11 +874,11 @@ function PluginSettings({ config, failed, reload, changePlacement, t, directoryD
 }
 
 function directoryRestriction(reason: string, t: Translate) {
-  if (reason === 'multiple-providers') return t('该预设组合了多份技能目录配置，请在宿主的预设配置中分别修改。', 'This preset combines multiple skill directory configurations. Edit them in the host preset configuration.');
-  if (reason === 'nested-provider') return t('目录配置位于嵌套配置中，请在宿主的预设配置中修改。', 'The directory settings are nested. Edit them in the host preset configuration.');
+  if (reason === 'multiple-providers') return t('该预设组合了多份技能目录配置，请在 DSH 的预设配置中分别修改。', 'This preset combines multiple skill directory configurations. Edit them in the host preset configuration.');
+  if (reason === 'nested-provider') return t('目录配置位于嵌套配置中，请在 DSH 的预设配置中修改。', 'The directory settings are nested. Edit them in the host preset configuration.');
   if (reason === 'wrapped-provider') return t('目录由其他插件提供，请在对应插件配置中修改。', 'Another plugin provides these directories. Edit that plugin’s configuration.');
-  if (reason === 'dynamic-fields') return t('部分目录由动态配置决定，请在宿主的预设配置中修改。', 'Some directories depend on dynamic configuration. Edit them in the host preset configuration.');
-  return t('宿主未提供此预设的编辑入口，当前只能查看。', 'The host has no editing entry for this preset. These settings are read-only.');
+  if (reason === 'dynamic-fields') return t('部分目录由动态配置决定，请在 DSH 的预设配置中修改。', 'Some directories depend on dynamic configuration. Edit them in the host preset configuration.');
+  return t('DSH 不支持编辑此预设，仅可查看。', 'The host has no editing entry for this preset. These settings are read-only.');
 }
 function toggleLabel(value: boolean | null, t: Translate) {
   return value === null ? t("由预设决定", "Set by the preset") : value ? t("开启", "On") : t("关闭", "Off");

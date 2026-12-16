@@ -34,12 +34,12 @@ export function WorkshopEvaluationForm({zh, draft, agents, value, home = '', bus
     }
   }
   return <Modal compact open layout="prompt" title={t('评估「'+draft.title+'」','Evaluate '+draft.title)}
-    description={t('在下方写下你这次想重点评估什么。','Describe what you would like this evaluation to focus on.')} busy={busy} onClose={onClose}>
+    description={t('描述你希望重点评估的内容。','Describe what you would like this evaluation to focus on.')} busy={busy} onClose={onClose}>
     <div className="flex min-w-0 flex-col gap-2">
       <WorkshopPromptComposer zh={zh} agents={agents} agent={value.agent} agentLabel={t('评估智能体','Evaluation Agent')}
         model={value.model} onModel={model=>onChange({model})} onAgent={agent=>onChange({agent,model:draft.modelChoices?.[agent]??null})} busy={busy} canSubmit={available}
-        id="evaluation-focus" inputLabel={t('评估需求','Evaluation request')} maxLength={16000}
-        placeholder={t('例如：我想知道它的结果能不能直接用，哪些地方还需要我核对。','For example, which parts of the result can I use directly, and which should I double-check?')}
+        id="evaluation-focus" inputLabel={t('评估重点','Evaluation request')} maxLength={16000}
+        placeholder={t('例如，检查生成的内容是否准确、完整，能否直接使用。','For example, which parts of the result can I use directly, and which should I double-check?')}
         value={value.focus} onInput={focus=>onChange({focus})} submitLabel={t('开始评估','Start evaluation')} showSubmitLabel onSubmit={onSubmit}
         context={<AttachmentChips paths={value.attachments} home={home} zh={zh} disabled={busy}
           onRemove={file=>onChange({attachments:value.attachments.filter(path=>path!==file)})}/>}

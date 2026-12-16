@@ -94,7 +94,7 @@ export function PiManagement({ref,zh,home,projects,initialTarget,disabled,onBack
       if(settingsDirty){
         value=await invoke<PiSettings>("upstream_pi_save",{change:{target,revision:value.revision,entries,skillCommands,...(Object.keys(codePatch).length?{codemode:codePatch}:{})},builtins:null});wrote=true;
       }
-      accept(value);notifySuccess(t("已保存，请在 Pi 中运行 /reload。","Saved. Run /reload in Pi to apply changes."));return true;}
+      accept(value);notifySuccess(t("已保存，在 Pi 中运行 /reload 后生效。","Saved. Run /reload in Pi to apply changes."));return true;}
     catch(reason){
       const fallback=t("Pi 设置保存失败，请重新保存。","Pi settings could not be saved. Save again.");
       if(trustSaved)setError(t("项目信任已保存。","Project trust saved. ")+notificationError(String(reason),zh,fallback));
@@ -117,13 +117,13 @@ export function PiManagement({ref,zh,home,projects,initialTarget,disabled,onBack
     event.preventDefault();
     requestLeave(()=>{
       allowClose.current=true;
-      void getCurrentWindow().destroy().catch(reason=>{allowClose.current=false;setError(String(reason),t("窗口未关闭，请再次关闭。","The window did not close. Close it again."));});
+      void getCurrentWindow().destroy().catch(reason=>{allowClose.current=false;setError(String(reason),t("无法关闭窗口，请重试。","The window did not close. Close it again."));});
     });
   });
   useEffect(()=>{
     let disposed=false;
     let unlisten:(()=>void)|undefined;
-    void getCurrentWindow().onCloseRequested(event=>closeRequested(event)).then(stop=>{if(disposed)stop();else unlisten=stop;}).catch(reason=>setError(String(reason),t("关闭确认未就绪，请先保存修改。","Close confirmation is unavailable. Save changes before closing.")));
+    void getCurrentWindow().onCloseRequested(event=>closeRequested(event)).then(stop=>{if(disposed)stop();else unlisten=stop;}).catch(reason=>setError(String(reason),t("请先保存修改，再关闭窗口。","Close confirmation is unavailable. Save changes before closing.")));
     return()=>{disposed=true;unlisten?.();};
   },[]);
   useEffect(()=>{
@@ -184,7 +184,7 @@ export function PiManagement({ref,zh,home,projects,initialTarget,disabled,onBack
             <FolderOpenIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             {editingDirectory===index?<Input autoFocus className="min-w-0 flex-1" name={`pi-directory-${index}`} disabled={locked} value={directory} spellCheck={false} autoComplete="off" aria-label={`${t("技能目录","Skill directory")} ${index+1}`} onChange={event=>{setDirectories(values=>values.map((value,at)=>at===index?event.target.value:value));}} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();editDirectoryButton.current?.focus();setEditingDirectory(null);}}} />:<OverflowText text={directory} displayText={piDirectoryDisplayPath(directory)} className="block min-w-0 flex-1 truncate text-sm" />}
             <Button ref={editingDirectory===index?editDirectoryButton:undefined} variant="ghost" size="sm" disabled={locked} aria-label={`${editingDirectory===index?t('完成目录编辑','Finish editing directory'):t('编辑目录','Edit directory')} ${index+1}`} onClick={()=>setEditingDirectory(editingDirectory===index?null:index)}>{editingDirectory===index?<CheckIcon aria-hidden="true" />:<PencilIcon aria-hidden="true" />}{editingDirectory===index?t('完成','Done'):t('编辑','Edit')}</Button>
-            <Hint text={t("移除目录配置","Remove directory entry")} disabled={locked}><Button variant="ghost" size="icon-sm" disabled={locked} aria-label={`${t("移除目录配置","Remove directory entry")} ${index+1}`} onClick={()=>{setDirectories(values=>values.filter((_,at)=>at!==index));setEditingDirectory(null);}}><Trash2Icon aria-hidden="true" /></Button></Hint>
+            <Hint text={t("移除目录","Remove directory entry")} disabled={locked}><Button variant="ghost" size="icon-sm" disabled={locked} aria-label={`${t("移除目录","Remove directory entry")} ${index+1}`} onClick={()=>{setDirectories(values=>values.filter((_,at)=>at!==index));setEditingDirectory(null);}}><Trash2Icon aria-hidden="true" /></Button></Hint>
           </div>)}
           {!directories.length&&!addingDirectory&&<p className="text-sm text-muted-foreground">{t('未添加','No additional directories')}</p>}
           {addingDirectory&&<Field className="gap-1.5" data-invalid={!!directoryError}>
@@ -215,13 +215,13 @@ export function PiManagement({ref,zh,home,projects,initialTarget,disabled,onBack
           <Choice id={`${id}-call-mode`} className="w-48 shrink-0" label={t('调用方式','Tool calls')} value={callMode} disabled={locked||!code} options={[...(project?[{value:'inherit',label:t('跟随全局','Follow global'),icon:RotateCcwIcon}]:[]),{value:'on',label:t('直接调用','Direct calls'),icon:MousePointerClickIcon},{value:'only',label:t('仅脚本调用','Script calls only'),icon:CodeXmlIcon}]} onChange={setCallMode}/>
         </Field>
         <Field orientation="horizontal" data-disabled={locked||!code} data-invalid={budgetError}>
-          <FieldContent className="self-start"><div className="flex items-center gap-1"><FieldLabel htmlFor={`${id}-budget${project?'-mode':''}`}>{t('工具预算','Tool budget')}</FieldLabel><HelpPopover label={t('工具预算说明','Tool budget help')}>
+          <FieldContent className="self-start"><div className="flex items-center gap-1"><FieldLabel htmlFor={`${id}-budget${project?'-mode':''}`}>{t('工具说明长度限制','Tool budget')}</FieldLabel><HelpPopover label={t('工具说明长度限制帮助','Tool budget help')}>
             <p>{t('默认值为 3000。设为 0 时不预先展示工具说明，模型通过搜索查找工具。','Defaults to 3000. Set to 0 to omit tool descriptions from the initial context and let the model find tools through search.')}</p>
             <p>{t('超出预算的工具仍可使用；此设置不限制工具执行结果或模型回复的长度。','Tools beyond the budget remain available. This setting does not limit tool results or model responses.')}</p>
-          </HelpPopover></div><FieldDescription>{t('控制代码模式中工具说明的长度，单位为 token。','Control the length of tool descriptions in code mode, measured in tokens.')}</FieldDescription>{budgetError&&<FieldError id={`${id}-budget-error`}>{t('请输入不小于 0 的数字。','Enter a number greater than or equal to 0.')}</FieldError>}</FieldContent>
+          </HelpPopover></div><FieldDescription>{t('设置代码模式下预先加载的工具说明长度，单位为 token。','Control the length of tool descriptions in code mode, measured in tokens.')}</FieldDescription>{budgetError&&<FieldError id={`${id}-budget-error`}>{t('请输入不小于 0 的数字。','Enter a number greater than or equal to 0.')}</FieldError>}</FieldContent>
           <div className="flex shrink-0 flex-col gap-2">
-            {project&&<Choice id={`${id}-budget-mode`} className="w-48" label={t('工具预算设置','Tool budget setting')} value={toolBudget==='inherit'?'inherit':'custom'} options={[{value:'inherit',label:t('跟随全局','Follow global'),icon:RotateCcwIcon},{value:'custom',label:t('自定义','Custom'),icon:SlidersHorizontalIcon}]} disabled={locked||!code} onChange={value=>setToolBudget(value==='inherit'?'inherit':String(code?.inlineBudget??code?.inheritedInlineBudget??3000))}/>}
-            {toolBudget!=='inherit'&&<Input id={`${id}-budget`} className="w-48" name="pi-tool-budget" aria-label={t('工具预算','Tool budget')} autoComplete="off" type="number" inputMode="decimal" min={0} step="any" value={toolBudget} disabled={locked||!code} aria-invalid={budgetError} aria-describedby={budgetError?`${id}-budget-error`:undefined} onChange={event=>setToolBudget(event.target.value)}/>}
+            {project&&<Choice id={`${id}-budget-mode`} className="w-48" label={t('工具说明长度限制设置','Tool budget setting')} value={toolBudget==='inherit'?'inherit':'custom'} options={[{value:'inherit',label:t('跟随全局','Follow global'),icon:RotateCcwIcon},{value:'custom',label:t('自定义','Custom'),icon:SlidersHorizontalIcon}]} disabled={locked||!code} onChange={value=>setToolBudget(value==='inherit'?'inherit':String(code?.inlineBudget??code?.inheritedInlineBudget??3000))}/>}
+            {toolBudget!=='inherit'&&<Input id={`${id}-budget`} className="w-48" name="pi-tool-budget" aria-label={t('工具说明长度限制','Tool budget')} autoComplete="off" type="number" inputMode="decimal" min={0} step="any" value={toolBudget} disabled={locked||!code} aria-invalid={budgetError} aria-describedby={budgetError?`${id}-budget-error`:undefined} onChange={event=>setToolBudget(event.target.value)}/>}
           </div>
         </Field>
       </FieldGroup></CardContent></Card>
@@ -243,7 +243,7 @@ export function PiManagement({ref,zh,home,projects,initialTarget,disabled,onBack
       <AlertDialogContent size="sm" aria-busy={saving} onEscapeKeyDown={event=>{if(saving)event.preventDefault();}}>
         <AlertDialogHeader>
           <AlertDialogTitle>{t("保存 Pi 设置？","Save Pi settings?")}</AlertDialogTitle>
-          <AlertDialogDescription>{t("有未保存的修改。","You have unsaved changes.")}</AlertDialogDescription>
+          <AlertDialogDescription>{t("修改尚未保存。","You have unsaved changes.")}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={saving} onClick={cancelLeave}>{t("继续编辑","Keep editing")}</AlertDialogCancel>

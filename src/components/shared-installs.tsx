@@ -63,9 +63,9 @@ function Locations({ group, agents, home, zh, onDirectory, confirm = false, busy
   const creates = confirm && !group.locations.some(item => item.action === "shared");
   const readers = agents.filter(a => a.sharedDirectory && a.installationStatus === "confirmed").map(a => a.name);
   const action = {
-    shared: t("保留为共享目录", "Keep as shared folder"),
+    shared: t("作为共享目录", "Keep as shared folder"),
     link: t("将原目录替换为符号链接", "Replace this folder with a symbolic link"),
-    retire: t("移除原目录，直接读取共享目录", "Remove this copy and read the shared folder directly"),
+    retire: t("删除原目录，改用共享目录", "Remove this copy and read the shared folder directly"),
     keep: t("保持不变", "Keep unchanged"),
   };
   return <div className="flex min-w-0 flex-col gap-3 rounded-lg bg-muted/40 p-3 text-xs">
@@ -74,7 +74,7 @@ function Locations({ group, agents, home, zh, onDirectory, confirm = false, busy
       <span className="break-all font-mono">{displayHomePath(group.shared,home)}</span>
       <span className="text-muted-foreground">{readers.length
         ? t(`${readers.join("、")} 也能使用此技能。`, `Also available to ${readers.join(", ")}.`)
-        : t("读取共享目录的 Agent 也能使用此技能。", "Agents reading this folder will also have access.")}</span>
+        : t("读取共享目录的智能体也能使用此技能。", "Agents reading this folder will also have access.")}</span>
     </div>}
     {group.locations.map((item,index) => <div key={item.path} className="flex min-w-0 flex-col items-start gap-1">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -87,7 +87,7 @@ function Locations({ group, agents, home, zh, onDirectory, confirm = false, busy
       </div>
       <DirectoryLink path={item.path} home={home} zh={zh} disabled={busy} onOpen={onDirectory}/>
       {item.differences.length > 0 && <div className="text-muted-foreground">
-        <p>{group.state === "sync" ? t("与共享目录不同的文件", "Files differing from the shared folder") : t("与首个目录不同的文件", "Files differing from the first folder")}</p>
+        <p>{group.state === "sync" ? t("与共享目录不同的文件", "Files differing from the shared folder") : t("与第一个目录存在差异的文件", "Files differing from the first folder")}</p>
         <ul className="mt-1 break-all font-mono">{item.differences.map(file => <li key={file}>{file}</li>)}</ul>
       </div>}
     </div>)}
@@ -97,10 +97,10 @@ function Locations({ group, agents, home, zh, onDirectory, confirm = false, busy
 function finding(group: SharedReview, zh: boolean) {
   const count = group.locations.length;
   if (canConsolidate(group) && !hasDifferences(group)) {
-    return zh ? `本地发现 ${count} 份相同技能文件。` : `All ${count} installations have identical files.`;
+    return zh ? `发现 ${count} 份内容相同的技能。` : `All ${count} installations have identical files.`;
   }
   const notice = copyNotice(group, zh);
-  return zh ? `本地发现 ${count} 份同名技能。${notice}` : `${count} installations. ${notice}`;
+  return zh ? `发现 ${count} 份同名技能。${notice}` : `${count} installations. ${notice}`;
 }
 
 function FolderDetails({ expanded, children, ...props }: FolderProps & {expanded: boolean; children: React.ReactNode}) {
@@ -123,8 +123,8 @@ function FolderDetails({ expanded, children, ...props }: FolderProps & {expanded
 function suggestion(group: SharedReview, zh: boolean) {
   switch (group.state) {
     case "different": return zh ? "先查看文件差异，确认要保留的内容。" : "Keep separate copies and compare the files.";
-    case "protected": return zh ? "保留现有目录，在对应的 Agent 或工具中管理。" : "Keep these installations in their original tool.";
-    case "source": return zh ? "建议按各自的来源分别更新。" : "Keep and update each installation separately.";
+    case "protected": return zh ? "保留现有目录，在对应的智能体或工具中管理。" : "Keep these installations in their original tool.";
+    case "source": return zh ? "请分别从各自的来源更新。" : "Keep and update each installation separately.";
     case "unknown": return zh ? "确认可以读取标出的目录后，点击“重新检查”。" : "Check read access to the marked folder and try again.";
     default: return null;
   }
@@ -145,7 +145,7 @@ function Plan({ group, agents, home, zh, onDirectory, busy }: FolderProps) {
     <div className="text-sm leading-relaxed">
       {linked && <p>{zh ? `${linked} 通过符号链接调用该技能。` : `${linked} will access this skill through a symbolic link.`}</p>}
       {direct && <p>{zh ? `${direct} 直接从共享目录调用该技能。` : `${direct} will read the shared folder directly.`}</p>}
-      {!existing && !readers.length && <p>{zh ? "其他读取共享目录的 Agent 也能使用此技能。" : "Other Agents reading the shared folder will also have access."}</p>}
+      {!existing && !readers.length && <p>{zh ? "其他读取共享目录的智能体也能使用此技能。" : "Other Agents reading the shared folder will also have access."}</p>}
     </div>
   </div>;
 }
@@ -172,13 +172,13 @@ export function SharedInstalls({ name, target, review, agents, home, zh, onClose
   const scope = target.scope === "global" ? t("全局", "Global") : displayHomePath(target.projectPath ?? "", home);
   const locations = { agents, home, zh, onDirectory, busy };
   const labels = {
-    complete: keepBackup ? t("已整理，原目录已备份。", "Consolidated. Original folders backed up.")
-      : t("已整理，未保留原目录备份。", "Consolidated without keeping a backup."),
+    complete: keepBackup ? t("整理完成，已备份原目录。", "Consolidated. Original folders backed up.")
+      : t("整理完成，未创建备份。", "Consolidated without keeping a backup."),
     cleanupFailed: t("已整理，但未能清理全部临时文件。", "Consolidated, but some temporary files remain."),
     changed: t("技能文件、目录或来源已变化。请重新检查后再整理。", "The files, folders or source changed. Check again before continuing."),
     backupFailed: keepBackup ? t("无法备份原目录，技能文件未变。", "Could not back up the original folders. No files changed.")
       : t("无法创建临时目录，技能文件未变。", "Could not prepare temporary storage. No files changed."),
-    restored: t("整理未完成，原目录已保留或恢复。", "Consolidation stopped. Original folders were kept or restored."),
+    restored: t("整理失败，原目录已保留或恢复。", "Consolidation stopped. Original folders were kept or restored."),
     recovery: t("部分目录未能恢复，请打开恢复目录核对原文件。", "Some folders could not be restored. Check the recovery folder.")
   };
   async function apply() {
@@ -220,7 +220,7 @@ export function SharedInstalls({ name, target, review, agents, home, zh, onClose
   const next = t("下一步", "Next");
   const discardChanges = !keepBackup && chosen.some(hasDifferences);
   const differenceWarning = keepBackup
-    ? t("副本中的改动只保留在备份里。", "Changes in the copies will remain in the backup only.")
+    ? t("副本中的修改仅保存在备份中。", "Changes in the copies will remain in the backup only.")
     : t("将使用共享目录中的版本。", "The shared version will be used.");
   const submit = discardChanges ? t("舍弃改动并整理", "Discard changes and consolidate")
     : !keepBackup ? t("不备份，直接整理", "Consolidate without backup")
@@ -263,8 +263,8 @@ export function SharedInstalls({ name, target, review, agents, home, zh, onClose
         </label>}
         <div className="divide-y">{[...ready,...manual,...skipped].map(group => {
           const count = group.locations.length;
-          const plan = group.state === "sync" ? t("将同步副本改为符号链接", "Replace synced copies with symbolic links")
-            : t(`将 ${count} 份技能文件合为 1 份`, `Consolidate ${count} installations into one`);
+          const plan = group.state === "sync" ? t("将副本替换为符号链接", "Replace synced copies with symbolic links")
+            : t(`将 ${count} 份文件合并为 1 份共享技能`, `Consolidate ${count} installations into one`);
           const title = single ? plan : `${group.name} · ${plan}`;
           return <section className="flex min-w-0 flex-col gap-3 py-4 first:pt-0 last:pb-0" key={group.name}>
             {canConsolidate(group) ? <>
@@ -275,7 +275,7 @@ export function SharedInstalls({ name, target, review, agents, home, zh, onClose
               <div className={single ? "space-y-3" : "space-y-3 pl-7"}>
                 <Plan group={group} {...locations} />
                 {hasDifferences(group) && <FolderDetails group={group} {...locations} expanded={false}>
-                  <p>{t("将使用共享目录中的版本，副本中的改动不会合并。", "Use the shared version without merging changes from the copies.")}</p>
+                  <p>{t("整理后使用共享版本，副本中的修改不会合并。", "Use the shared version without merging changes from the copies.")}</p>
                 </FolderDetails>}
               </div>
             </> : <FolderDetails group={group} {...locations} expanded={!!single}>
@@ -293,7 +293,7 @@ export function SharedInstalls({ name, target, review, agents, home, zh, onClose
           <Locations group={group} {...locations} confirm />
         </section>)}
         <div className="space-y-3 border-t pt-3 text-sm">
-          <p>{t("修改共享文件目录，其他调用此技能的 Agent 自动同步。", "Agents using this skill automatically see changes to files in the shared folder.")}</p>
+          <p>{t("修改共享目录中的技能文件后，所有共用该目录的智能体都会使用修改后的内容。", "Agents using this skill automatically see changes to files in the shared folder.")}</p>
           <div className="space-y-1">
             <label className="flex w-fit cursor-pointer items-center gap-2">
               <Checkbox checked={keepBackup} disabled={busy} onCheckedChange={value => setKeepBackup(value === true)} />

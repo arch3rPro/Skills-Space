@@ -179,13 +179,13 @@ export function mergeDshStates(inventory:Inventory|null,snapshot:DshSnapshot):In
 }
 export function dshReadOnlyReason(reason:string|null,zh:boolean):string{
   const messages:Record<string,[string,string]>={
-    'unsupported-version':['无法验证此安装的配置接口',"This installation’s configuration interface could not be verified"],
-    'unsupported-configuration':['无法从此安装验证技能设置接口，应用内只读','The skill settings interface could not be verified for this installation; read-only here'],
-    'shared-configuration':['此设置来自共享配置，应用内只读',"This setting comes from shared configuration and is read-only here"],
+    'unsupported-version':['无法确认当前 DSH 是否支持修改配置。',"This installation’s configuration interface could not be verified"],
+    'unsupported-configuration':['无法确认当前 DSH 是否支持修改技能设置，仅可查看。','The skill settings interface could not be verified for this installation; read-only here'],
+    'shared-configuration':['此设置由多个配置共用，无法在此修改。',"This setting comes from shared configuration and is read-only here"],
     'complex-yaml':['此文件的 YAML 写法不支持应用内编辑',"This YAML syntax cannot be edited in the app"],
-    dynamic:['此设置由表达式生成，应用内只读',"This setting uses an expression and is read-only here"],
+    dynamic:['此设置由表达式生成，请在配置文件中修改。',"This setting uses an expression and is read-only here"],
     'home-overlay':['此设置使用用户配置，应用内只读',"This setting uses user configuration and is read-only here"],
-    'parent-preset':['此设置继承自预设，应用内只读',"This setting is inherited from a preset and is read-only here"],
+    'parent-preset':['此设置继承自预设，无法在此修改。',"This setting is inherited from a preset and is read-only here"],
     'incomplete-bundles':['配置依赖缺失或版本不兼容，应用内只读','Configuration dependencies are missing or incompatible; read-only here'],
     'relative-path':['启动目录未确定，无法解析相对技能目录','The launch directory is unknown; relative skill roots cannot be resolved'],
     inherited:['此设置不支持应用内编辑',"This setting cannot be edited in the app"],

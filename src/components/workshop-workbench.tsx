@@ -389,10 +389,10 @@ export function WorkshopWorkbench({ renderPastComparison, renderEvaluation, id, 
   } else if (!running && evaluationActions?.length) {
     reminder=<ActionReminder key={id+'evaluation'+lastMessage?.id} title={t('评估完成，接下来想做什么？','Evaluation complete. What would you like to do next?')} zh={zh} actions={evaluationActions}/>;
   } else if (!running && onConfirm) {
-    const title=currentPlan?.skill==='optimizer'?t('生成修改版？当前仍使用原版','Generate a revision? The original stays in use.'):currentPlan?.sample?t('按这个方案创建技能吗？','Create the skill as proposed?'):t('按这个方案继续吗？','Proceed with this plan?');
+    const title=currentPlan?.skill==='optimizer'?t('生成修改版？当前仍使用原版','Generate a revision? The original stays in use.'):currentPlan?.sample?t('确认按此方案创建技能？','Create the skill as proposed?'):t('按这个方案继续吗？','Proceed with this plan?');
     const actions:WorkshopAction[]=[
       {label:confirmLabel??t('按方案构建','Build this plan'), onSelect:onConfirm, disabled:disabled||sendDisabled||!!input.trim()||!!composerFiles},
-      {label:t('需要调整，继续讨论','Make changes in the conversation'), dismiss:true, disabled,
+      {label:t('继续调整方案','Make changes in the conversation'), dismiss:true, disabled,
         onSelect:()=>document.getElementById('workshop-message')?.focus()},
     ];
     if(onReviewPlan) actions.push({label:t('查看完整方案','View full plan'),onSelect:()=>{setDiff(undefined);onReviewPlan();}});
@@ -543,7 +543,7 @@ export function WorkshopWorkbench({ renderPastComparison, renderEvaluation, id, 
                     <AgentLogo name={message.agent??agent} size={14}/>
                     <span className="font-medium text-foreground">{speakerName}</span>
                     <span aria-hidden="true">·</span>
-                    {preparation?t('评估准备','Evaluation preparation'):message.revisionTrial?t('同例试跑','Revision trial'):message.creationTrial?t('试用','Trial'):message.skill==='evaluator'?t('评估','Evaluation'):message.skill==='optimizer'?t('优化','Optimization'):t('创建','Creation')}
+                    {preparation?t('评估准备','Evaluation preparation'):message.revisionTrial?t('用同一示例试用','Revision trial'):message.creationTrial?t('试用','Trial'):message.skill==='evaluator'?t('评估','Evaluation'):message.skill==='optimizer'?t('优化','Optimization'):t('创建','Creation')}
                   </span>
                 </Hint>
                 {elapsed}
@@ -567,7 +567,7 @@ export function WorkshopWorkbench({ renderPastComparison, renderEvaluation, id, 
               </>:message.preview&&!message.clarification?null:message.plan&&message!==currentPlan?<Collapsible>
                 <CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="group"><ChevronRightIcon className="group-data-[state=open]:rotate-90"/>{t('之前的方案','Previous plan')}</Button></CollapsibleTrigger>
                 <CollapsibleContent className="pt-2"><SkillMarkdown conversation content={message.text} zh={zh} onOpenExternal={onOpenExternal}/></CollapsibleContent>
-              </Collapsible>:assessment&&message.text?<Collapsible><CollapsibleTrigger asChild><Button variant="ghost" size="sm">{t('查看评估返回内容','View evaluation response')}</Button></CollapsibleTrigger><CollapsibleContent><SkillMarkdown conversation content={message.text} zh={zh} onOpenExternal={onOpenExternal}/></CollapsibleContent></Collapsible>:message.text&&<SkillMarkdown conversation content={message.text} zh={zh} onOpenExternal={onOpenExternal}/>)}
+              </Collapsible>:assessment&&message.text?<Collapsible><CollapsibleTrigger asChild><Button variant="ghost" size="sm">{t('查看评估原始回答','View evaluation response')}</Button></CollapsibleTrigger><CollapsibleContent><SkillMarkdown conversation content={message.text} zh={zh} onOpenExternal={onOpenExternal}/></CollapsibleContent></Collapsible>:message.text&&<SkillMarkdown conversation content={message.text} zh={zh} onOpenExternal={onOpenExternal}/>)}
               {copyAnswer&&(message===currentPlan||!message.plan)&&<div className="workshop-reply-actions">{copyAnswer}</div>}
               {!message.created&&!!message.runId&&!!message.changes?.length&&<div>
                 <Button variant="ghost" size="sm" className="max-w-full text-muted-foreground" onClick={()=>void showChanges(message)}>
@@ -598,7 +598,7 @@ export function WorkshopWorkbench({ renderPastComparison, renderEvaluation, id, 
               {promptEditor??<>
               <label htmlFor="workshop-message" className="sr-only">{t('发送消息','Send a message')}</label>
               <Textarea autoComplete="off" id="workshop-message" rows={2} variant="plain" className="max-h-40 resize-none bg-transparent" value={input} disabled={disabled} maxLength={16000} aria-describedby="workshop-composer-help"
-                onChange={event=>onInput(event.target.value)} placeholder={onConfirm?t('补充要求，或告诉我方案哪里需要调整…','Add details or refine the plan…'):t('描述你的想法，输入 / 调用技能…','Describe what you need. Type / to choose a skill…')}
+                onChange={event=>onInput(event.target.value)} placeholder={onConfirm?t('补充要求或描述需要调整的内容…','Add details or refine the plan…'):t('描述你的想法，输入 / 调用技能…','Describe what you need. Type / to choose a skill…')}
                 onKeyDown={event=>{if(event.nativeEvent.isComposing||event.keyCode===229)return;if(onInputKeyDown?.(event))return;if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();if(canSend)onSend();}}}/>
               </>}
               <div className="flex min-w-0 items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-2">{attachButton}<Hint text={agentName||agent} focusable><span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"><AgentLogo name={agent} size={14}/><span>{agentName||agent}</span></span></Hint></div>

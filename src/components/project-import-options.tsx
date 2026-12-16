@@ -10,9 +10,9 @@ export function ProjectImportOptions({ options, include, exclude, disabled, zh, 
 }) {
   const t = (cn: string, en: string) => zh ? cn : en;
   const fields = [
-    { key: "recursive", label: t("包含子项目", "Include subprojects"), help: t("同时查找工作区子项目依赖中提供的技能。", "Also find skills provided by workspace subproject dependencies.") },
+    { key: "recursive", label: t("包含子项目", "Include subprojects"), help: t("同时检查子项目的依赖。", "Also find skills provided by workspace subproject dependencies.") },
     { key: "remote", label: t("包含 Git 来源", "Include Git sources"), help: t("同时处理项目或依赖包在 package.json 的 skills 字段中声明的 Git 技能。", "Also process Git skills declared in the project or dependency package's package.json skills field.") },
-    { key: "cleanup", label: t("清理失效技能", "Remove stale skills"), help: t("删除已不再使用的项目技能。可能影响共用目录的其他智能体，确认前会列出删除清单。", "Remove stale project skills. This may affect other Agents sharing the folder; review the removal list before confirming.") },
+    { key: "cleanup", label: t("清理失效技能", "Remove stale skills"), help: t("删除项目不再依赖的技能。确认前可查看删除清单及受影响的智能体。", "Remove stale project skills. This may affect other Agents sharing the folder; review the removal list before confirming.") },
   ] as const;
   return <details>
     <summary className="w-fit cursor-pointer rounded-sm text-xs text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring">{t("更多设置", "More settings")}</summary>

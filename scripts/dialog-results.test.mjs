@@ -30,7 +30,7 @@ test('mixed removal shows only actionable incomplete paths',()=>{
  const html=render('OperationResults',{operation:{action:'remove'},result:result([item('gone','complete',[removal('/home/test/gone','removed')]),item('partial','uncertain',[removal('/home/test/already-removed','removed'),removal('/home/test/still-here','retained'),removal('/home/test/unselected-copy','retained',false)])])});
  assert.match(html,/still-here/);
  assert.ok(!html.includes('/gone')&&!html.includes('already-removed')&&!html.includes('unselected-copy'));
- assert.match(html,/未完成/);
+ assert.match(html,/1 个技能的卸载结果无法确认/);
 });
 test('dependency and restore results retain exception paths without success records',()=>{
  for(const kind of ['dependency','restore']){

@@ -70,7 +70,7 @@ export function WorkshopModelPicker({agent, agentName, value, onChange, disabled
         })}
       </SelectGroup>
       {!models?.length && <p role="status" className="px-3.5 pb-2 text-xs text-muted-foreground">
-        {models ? (zh ? 'Agent 未提供模型列表。' : 'The Agent returned no models.')
+        {models ? (zh ? '智能体未提供模型列表。' : 'The Agent returned no models.')
           : status === 'error' ? (zh ? '模型列表读取失败，重新打开可重试。' : 'Could not load models. Reopen to retry.')
           : (zh ? '正在加载模型…' : 'Loading models…')}
       </p>}

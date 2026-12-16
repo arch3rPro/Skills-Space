@@ -84,9 +84,9 @@ export function codexPluginManagementNote(plugin:CodexPlugin,zh:boolean):string|
   const reason=plugin.toggleReason;
   if(plugin.remote && plugin.canToggle)return null;
   if(reason==='disabled_by_admin')return zh?'管理员已关闭此插件。':'An administrator has disabled this plugin.';
-  if(reason==='projectOverride')return zh?'当前项目覆盖了用户设置；请在项目配置中调整。':'This project overrides the user setting. Change its project configuration.';
+  if(reason==='projectOverride')return zh?'当前项目使用独立设置，请在项目配置中修改。':'This project overrides the user setting. Change its project configuration.';
   if(reason==='untrustedProject')return zh?'当前项目未被 Codex 信任，项目配置不会生效。':'Codex does not trust this project, so project configuration is inactive.';
-  if(reason==='managedOverride')return zh?'更高优先级配置已指定此插件状态。':'A higher-priority configuration controls this plugin.';
+  if(reason==='managedOverride')return zh?'此插件的启用状态由更高优先级的配置决定。':'A higher-priority configuration controls this plugin.';
   if(reason==='projectReadOnly')return zh?'当前项目配置为只读。':'The project configuration is read-only.';
   if(reason==='projectPath'||reason==='projectUnknown')return zh?'当前项目配置路径无法确认。':'The current project configuration path could not be confirmed.';
   if(reason==='userReadOnly')return zh?'用户配置不可写，请检查文件访问权限。':'User settings are read-only. Check file access permissions.';
@@ -167,7 +167,7 @@ export function filterCodexPluginCollection(plugins: CodexPlugin[], collection: 
     && (status === 'all' || (status === 'unknown' ? !plugin.installationKnown : plugin.installationKnown && plugin.installed && plugin.enabledKnown!==false && plugin.unavailableReason!=='stale' && plugin.enabled === (status === 'enabled'))));
 }
 export function codexSkillToggleHint(state: CodexSkillState, plugins: CodexPlugin[], zh: boolean): string {
-  if (state.pluginId && plugins.some(plugin => plugin.id === state.pluginId && plugin.installed && !plugin.enabled)) return zh ? '所属插件已停用；此开关保留技能自身的启停设置。' : 'The plugin is disabled; this switch keeps the skill’s own setting.';
+  if (state.pluginId && plugins.some(plugin => plugin.id === state.pluginId && plugin.installed && !plugin.enabled)) return zh ? '所属插件已停用。此开关仅控制技能自身的启用状态。' : 'The plugin is disabled; this switch keeps the skill’s own setting.';
   if (state.canToggle) return state.enabled ? (zh ? '已启用' : 'Enabled') : (zh ? '已停用' : 'Disabled');
   if (state.enabled === null) return zh ? '技能状态读取失败，请刷新重试。' : 'Could not read skill state. Refresh to retry.';
   return '';
@@ -186,8 +186,8 @@ export type CodexPluginCheck = {
 };
 export function codexCheckLabel(check: CodexPluginCheck | undefined, zh: boolean): string {
   const labels: Record<string, [string,string]> = {
-    current:['已是最新内容','Content is up to date'], versionChanged:['来源版本不同','Source version differs'],
-    contentChanged:['内容变化，版本未变','Content changed without a version change'], removed:['来源已移除','Source removed'],
+    current:['已是最新内容','Content is up to date'], versionChanged:['与来源版本不一致','Source version differs'],
+    contentChanged:['内容有变化，版本号未变','Content changed without a version change'], removed:['来源中已找不到此插件','Source removed'],
     unavailable:['无法检查此来源','Cannot check this source'], recovery:['配置恢复未完成','Configuration recovery unfinished'],
   };
   return check ? (labels[check.status] ?? ['检查未完成','Check incomplete'])[zh ? 0 : 1] : (zh ? '尚未检查' : 'Not checked');
@@ -199,17 +199,17 @@ export function codexPluginRestriction(reason: string | null | undefined, zh: bo
   if(reason==='required_app_unavailable')return zh?'所需应用当前不可用。':'A required app is currently unavailable.';
 
   const labels: Record<string,[string,string]> = {
-    remoteToggle: ['请在 Codex 的插件页调整启停设置。','Change enabled state from the Plugins page in Codex.'],
+    remoteToggle: ['请在 Codex 的插件页调整启用状态。','Change enabled state from the Plugins page in Codex.'],
     projectOverride: ['当前项目覆盖了用户设置。','This project overrides the user setting.'],
     userReadOnly: ['用户配置不可写，请检查访问权限。','User settings are read-only. Check access permissions.'],
     unknownPolicy: ['尚未确认此操作的权限，请刷新后重试。','Permission for this action is not confirmed. Refresh and retry.'],
     notIntegrated: ['请在 Codex 中完成此操作。','Complete this action in Codex.'],
-    defaultInstall: ['此组件由默认安装策略提供，不支持单独卸载。','This component is provided by a default installation policy and cannot be uninstalled separately.'],
-    stale: ['读取未完成，刷新成功后再操作。','Reading is incomplete. Refresh before making changes.'],
+    defaultInstall: ['此组件随默认配置安装，无法单独卸载。','This component is provided by a default installation policy and cannot be uninstalled separately.'],
+    stale: ['信息读取未完成，请刷新后重试。','Reading is incomplete. Refresh before making changes.'],
     policy: ['此操作受配置或管理员策略限制。','Configuration or administrator policy restricts this action.'],
-    interface: ['当前接入的 Codex 接口不支持此操作。','The connected Codex interface does not support this action.'],
-    source: ['尚未接入此操作所需的原生接口。','The native interface required for this action is not connected.'],
-    unconfirmed: ['仅发现配置记录，尚未确认是否安装；请刷新。','Only a configuration record was found. Refresh to confirm installation.'],
+    interface: ['当前 Codex 不支持此操作。','The connected Codex interface does not support this action.'],
+    source: ['暂不支持此操作。','The native interface required for this action is not connected.'],
+    unconfirmed: ['已发现配置记录，尚未确认是否安装。','Only a configuration record was found. Refresh to confirm installation.'],
   };
   return reason ? (labels[reason]?.[zh?0:1] ?? null) : null;
 }

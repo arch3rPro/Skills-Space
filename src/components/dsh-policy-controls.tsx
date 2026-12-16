@@ -4,7 +4,7 @@ import { Switch } from '@/components/ui/switch';
 import { Hint } from '@/components/hint';
 import { dshInvocationChannels, type DshSkillState, type DshPolicyAction } from '@/lib/dsh';
 
-function blocker(state:DshSkillState,zh:boolean){return state.policyBlocker==='error'?(zh?'技能设置无法读取，请检查设置文件':'Skill settings could not be read; check the settings file'):state.policyBlocker==='unavailable'?(zh?'当前配置无法使用启停和调用设置':'Enablement and invocation settings are unavailable for this configuration'):state.policyBlocker==='needs-setup'?(zh?'请先安装并启用 DSH 配套插件':'Install and enable the DSH companion plugin first'):(zh?'安装配套插件后可设置':'Install the companion plugin to configure');}
+function blocker(state:DshSkillState,zh:boolean){return state.policyBlocker==='error'?(zh?'技能设置无法读取，请检查设置文件':'Skill settings could not be read; check the settings file'):state.policyBlocker==='unavailable'?(zh?'当前配置无法使用启用状态和调用方式':'Enablement and invocation settings are unavailable for this configuration'):state.policyBlocker==='needs-setup'?(zh?'请先安装并启用 DSH 配套插件':'Install and enable the DSH companion plugin first'):(zh?'安装配套插件后可设置':'Install the companion plugin to configure');}
 
 type Props={state:DshSkillState;name:string;disabled:boolean;project?:boolean;zh:boolean;onChange:(action:DshPolicyAction)=>void};
 export function DshPolicySwitch({state,name,disabled,project,zh,onChange}:Props){

@@ -125,7 +125,7 @@ export function PiExtensions({onOpenDirectory,filterSession,cache,skills,states,
     }catch(error){if(ticket!==checkGeneration.current)return;failures.push(`${piPackageDisplayName(item)}: ${String(error)}`);}
    }
    if(id&&selection.current!==id)return;
-   if(failures.length)reportError(failures.join('\n'),id?t('扩展包检查失败，请重新检查。','Package check failed. Check again.'):t('部分插件更新检查失败，请重新检查。','Some plugin updates could not be checked. Try again.'));
+   if(failures.length)reportError(failures.join('\n'),id?t('扩展包更新检查失败。','Package check failed. Check again.'):t('部分插件更新检查失败，请重新检查。','Some plugin updates could not be checked. Try again.'));
    else if(!id)notifySuccess(t('更新检查完成','Update check complete'));
   }finally{if(ticket===checkGeneration.current){checking.current=false;setCheckingUpdates(false);}}
  }

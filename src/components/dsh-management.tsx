@@ -74,14 +74,14 @@ export function DshManagement({backLabel,initialContext,ref, home, initialTarget
     ? policyInventory?.configurations?.find(item => item.path === currentFile?.path && item.canSave)
     : policy;
   const canSetUpPolicy = policy?.canInstall && (policy.status === 'not-installed' || policy.status === 'needs-setup');
-  const policyAction = policy?.status === 'needs-setup' ? t('启用管理','Enable management') : t('安装并启用','Install and enable');
+  const policyAction = policy?.status === 'needs-setup' ? t('启用技能管理','Enable management') : t('安装并启用','Install and enable');
   const policyStatus = policy?.status === 'error' ? t('技能设置无法读取。','Could not read skill settings.')
     : policy?.owner === 'companion' && policy?.status === 'pending' && !policy?.running ? t('请在 DSH 插件页面确认 Skills Space 已启用，然后刷新。','Confirm Skills Space is enabled in DSH Plugins, then refresh.')
-    : canSetUpPolicy ? (policy?.status === 'needs-setup' ? t('插件已安装，当前配置尚未启用。','Plugin installed. Management is off for this configuration.') : t('安装插件后可启停技能，并设置自动选择和手动调用。','Install the plugin to enable or disable skills and manage automatic selection and manual invocation.'))
+    : canSetUpPolicy ? (policy?.status === 'needs-setup' ? t('插件已安装，当前配置尚未启用。','Plugin installed. Management is off for this configuration.') : t('安装插件后可启用或停用技能，并设置自动选择和手动调用。','Install the plugin to enable or disable skills and manage automatic selection and manual invocation.'))
     : policyRuntime?.status === 'active' ? t('已启用','Enabled')
     : policyRuntime?.pendingReason === 'apply' ? t('正在应用…','Applying…')
     : policyRuntime?.running ? t('重启 DSH 后生效。','Restart DSH to apply.')
-    : policy?.status === 'unavailable' || !policy?.canSave ? t('当前配置无法启用技能管理。','Skill management is unavailable for this configuration.')
+    : policy?.status === 'unavailable' || !policy?.canSave ? t('当前配置不支持技能管理。','Skill management is unavailable for this configuration.')
     : t('已配置，下次启动 DSH 时生效。','Configured. Applies the next time DSH starts.');
   const policyDetails = policy?.status === 'error' ? [
     policy.problemPath ?? policy.policyFile, policy.issue,
@@ -192,7 +192,7 @@ export function DshManagement({backLabel,initialContext,ref, home, initialTarget
     event.preventDefault();
     requestLeave(() => {
       allowClose.current = true;
-      void getCurrentWindow().destroy().catch(reason => { allowClose.current = false; setError(String(reason),t("窗口未关闭，请再次关闭。","The window did not close. Close it again.")); });
+      void getCurrentWindow().destroy().catch(reason => { allowClose.current = false; setError(String(reason),t("无法关闭窗口，请重试。","The window did not close. Close it again.")); });
     });
   });
   useEffect(() => {
@@ -200,7 +200,7 @@ export function DshManagement({backLabel,initialContext,ref, home, initialTarget
     let unlisten: (() => void) | undefined;
     void getCurrentWindow().onCloseRequested(event => closeRequested(event)).then(stop => {
       if (disposed) stop(); else unlisten = stop;
-    }).catch(reason => setError(String(reason),t("关闭确认未就绪，请先保存修改。","Close confirmation is unavailable. Save changes before closing.")));
+    }).catch(reason => setError(String(reason),t("请先保存修改，再关闭窗口。","Close confirmation is unavailable. Save changes before closing.")));
     return () => { disposed = true; unlisten?.(); };
   }, []);
   useEffect(() => {
@@ -226,8 +226,8 @@ export function DshManagement({backLabel,initialContext,ref, home, initialTarget
       {!currentFile&&files.length>0&&<Empty><EmptyHeader><EmptyTitle>{t('请选择配置文件','Choose a configuration file')}</EmptyTitle><EmptyDescription>{t('原配置已不可用，请从上方选择要管理的配置。','The previous configuration is unavailable. Choose a configuration above.')}</EmptyDescription></EmptyHeader></Empty>}
       {!!policy?.providerCount && <Card><CardContent>
         <FieldGroup><Field orientation="responsive">
-          <FieldContent><FieldTitle>{t('技能启停与调用','Skill enablement and invocation')}</FieldTitle><FieldDescription>{policyStatus}</FieldDescription></FieldContent>
-          {canSetUpPolicy && <Hint text={dirty ? t('请先保存技能目录修改。','Save your directory changes first.') : undefined} disabled={locked || dirty}>
+          <FieldContent><FieldTitle>{t('技能启用与调用','Skill enablement and invocation')}</FieldTitle><FieldDescription>{policyStatus}</FieldDescription></FieldContent>
+          {canSetUpPolicy && <Hint text={dirty ? t('请先保存技能目录的修改。','Save your directory changes first.') : undefined} disabled={locked || dirty}>
             <Button variant="outline" size="sm" disabled={locked || dirty} onClick={() => setConfirmPolicySetup(true)}>{policyAction}</Button>
           </Hint>}
           {policy.status === 'error' && policy.problemPath && <Button variant="outline" size="sm" disabled={locked}
@@ -237,7 +237,7 @@ export function DshManagement({backLabel,initialContext,ref, home, initialTarget
         </Field>{policyDetails && <ExecutionLog value={policyDetails} home={home} zh={zh} label={t('错误详情','Error details')}/>}</FieldGroup>
       </CardContent></Card>}
       {currentFile&&<Card>
-        <CardHeader><div className="flex items-center justify-between gap-3"><CardTitle ref={presetHeading} tabIndex={-1}>{t('Agent 预设','Agent presets')}</CardTitle><Hint text={!currentFile.exists?t('配置文件尚不存在。','The configuration file does not exist yet.'):undefined} disabled={locked||!currentFile.exists}><Button variant="outline" size="sm" disabled={locked||!currentFile.exists} onClick={()=>requestLeave(()=>void invoke('upstream_dsh_open_configuration',{target,configurationPath:filePath}).catch(reason=>setError(String(reason),t('配置文件无法打开','Could not open the configuration file'))))}><FilePenLineIcon data-icon="inline-start" aria-hidden="true"/>{t('打开配置文件','Open configuration file')}</Button></Hint></div><CardDescription>{t('选择要配置技能目录的 Agent 预设。','Choose the Agent preset whose skill directories you want to configure.')}</CardDescription></CardHeader>
+        <CardHeader><div className="flex items-center justify-between gap-3"><CardTitle ref={presetHeading} tabIndex={-1}>{t('智能体预设','Agent presets')}</CardTitle><Hint text={!currentFile.exists?t('配置文件尚不存在。','The configuration file does not exist yet.'):undefined} disabled={locked||!currentFile.exists}><Button variant="outline" size="sm" disabled={locked||!currentFile.exists} onClick={()=>requestLeave(()=>void invoke('upstream_dsh_open_configuration',{target,configurationPath:filePath}).catch(reason=>setError(String(reason),t('配置文件无法打开','Could not open the configuration file'))))}><FilePenLineIcon data-icon="inline-start" aria-hidden="true"/>{t('打开配置文件','Open configuration file')}</Button></Hint></div><CardDescription>{t('选择要配置技能目录的智能体预设。','Choose the Agent preset whose skill directories you want to configure.')}</CardDescription></CardHeader>
         <CardContent className="flex flex-col gap-4">
           {affectedPresets&&<FieldGroup><Field orientation="responsive"><FieldContent>
             <FieldTitle>{t('预设包含旧版工具','Presets contain an outdated tool')}</FieldTitle>
@@ -252,7 +252,7 @@ export function DshManagement({backLabel,initialContext,ref, home, initialTarget
       {row&&<>
         <Card>
           <CardHeader><div className="flex min-w-0 items-center justify-between gap-3"><CardTitle className="min-w-0 flex-1"><OverflowText text={t(`技能目录（${dshPresetText(row,zh).name}）`,`Skill directories (${dshPresetText(row,zh).name})`)} className="block truncate"/></CardTitle><HelpPopover label={t('技能配置文件与来源','Skill configuration file and source')}>
-            <div className="flex min-w-0 flex-col gap-2 text-sm"><p>{row.source==='home'?t('来自用户覆盖层','From the home override'):row.hasOverride?t('来自配置文件的用户覆盖','From a profile override'):t('继承预设默认配置','Inherited from preset defaults')}</p><p className="break-all font-mono text-xs">{displayHomePath(row.path,home)}</p>{row.source==='home'&&<p className="break-all font-mono text-xs">{displayHomePath(row.openPath??row.path,home)}</p>}</div>
+            <div className="flex min-w-0 flex-col gap-2 text-sm"><p>{row.source==='home'?t('用户自定义配置','From the home override'):row.hasOverride?t('配置文件中的自定义设置','From a profile override'):t('使用预设默认配置','Inherited from preset defaults')}</p><p className="break-all font-mono text-xs">{displayHomePath(row.path,home)}</p>{row.source==='home'&&<p className="break-all font-mono text-xs">{displayHomePath(row.openPath??row.path,home)}</p>}</div>
           </HelpPopover></div>
             {!row.editable&&<CardDescription>{dshReadOnlyReason(row.readOnlyReason,zh)}</CardDescription>}
             {row.disabled===true&&<CardDescription>{t('此目录配置已停用，保存不会启用它。','This directory configuration is disabled. Saving does not enable it.')}</CardDescription>}
@@ -264,7 +264,7 @@ export function DshManagement({backLabel,initialContext,ref, home, initialTarget
             onChooseDirectory={async()=>{const path=await open({directory:true,multiple:false});return typeof path==='string'?path:null;}}
             onOpenDirectory={path=>invoke('upstream_open_directory',{target,path,dshContextKey:context})}/></CardContent>
         </Card>
-        {row.parentPreset&&!row.hasOverride&&dirty&&<FieldDescription>{t('首次保存会创建完整预设覆盖；之后预设更新不会自动合入，保存前将确认影响。','The first save creates a complete preset override. Future preset updates will not merge automatically; review the impact before saving.')}</FieldDescription>}
+        {row.parentPreset&&!row.hasOverride&&dirty&&<FieldDescription>{t('首次保存后，此预设将使用独立配置，不再自动同步内置预设的更新。','The first save creates a complete preset override. Future preset updates will not merge automatically; review the impact before saving.')}</FieldDescription>}
         {row.editable&&<Field orientation="horizontal" className="justify-end gap-3" aria-busy={saving}>{row.canRestoreDirectories&&<Button variant="outline" disabled={locked||dirty} onClick={()=>setConfirmReset(true)}>{t('恢复默认设置','Restore default settings')}</Button>}<Button ref={saveButton} disabled={locked||!dirty||invalid} onClick={()=>void save()}>{saving?t('保存中…','Saving…'):t('保存','Save')}</Button></Field>}
       </>}
       {snapshot.warnings.length>0&&<DshSettingsDisclosure title={`${t('读取异常','Read issues')} (${snapshot.warnings.length})`}><ul className="flex flex-col gap-2 text-sm text-muted-foreground">{snapshot.warnings.map((warning,index)=><li key={index} className="break-all">{displayHomePath(warning,home)}</li>)}</ul></DshSettingsDisclosure>}
@@ -273,7 +273,7 @@ export function DshManagement({backLabel,initialContext,ref, home, initialTarget
     {currentFile && <Modal compact title={policyAction} open={confirmPolicySetup} busy={saving} onClose={() => setConfirmPolicySetup(false)}>
       <div className="flex flex-col gap-3 text-sm">
         <p>{policy?.status === 'needs-setup'
-          ? t('启用后，可在 Skills Space 中管理此配置的技能启停和调用方式。','This enables skill management for this configuration in Skills Space.')
+          ? t('启用后，可在 Skills Space 中管理此配置的技能启用状态和调用方式。','This enables skill management for this configuration in Skills Space.')
           : t('安装技能管理插件，并在此配置中启用。','Install the skill management plugin and enable it for this configuration.')}</p>
         <p className="font-medium">{dshProfileLabel(currentFile.profile)}</p>
         <p className="break-all font-mono text-xs text-muted-foreground">{displayHomePath(currentFile.path,home)}</p>
@@ -288,13 +288,13 @@ export function DshManagement({backLabel,initialContext,ref, home, initialTarget
         event.preventDefault();
         (repairButton.current?.isConnected&&!repairButton.current.disabled?repairButton.current:presetHeading.current)?.focus();
       }}>
-        <AlertDialogHeader><AlertDialogTitle>{t('修复 Agent 预设？','Repair Agent presets?')}</AlertDialogTitle><AlertDialogDescription>{t('移除这些预设中的旧版工具。修复后重启 DSH。','Remove the obsolete tool from these presets, then restart DSH.')}</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogHeader><AlertDialogTitle>{t('修复智能体预设？','Repair Agent presets?')}</AlertDialogTitle><AlertDialogDescription>{t('移除这些预设中的旧版工具。修复后重启 DSH。','Remove the obsolete tool from these presets, then restart DSH.')}</AlertDialogDescription></AlertDialogHeader>
         <AlertDialogBody><p className="break-all text-sm">{dshProfileLabel(currentFile.profile)} · {displayHomePath(filePath,home)}</p><p className="text-sm">{affectedPresets}</p></AlertDialogBody>
         <AlertDialogFooter><AlertDialogCancel disabled={saving}>{t('取消','Cancel')}</AlertDialogCancel><AlertDialogAction disabled={saving} onClick={event=>{event.preventDefault();void repairPresets();}}>{saving?t('修复中…','Repairing…'):t('修复预设','Repair presets')}</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}
     {confirmReset&&<AlertDialog open onOpenChange={value=>{if(!value&&!saving)setConfirmReset(false);}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{t('恢复默认设置？','Restore default settings?')}</AlertDialogTitle><AlertDialogDescription>{t('恢复所选预设的技能目录设置，保留其他配置和技能文件。','Restore the selected preset’s skill directory settings, keeping other settings and skill files.')}</AlertDialogDescription></AlertDialogHeader><AlertDialogBody><p className="break-all text-sm">{row?.profile} / {row?dshPresetText(row,zh).name:''}</p></AlertDialogBody><AlertDialogFooter><AlertDialogCancel disabled={saving}>{t('取消','Cancel')}</AlertDialogCancel><AlertDialogAction disabled={saving} onClick={event=>{event.preventDefault();void save(true,true);}}>{t('恢复','Restore')}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
-    {confirmMaterialize&&<AlertDialog open onOpenChange={value=>{if(!saving){setConfirmMaterialize(value);if(!value)pending.current=null;}}}><AlertDialogContent onCloseAutoFocus={event=>{if(saveButton.current?.isConnected&&!saveButton.current.disabled){event.preventDefault();saveButton.current.focus();}}}><AlertDialogHeader><AlertDialogTitle>{t('保存技能目录？','Save skill directories?')}</AlertDialogTitle><AlertDialogDescription>{t('本次会保留并覆盖此预设的完整配置，只修改技能目录。后续内置预设的默认变更不会自动合入。','Save a complete configuration override for this preset while changing only skill directories. Future bundled preset changes will not merge automatically.')}</AlertDialogDescription></AlertDialogHeader><AlertDialogBody><p className="break-all text-sm">{row?.profile} / {row?.preset}</p></AlertDialogBody><AlertDialogFooter><AlertDialogCancel disabled={saving}>{t('取消','Cancel')}</AlertDialogCancel><AlertDialogAction disabled={saving||invalid} onClick={event=>{event.preventDefault();void save(false,true).then(ok=>{if(ok&&pending.current)finishLeave();});}}>{t('确认保存','Save')}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
-    {confirmLeave && <AlertDialog open onOpenChange={value => { if (!value && !saving) cancelLeave(); }}><AlertDialogContent size="sm" aria-busy={saving} onEscapeKeyDown={event => { if (saving) event.preventDefault(); }}><AlertDialogHeader><AlertDialogTitle>{t('保存 DSH 设置？', 'Save DSH settings?')}</AlertDialogTitle><AlertDialogDescription>{t('有未保存的修改。', 'You have unsaved changes.')}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={saving} onClick={cancelLeave}>{t('继续编辑', 'Keep editing')}</AlertDialogCancel><Button variant="outline" disabled={saving} onClick={finishLeave}>{t('放弃修改', 'Discard changes')}</Button><AlertDialogAction disabled={saving || invalid} onClick={event => { event.preventDefault(); void save().then(ok => { if (ok) finishLeave(); }); }}>{saving ? t('保存中…', 'Saving…') : t('保存并继续', 'Save and continue')}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
+    {confirmMaterialize&&<AlertDialog open onOpenChange={value=>{if(!saving){setConfirmMaterialize(value);if(!value)pending.current=null;}}}><AlertDialogContent onCloseAutoFocus={event=>{if(saveButton.current?.isConnected&&!saveButton.current.disabled){event.preventDefault();saveButton.current.focus();}}}><AlertDialogHeader><AlertDialogTitle>{t('保存技能目录？','Save skill directories?')}</AlertDialogTitle><AlertDialogDescription>{t('将保存此预设的完整配置，仅修改技能目录。保存后，内置预设的更新不会自动应用。','Save a complete configuration override for this preset while changing only skill directories. Future bundled preset changes will not merge automatically.')}</AlertDialogDescription></AlertDialogHeader><AlertDialogBody><p className="break-all text-sm">{row?.profile} / {row?.preset}</p></AlertDialogBody><AlertDialogFooter><AlertDialogCancel disabled={saving}>{t('取消','Cancel')}</AlertDialogCancel><AlertDialogAction disabled={saving||invalid} onClick={event=>{event.preventDefault();void save(false,true).then(ok=>{if(ok&&pending.current)finishLeave();});}}>{t('保存','Save')}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
+    {confirmLeave && <AlertDialog open onOpenChange={value => { if (!value && !saving) cancelLeave(); }}><AlertDialogContent size="sm" aria-busy={saving} onEscapeKeyDown={event => { if (saving) event.preventDefault(); }}><AlertDialogHeader><AlertDialogTitle>{t('保存 DSH 设置？', 'Save DSH settings?')}</AlertDialogTitle><AlertDialogDescription>{t('修改尚未保存。', 'You have unsaved changes.')}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={saving} onClick={cancelLeave}>{t('继续编辑', 'Keep editing')}</AlertDialogCancel><Button variant="outline" disabled={saving} onClick={finishLeave}>{t('放弃修改', 'Discard changes')}</Button><AlertDialogAction disabled={saving || invalid} onClick={event => { event.preventDefault(); void save().then(ok => { if (ok) finishLeave(); }); }}>{saving ? t('保存中…', 'Saving…') : t('保存并继续', 'Save and continue')}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
   </section>;
 }

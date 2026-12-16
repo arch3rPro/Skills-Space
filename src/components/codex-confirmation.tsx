@@ -22,7 +22,7 @@ export function CodexConfirmation({ inventory, pending, busy, zh, home, error, o
   const impact=pending.kind!=='plugin'?t('影响使用该技能的项目。运行中的会话可能需要重新开启。','Affects projects using these skills. Existing sessions may need to be reopened.'):
     [...new Set(pending.plugins.map(plugin=>plugin.remote?'account':plugin.toggleScope==='project'?'project':'user'))].map(scope=>
       scope==='account'?t('更改当前 Codex 账号的插件状态，影响使用同一账号的客户端。','Changes plugin state for the current Codex account across clients using it.'):
-      scope==='project'?(pending.action==='reset'?t('移除当前项目的显式启停设置，按继承配置生效。','Remove this project’s explicit enabled setting and use the inherited configuration.'):t('仅更改当前项目的插件启停覆盖。运行中的会话可能需要重新开启。','Change the enabled override for this project only. Existing sessions may need to be reopened.')):
+      scope==='project'?(pending.action==='reset'?t('移除当前项目的显式启停设置，按继承配置生效。','Remove this project’s explicit enabled setting and use the inherited configuration.'):t('仅更改当前项目的插件启用状态。运行中的会话可能需要重新开启。','Change the enabled override for this project only. Existing sessions may need to be reopened.')):
       pending.action==='install'?t('安装所选插件及其组件，供当前用户的项目使用。','Install the selected plugins and their components for the current user’s projects.'):
       pending.action==='uninstall'?t('卸载所选插件及其组件，保留插件来源。使用此插件的项目将无法继续加载它。','Uninstall the selected plugins and their components, keeping their sources. Projects using them will no longer be able to load them.'):
       t('更改插件的用户默认启停设置；项目内的覆盖设置仍然生效。运行中的会话可能需要重新开启。','Change the user’s default enabled setting. Project overrides remain effective. Existing sessions may need to be reopened.')

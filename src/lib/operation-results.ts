@@ -1,5 +1,38 @@
 import type { Operation, OperationResult } from "./upstream";
 
+export function operationSummary(result: OperationResult, operation: Operation | null, zh: boolean,
+  action = operation?.action, distinguishPaths = false) {
+  const completeKey = (item: OperationResult["items"][number]) => distinguishPaths ? JSON.stringify([item.skill, item.destination]) : item.skill;
+  const complete = [...new Map(result.items.filter(item => item.status === "complete").map(item => [completeKey(item), item])).values()];
+  const failures = result.items.filter(item => item.status !== "complete");
+  const itemKey = (item: OperationResult["items"][number]) => JSON.stringify([item.skill,item.destination ?? null,item.agents ?? [],item.message]);
+  const incomplete = [...new Map(failures.map(item => [itemKey(item), item])).values()];
+  const isAssociated = (item: OperationResult["items"][number]) => action === "update" && (!!item.destination || complete.some(done=>done.skill===item.skill));
+  const associatedOnly = incomplete.length > 0 && incomplete.every(isAssociated);
+  const unlinking = operation?.removals?.[0]?.paths[0]?.kind === "sync-link";
+  const [verb, done] = unlinking ? ["取消同步", "Stopped syncing"]
+    : operation?.syncOrigin ? ["同步", "Synced"]
+    : action === "remove" ? ["卸载", "Uninstalled"]
+    : action === "update" ? ["更新", "Updated"] : ["安装", "Installed"];
+  const success = complete.length > 0 && !incomplete.length;
+  const parts: string[] = [];
+  if (complete.length) {
+    parts.push(unlinking ? (zh ? "已取消同步" : done)
+      : zh ? `已${verb} ${complete.length} 个技能` : `${done} ${complete.length} ${complete.length === 1 ? "skill" : "skills"}`);
+  }
+  if (associatedOnly) {
+    parts.push(zh ? `${incomplete.length} 个关联副本未完成` : `${incomplete.length} associated copies incomplete`);
+  } else {
+    const uncertain = incomplete.filter(item => item.status === "uncertain").length;
+    const failed = incomplete.length - uncertain;
+    if (failed) parts.push(unlinking ? (zh ? "取消同步失败" : "Could not stop syncing")
+      : zh ? `${failed} 个${verb}失败` : `${failed} failed`);
+    if (uncertain) parts.push(zh ? `有 ${uncertain} 个技能的${verb}结果无法确认` : `${uncertain} unconfirmed`);
+  }
+  const message = parts.length ? parts.join(zh ? "，" : ", ") : (zh ? `无法确认${verb}结果` : "Could not confirm the result");
+  return { completeKey, complete, failures, itemKey, incomplete, isAssociated, message, success };
+}
+
 // A failed command is not evidence that its deleted files should be removed again.
 export function retryableSkills(result: OperationResult, operation: Operation | null): string[] {
   if (!result.inventory) return [];

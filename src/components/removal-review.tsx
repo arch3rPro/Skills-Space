@@ -49,12 +49,12 @@ export function RemovalReview({ operation, agents, home, zh, busy, onIncludeCopi
     </section>
     {!unlinking && (listedAgents.length > 0 || shared || cleanup) && <p className="text-xs leading-5 text-muted-foreground">
       {listedAgents.length > 0 && t(`移除 ${listedAgents.map(agent=>agent.name).join("、")} 的所选安装。`, `Remove the selected installations for ${listedAgents.map(agent=>agent.name).join(", ")}.`)}
-      {shared ? t("将移除共享实体及指向它的关联，直接读取共享目录的 Agent 不能单独卸载。", "The shared installation and its associated links will be removed. Direct readers cannot uninstall it separately.")
-        : cleanup ? t("移除最后一个引用时，共享目录中的技能也可能被清理。", "Removing the last reference may also remove the shared installation.")
-        : linksOnly ? t("将解除所选链接，其他关联保持不变。", "Only the selected links will be removed.") : ""}
+      {shared ? t("将删除共享目录中的技能及相关链接。共用该目录的智能体无法单独卸载此技能。", "The shared installation and its associated links will be removed. Direct readers cannot uninstall it separately.")
+        : cleanup ? t("如果没有其他智能体使用此技能，共享目录中的文件也可能被删除。", "Removing the last reference may also remove the shared installation.")
+        : linksOnly ? t("仅移除所选链接，其他链接不受影响。", "Only the selected links will be removed.") : ""}
     </p>}
-    {copies.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted-foreground">{t(`${copies.length} 个独立副本未选择，共享内容可能保留。`, `${copies.length} independent copies are unselected; shared content may remain.`)}</p><Button variant="outline" size="sm" disabled={busy} onClick={() => onIncludeCopies([...new Set(copies.flatMap(path => path.agents))])}>{t("一并卸载副本", "Include copies")}</Button></div>}
-    {eve && <p className="text-xs text-destructive">{t("Eve 将移除项目根 Agent 及所有子 Agent 中的同名技能。", "Eve removes matching skills from the project root Agent and every subagent.")}</p>}
+    {copies.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted-foreground">{t(`${copies.length} 个独立副本未选中，共享目录中的文件可能会保留。`, `${copies.length} independent copies are unselected; shared content may remain.`)}</p><Button variant="outline" size="sm" disabled={busy} onClick={() => onIncludeCopies([...new Set(copies.flatMap(path => path.agents))])}>{t("同时卸载副本", "Include copies")}</Button></div>}
+    {eve && <p className="text-xs text-destructive">{t("Eve 将移除项目根智能体及所有子智能体中的同名技能。", "Eve removes matching skills from the project root Agent and every subagent.")}</p>}
     {paths.length <= 3 ? <div className="flex min-w-0 flex-col gap-1.5">{paths.map(path=><p key={path.path} className="break-all font-mono text-xs leading-5 text-muted-foreground">{!path.selected && `${t("未选择", "Unselected")} · `}{displayHomePath(path.path, home)}</p>)}</div> : <RemovalPaths paths={paths.map(path => ({ path: path.path, state: path.selected ? t("将删除", "Delete") : t("未选择", "Unselected") }))} home={home} zh={zh} />}
   </div>;
 }

@@ -97,11 +97,11 @@ export function DirectorySettings({ value, draft, stale, onChange, onSave, onRes
         <AlertDialogHeader><AlertDialogTitle>{confirming === 'restore' ? t('恢复默认设置？', 'Restore default settings?') : t('保存技能目录？', 'Save skill directories?')}</AlertDialogTitle>
           <AlertDialogDescription>{confirming === 'restore'
             ? t('恢复此预设继承的目录设置，保留技能文件和其他预设设置。', 'Restore inherited directory settings for this preset, keeping skill files and other preset settings.')
-            : t('本次会保留并覆盖此预设的完整配置，只修改技能目录。后续内置预设的默认变更不会自动合入。', 'Save a complete override for this preset while changing only skill directories. Future bundled preset changes will not merge automatically.')}</AlertDialogDescription>
+            : t('将保存此预设的完整配置，仅修改技能目录。保存后，内置预设的更新不会自动应用。', 'Save a complete override for this preset while changing only skill directories. Future bundled preset changes will not merge automatically.')}</AlertDialogDescription>
         </AlertDialogHeader>
         {result && <Alert variant="destructive"><AlertDescription>{result === 'conflict' ? t('预设已变化，请返回表单重新读取。', 'The preset changed. Return to the form and reload.') : t('保存未完成，可以重试或继续编辑。', 'The save did not complete. Retry or keep editing.')}</AlertDescription></Alert>}
         <AlertDialogFooter><AlertDialogCancel disabled={pending}>{t('继续编辑', 'Keep editing')}</AlertDialogCancel>
-          <Button disabled={pending || stale || result === 'conflict'} onClick={() => { if (confirming === 'restore') void apply(onRestore, true); else void save(true); }}>{pending ? t('正在保存…', 'Saving…') : t('确认', 'Confirm')}</Button></AlertDialogFooter>
+          <Button disabled={pending || stale || result === 'conflict'} onClick={() => { if (confirming === 'restore') void apply(onRestore, true); else void save(true); }}>{pending ? t('正在保存…', 'Saving…') : confirming === 'restore' ? t('恢复', 'Restore') : t('保存', 'Save')}</Button></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
     <ModalActions fallback="inline">

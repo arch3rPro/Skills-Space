@@ -39,7 +39,7 @@ export function WorkshopExampleAnswers({original,revised,compare=false,running=f
       {output&&(/^(?:---\s|\s*<)/.test(output))?<pre className="whitespace-pre-wrap [overflow-wrap:anywhere]">{output}</pre>:output?<div className="min-w-0 overflow-x-auto"><SkillMarkdown content={output} zh={zh} allowRemoteImages={false} onOpenExternal={url=>void openUrl(url).catch(e=>notifyError(String(e),zh))}/></div>
         :<p role="status" className="text-muted-foreground">{running?t('正在运行这个例子…','Running this example…'):t('尚未取得回答','No answer available yet')}</p>}
     </section>)}</div>
-    {compare&&answers[0].model&&answers[1].model&&(answers[0].model.id!==answers[1].model.id||answers[0].model.provider!==answers[1].model.provider)&&<p className="text-muted-foreground">{t('两次试跑使用了不同模型，回答差异也可能来自模型。','The trials used different models, which may also explain differences in their answers.')}</p>}
+    {compare&&answers[0].model&&answers[1].model&&(answers[0].model.id!==answers[1].model.id||answers[0].model.provider!==answers[1].model.provider)&&<p className="text-muted-foreground">{t('两次试用的模型不同，回答差异也可能来自模型。','The trials used different models, which may also explain differences in their answers.')}</p>}
 
   </section>;
 }

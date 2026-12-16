@@ -113,10 +113,10 @@ export function Installation({ config, start, preview, install, chooseDirectory,
   }
   return <Modal open title={t("安装技能", "Install skills")} busy={busy} tall={step === 1 || step === 2} onClose={onClose} bodyStep={step}>
     <form id={formId} onSubmit={event => void submit(event)} className="flex min-w-0 flex-col gap-5">
-      <StepIndicator steps={zh ? ["安装来源", "技能", "安装目标", "确认", "结果"] : ["Source", "Skills", "Targets", "Review", "Result"]} current={step} />
+      <StepIndicator steps={zh ? ["安装来源", "选择技能", "安装目标", "确认安装", "安装结果"] : ["Source", "Skills", "Targets", "Review", "Result"]} current={step} />
       {step === 0 && <InstallSourceStep zh={zh} disabled={busy} allowDownload value={displayHomePath(source, config.userHome)}
         onChange={value => { setSource(expandHomePath(value, config.userHome)); reset(selected.length ? selected : requested); }}
-        onBrowse={() => { void chooseDirectory().then(path => { if (path) { setSource(path); reset(selected.length ? selected : requested); } }).catch(() => notifyError(t("目录选择器无法打开，请直接输入路径。", "Could not open the folder picker. Enter the path directly."), zh)); }}
+        onBrowse={() => { void chooseDirectory().then(path => { if (path) { setSource(path); reset(selected.length ? selected : requested); } }).catch(() => notifyError(t("无法打开目录选择窗口，请手动输入路径。", "Could not open the folder picker. Enter the path directly."), zh)); }}
         includeInternal={includeInternal} onIncludeInternal={include => { setIncludeInternal(include); reset(selected.length ? selected : requested); }}/>}
       {step === 1 && plan && <InstallSelectionStep skills={plan.skills} selected={selected} onSelect={names => { setSelected(names); setDraft(undefined); }}
         disabled={busy} zh={zh} skillFilter={plan.skillFilter} warnings={plan.warnings?.map(warning=>displayHomePath(warning,config.userHome))}/>}
@@ -129,7 +129,7 @@ export function Installation({ config, start, preview, install, chooseDirectory,
           </Field>
           <InstallModeField compact zh={zh} mode="copy" copyOnly disabled={busy} onChange={() => {}} copyReason={t("DSH 使用共享安装目录，采用文件复制。", "DSH uses one shared installation folder and file copies.")} />
         </div>
-        <Field orientation="horizontal"><FieldContent><FieldTitle>Agent</FieldTitle></FieldContent><span className="flex items-center gap-2"><AgentLogo name="deepseek-harness" size={22} />DeepSeek Harness</span></Field>
+        <Field orientation="horizontal"><FieldContent><FieldTitle>{t("智能体", "Agent")}</FieldTitle></FieldContent><span className="flex items-center gap-2"><AgentLogo name="deepseek-harness" size={22} />DeepSeek Harness</span></Field>
       {!eligible && <Alert variant="destructive"><AlertDescription role="alert">{t('当前目标与共享目录或 Git 根目录不一致，请选择其他安装位置。', 'This destination differs from the shared directory or Git root. Choose another destination.')}</AlertDescription></Alert>}
       </FieldGroup>}
       {step === 3 && <InstallReview name={installName} onNameChange={value => setDraft({ value })} busy={busy} source={source} target={installTarget} skills={chosen} agents={agents.map(agent => ({ ...agent, sharedDirectory: true }))} mode="copy" home={config.userHome} zh={zh} eveSubagents={[]} />}

@@ -217,8 +217,8 @@ export function skillSourceUrl(skill: SkillSourceFields): string | null {
 
 export function agentStatusLabel(agent: Agent, zh: boolean): string {
   if (agent.installationStatus === "confirmed") return zh ? "已安装" : "Installed";
-  if (agent.installationStatus === "configurationOnly") return zh ? "发现配置" : "Configuration found";
-  return zh ? "未安装" : "Not installed";
+  if (agent.installationStatus === "configurationOnly") return zh ? "仅发现配置" : "Configuration found";
+  return zh ? "未检测到" : "Not detected";
 }
 
 // Counts describe installed targets, never every Agent sharing a directory definition.

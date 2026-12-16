@@ -33,7 +33,7 @@ export function evaluationActivity(draft:WorkshopDraft, zh:boolean) {
   const run=draft.run;
   if(run?.exampleRun){
     const task=draft.lastTrial?.id===run.id?draft.lastTrial.input.trim():'';
-    if(!task)return zh?'正在准备试跑任务…':'Preparing the trial task…';
+    if(!task)return zh?'正在准备测试任务…':'Preparing the trial task…';
     const preview=task.length>140?task.slice(0,140)+'…':task;
     return (zh?'正在试用技能 · ':'Trying the skill · ')+preview;
   }

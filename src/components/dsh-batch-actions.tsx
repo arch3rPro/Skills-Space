@@ -48,7 +48,7 @@ export function DshBatchControls({skills,target,contextKey,revision,policyRevisi
   };
   const trashCount=dshBatchEligibility(skills,'trash').eligible.length;
   function unavailable(skill:InstalledSkill){
-    if(action!=='trash')return skill.dshState?.policyEnabled===false?t('请先启用此技能','Enable this skill first'):t('此技能暂不能修改启停和调用设置，请检查插件状态','This skill cannot change enablement or invocation settings; check the plugin status');
+    if(action!=='trash')return skill.dshState?.policyEnabled===false?t('请先启用此技能','Enable this skill first'):t('此技能暂不能修改启用状态和调用方式，请检查插件状态','This skill cannot change enablement or invocation settings; check the plugin status');
     if(skill.cliManaged)return t('由技能 CLI 管理，不能作为独立原生技能修改','Managed by the skills CLI; independent native changes are unavailable');
     if(skill.shared||skill.agents.some(id=>id!=='deepseek-harness')||['user-agents','project-agents','configured-agents'].includes(skill.dshState?.source??''))return t('与其他智能体共享，不能在此修改文件','Shared with other Agents; files cannot be changed here');
     if(skill.dshState?.inScope===false)return t('来自用户级目录，在当前项目中只读','Inherited from a user directory; read-only in this project');
@@ -99,7 +99,7 @@ export function DshBatchControls({skills,target,contextKey,revision,policyRevisi
   async function execute(value=action){
     if(!value)return;setRunning(true);onBusy(true);
     const eligible=dshBatchEligibility(skills,value);
-    const outcomes:Outcome[]=eligible.excluded.map(({skill,reason})=>({file:skill.path,name:skill.name,status:'skipped',message:reason==='duplicate'?t('同一文件，仅执行一次','Same file; executed once'):reason==='source'?t('技能文件禁止此调用入口','The skill file forbids this invocation channel'):unavailable(skill)}));
+    const outcomes:Outcome[]=eligible.excluded.map(({skill,reason})=>({file:skill.path,name:skill.name,status:'skipped',message:reason==='duplicate'?t('多个技能共用此文件，仅处理一次。','Same file; executed once'):reason==='source'?t('技能文件禁止此调用入口','The skill file forbids this invocation channel'):unavailable(skill)}));
     if(value==='trash')outcomes.push(...preparationFailures);
     if(value!=='trash'){
       if(!eligible.eligible.length){finish(outcomes,value);return;}
@@ -109,7 +109,7 @@ export function DshBatchControls({skills,target,contextKey,revision,policyRevisi
         const snapshot=await (savePolicy?savePolicy(change):invoke<DshSnapshot>('upstream_dsh_policy',{change}));
         if(snapshot){onSnapshot(snapshot);saved=snapshot;}
         outcomes.push(...eligible.eligible.map(skill=>({file:skill.dshState!.file,name:skill.name,status:'complete' as const,message:t('已保存','Saved')})));
-      }catch(reason){outcomes.push(...eligible.eligible.map(skill=>({file:skill.dshState!.file,name:skill.name,status:'failed' as const,message:t('技能设置未保存，请刷新后重试','Skill settings were not saved. Refresh and retry.'),details:String(reason)})));}
+      }catch(reason){outcomes.push(...eligible.eligible.map(skill=>({file:skill.dshState!.file,name:skill.name,status:'failed' as const,message:t('技能设置未保存，请刷新技能列表后重试','Skill settings were not saved. Refresh and retry.'),details:String(reason)})));}
       finish(outcomes,value,saved);onChanged([]);return;
     }
     let stopped=false;
@@ -119,7 +119,7 @@ export function DshBatchControls({skills,target,contextKey,revision,policyRevisi
       if(stopped){outcomes.push({file,name:skill.name,status:'skipped',message:t('配置已变化，请重新读取','Configuration changed. Reload it.')});continue;}
       try{
         const current=await invoke<DshSnapshot>('upstream_dsh_settings',{target,contextKey});
-        if(current.revision!==revision||current.contextIssue){stopped=true;throw Error(t('配置上下文已变化，停止后续操作','Configuration context changed; remaining operations stopped'));}
+        if(current.revision!==revision||current.contextIssue){stopped=true;throw Error(t('配置已变化，剩余操作已停止。','Configuration context changed; remaining operations stopped'));}
         if(value==='trash')await invoke('upstream_dsh_trash',{reviewed:plans.find(plan=>plan.file===file)});
 
         outcomes.push({file,name:skill.name,status:'complete',message:t('已完成','Completed')});
@@ -150,11 +150,11 @@ export function DshBatchControls({skills,target,contextKey,revision,policyRevisi
     </>}
     <Modal title={results?t('批量操作结果','Batch results'):action==='trash'?t('卸载技能？','Uninstall skills?'):actionTitle} open={action!==null} busy={running||preparing} onClose={()=>setAction(null)}>
       <div className="flex flex-col gap-4 text-sm">
-        {!results&&<>{action!=='trash'&&<p>{t('所选技能包含当前项目之外的技能，修改也会影响使用同一文件的其他项目和配置。','The selection includes skills outside this project. Other projects and configurations using the same files share the change.')}</p>}<p>{preparing?t('正在准备卸载…','Preparing removal…'):t(`可执行 ${(action==='trash'?plans.length:eligibility.eligible.length)} 项，不执行 ${eligibility.excluded.length+preparationFailures.length} 项。`,`${action==='trash'?plans.length:eligibility.eligible.length} eligible; ${eligibility.excluded.length+preparationFailures.length} excluded.`)} {action==='trash'?t('目录技能会连同附件一起移至废纸篓；扁平文件只移动该 Markdown。','Directory skills include attachments; flat skills move only their Markdown file.'):invocationLabel}</p>
+        {!results&&<>{action!=='trash'&&<p>{t('所选技能包含当前项目之外的技能，修改也会影响使用同一文件的其他项目和配置。','The selection includes skills outside this project. Other projects and configurations using the same files share the change.')}</p>}<p>{preparing?t('正在准备卸载…','Preparing removal…'):t(`可执行 ${(action==='trash'?plans.length:eligibility.eligible.length)} 项，不执行 ${eligibility.excluded.length+preparationFailures.length} 项。`,`${action==='trash'?plans.length:eligibility.eligible.length} eligible; ${eligibility.excluded.length+preparationFailures.length} excluded.`)} {action==='trash'?t('以目录保存的技能将连同附件一起移至废纸篓。单文件技能仅移除对应的 Markdown 文件。','Directory skills include attachments; flat skills move only their Markdown file.'):invocationLabel}</p>
           {action==='trash'?<RemovalReviewList home={home} zh={zh} items={plans.map(plan=>({id:plan.file,name:plan.name,path:plan.path}))}
-            excluded={eligibility.excluded.map(({skill,reason})=>({id:skill.path,name:skill.name,path:skill.path,message:reason==='duplicate'?t('同一文件，仅执行一次','Same file; executed once'):unavailable(skill)}))}/> : <>
+            excluded={eligibility.excluded.map(({skill,reason})=>({id:skill.path,name:skill.name,path:skill.path,message:reason==='duplicate'?t('多个技能共用此文件，仅处理一次。','Same file; executed once'):unavailable(skill)}))}/> : <>
           {eligibility.eligible.filter(skill=>!preparationFailures.some(failure=>failure.file===skill.dshState?.file)).map(skill=><div key={skill.dshState!.file} className="flex flex-col gap-1"><span>{skill.name}</span><span className="break-all text-xs text-muted-foreground">{displayHomePath(skill.path,home)}</span></div>)}
-          {eligibility.excluded.map(({skill,reason},index)=><p key={index} className="break-all text-muted-foreground">{skill.name} — {reason==='duplicate'?t('同一文件，不重复执行','Duplicate physical file'):reason==='source'?t('技能文件禁止此调用入口','The skill file forbids this invocation channel'):unavailable(skill)}</p>)}
+          {eligibility.excluded.map(({skill,reason},index)=><p key={index} className="break-all text-muted-foreground">{skill.name} — {reason==='duplicate'?t('多个技能共用此文件，仅处理一次。','Duplicate physical file'):reason==='source'?t('技能文件禁止此调用入口','The skill file forbids this invocation channel'):unavailable(skill)}</p>)}
           </>}
           {preparationFailures.map(failure=><div key={failure.file}><p className="text-destructive">{failure.name} — {failure.message}</p><p className="break-all font-mono text-xs text-muted-foreground">{displayHomePath(failure.file,home)}</p>{failure.details&&<ExecutionLog value={failure.details} home={home} zh={zh} label={t('错误详情','Error details')}/>}</div>)}
           {reviewError&&<FlowError message={reviewError} help={t('无法准备此操作，请刷新技能列表后重试。','Could not prepare this action. Refresh the skill list and retry.')} zh={zh}/>}

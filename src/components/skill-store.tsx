@@ -210,7 +210,7 @@ export function SkillStore({ zh, initialPageSize, onPageSize, disabled, session,
           }
         }
       } catch (reason) {
-        if (!cancelled) reportError(String(reason), searching ? t('技能搜索失败，请重试。', 'Could not search skills. Try again.') : t('榜单读取失败，请重试。', 'Could not load the leaderboard. Try again.'));
+        if (!cancelled) reportError(String(reason), searching ? t('技能搜索失败。', 'Could not search skills. Try again.') : t('无法加载排行榜。', 'Could not load the leaderboard. Try again.'));
       } finally { if (!cancelled) setLoading(false); }
     }
     void load();
@@ -260,7 +260,7 @@ export function SkillStore({ zh, initialPageSize, onPageSize, disabled, session,
         if (!document.html) throw new Error('Complete website document is unavailable.');
         session.current.documents.set(skill.id, document);
         setDetail(current => current ? { ...current, loading: false, document } : current);
-        reportDetailError(String(sourceReason), zh ? '原始 SKILL.md 读取失败，可重试；当前显示官网正文。' : 'Could not read SKILL.md. Showing the website preview; retry is available.');
+        reportDetailError(String(sourceReason), zh ? '无法读取原始 SKILL.md，当前显示官网内容。' : 'Could not read SKILL.md. Showing the website preview; retry is available.');
       } catch (reason) {
         if (id === detailRequest.current) {
           setDetail(current => current ? { ...current, loading: false, missing: /\b404\b/.test(String(reason)) } : current);
@@ -310,7 +310,7 @@ export function SkillStore({ zh, initialPageSize, onPageSize, disabled, session,
   const hasDetailPanels = !!(detailMetadata?.summaryHtml || detailMetadata?.installation?.command || detailMetadata?.installation?.prompt);
   if (detail) return <SkillDetail>
     <SkillDetailHeader title={detail.skill.name} description={session.current.descriptions.get(detail.skill.id) || detail.document?.description || undefined} backLabel={searching ? t('返回搜索结果', 'Back to search') : t('返回排行榜', 'Back to leaderboard')} onBack={back} actions={<>
-      {!detail.loading && !detail.content && (detail.document?.html || hasDetailPanels) && <Button variant="ghost" size="sm" onClick={() => void inspectDetail(detail.skill, detail.metric)}><RefreshCwIcon aria-hidden="true" />{t('重试源码', 'Retry source')}</Button>}
+      {!detail.loading && !detail.content && (detail.document?.html || hasDetailPanels) && <Button variant="ghost" size="sm" onClick={() => void inspectDetail(detail.skill, detail.metric)}><RefreshCwIcon aria-hidden="true" />{t('重新加载源码', 'Retry source')}</Button>}
       <Hint text={!detail.skill.previewable ? t('该来源暂不支持安装预览。', 'Install preview is unavailable for this source.') : undefined} disabled={installDisabled || !detail.skill.previewable}><Button disabled={installDisabled || !detail.skill.previewable} aria-busy={installingSource === detail.skill.id} onClick={() => void installSkill(detail.skill)}>{installingSource === detail.skill.id ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <PackagePlusIcon aria-hidden="true" />}{t('安装', 'Install')}</Button></Hint>
     </>} />
     <SkillDetailMetadata>
