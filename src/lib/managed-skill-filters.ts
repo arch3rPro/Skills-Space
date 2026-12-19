@@ -28,3 +28,15 @@ export function managedSkillSourceOptions(skills:InstalledSkill[],zh:boolean){
   const kinds=[...new Set(skills.map(skillSourceKind))].sort();
   return [{value:'all',label:zh?'全部来源':'All sources'},...kinds.map(value=>({value,label:labels[value][zh?0:1]}))];
 }
+
+export function matchesAgentFilters(skill: InstalledSkill, agent: string | null, status: string, mode: string) {
+  if (status === "unloaded" || status === "unknown") {
+    const state = skill.codexState;
+    return agent === "codex" && !!state && (status === "unloaded" ? state.runtimeScope === "unloaded"
+      : state.enabled === null && state.runtimeScope !== "unloaded");
+  }
+  if (status !== "all" && managedSkillEnabled(skill, agent) !== (status === "enabled")) return false;
+  if (agent === "pi" && mode !== "all") return !!skill.piState && skill.piState.manualOnly === (mode === "manual");
+  if (agent === "hermes-agent" && mode !== "all") return !!skill.hermesState?.enabled && skill.hermesState.autoLoad === (mode === "preload");
+  return true;
+}

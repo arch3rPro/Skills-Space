@@ -325,10 +325,14 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 }
 
 
-/* Protect input/filter/primary widths; compact only secondary action labels. */
+/* Measure the full set of filters before switching to the compact controls. */
 .inventory-page .toolbar-search { width: 14rem; flex: none; }
 .inventory-toolbar-frame { height: calc(2rem + 4px); }
 .layout-toolbar { min-width: 0; min-height: 2rem; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; padding-block: 2px; scrollbar-width: thin; }
+.responsive-toolbar:not([data-filters="menu"]) [data-filter-menu],
+.responsive-toolbar[data-filters="menu"] [data-inline-filters] { display: none; }
+.responsive-toolbar[data-filters="menu"][data-compact="3"] .toolbar-search { width: 10rem; }
+.skill-filter-panel .filter-trigger { width: 100%; max-width: 100%; }
 .responsive-toolbar:not([data-compact="0"]) [data-toolbar-priority="1"],
 .responsive-toolbar:is([data-compact="2"], [data-compact="3"]) [data-toolbar-priority="2"],
 .responsive-toolbar[data-compact="3"] [data-toolbar-priority="3"] {

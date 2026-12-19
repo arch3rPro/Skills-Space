@@ -431,10 +431,16 @@ test("legacy fx directories stay native and are never CLI removal targets", asyn
 });
 
 test('managed filters use actual Agent observations and preserve unknown enablement', async () => {
-  const {managedSkillEnabled,filterManagedSkills}=await import('./managed-skill-filters.ts');
+  const {managedSkillEnabled,filterManagedSkills,matchesAgentFilters}=await import('./managed-skill-filters.ts');
   const skill=(enabled:boolean|null):InstalledSkill=>({name:'managed',path:'/managed',agents:['codex'],source:'owner/repo',sourceUrl:null,description:'',codexState:{documentPath:'/managed/SKILL.md',installationPath:'/managed',origin:'standalone',runtimeScope:'user',inScope:true,enabled,pluginId:null,canToggle:true,needsConfirmation:false,toggleScope:'user',lifecycleOwner:'skills-cli'}});
   const on=skill(true),off={...skill(false),name:'off'},unknown={...skill(null),name:'unknown'};
   assert.equal(managedSkillEnabled(on,'codex'),true);assert.equal(managedSkillEnabled(off,'codex'),false);assert.equal(managedSkillEnabled(unknown,'codex'),null);
+  assert.equal(matchesAgentFilters(unknown,'codex','unknown','all'),true);
+  assert.equal(matchesAgentFilters(unknown,'codex','disabled','all'),false);
+  assert(unknown.codexState);
+  const unloaded = {...unknown, codexState: {...unknown.codexState, runtimeScope:'unloaded' as const}};
+  assert.equal(matchesAgentFilters(unloaded,'codex','unloaded','all'),true);
+  assert.equal(matchesAgentFilters(unloaded,'codex','unknown','all'),false);
   assert.equal(managedSkillEnabled(on,'pi'),null,'another Agent observation cannot be inferred');
   assert.deepEqual(filterManagedSkills([on,off,unknown],'all','enabled','codex'),[on]);
   assert.deepEqual(filterManagedSkills([on,off,unknown],'all','disabled','codex'),[off]);
@@ -443,7 +449,7 @@ test('managed filters use actual Agent observations and preserve unknown enablem
 });
 
 test('managed filters aggregate all Agents without converting incomplete observations to disabled', async () => {
-  const {managedSkillEnabled}=await import('./managed-skill-filters.ts');
+  const {managedSkillEnabled,matchesAgentFilters}=await import('./managed-skill-filters.ts');
   const skill=(enabled:boolean):InstalledSkill=>({name:'managed',path:'/managed',agents:['pi'],source:null,sourceUrl:null,description:'',piState:{path:'/managed',file:'/managed/SKILL.md',rulePath:'/managed/SKILL.md',name:'managed',description:'',enabled,canToggle:true,reason:null,blockingRules:[],settingsPath:'/settings.json',scope:'global',packageIndex:null,packageSource:null,origin:'directory',manualOnly:false,cliAddressable:true}});
   const off=skill(false),on=skill(true);
   assert.equal(managedSkillEnabled(off,null),false);assert.equal(managedSkillEnabled(on,null),true);
@@ -453,6 +459,14 @@ test('managed filters aggregate all Agents without converting incomplete observa
   const hermes:InstalledSkill={...off,agents:['hermes-agent'],hermesState:{path:'/managed',file:'/managed/SKILL.md',name:'managed',description:'',origin:'external',inScope:true,enabled:false,autoLoad:false,canToggle:true,canPreload:true,reason:null,loadName:null,documentRevision:'r',cliAddressable:true}};
   assert.equal(managedSkillEnabled(hermes,'hermes-agent'),false);
   assert(hermes.hermesState);
+  assert.equal(matchesAgentFilters(on,'pi','enabled','auto'),true);
+  assert.equal(matchesAgentFilters(off,'pi','enabled','auto'),false);
+  assert.equal(matchesAgentFilters(on,'pi','enabled','manual'),false);
+  assert.equal(matchesAgentFilters(hermes,'hermes-agent','disabled','all'),true);
+  assert.equal(matchesAgentFilters(hermes,'hermes-agent','all','ondemand'),false);
+  const preloaded = {...hermes,hermesState:{...hermes.hermesState,enabled:true,autoLoad:true}};
+  assert.equal(matchesAgentFilters(preloaded,'hermes-agent','enabled','preload'),true);
+  assert.equal(matchesAgentFilters(preloaded,'hermes-agent','enabled','ondemand'),false);
   assert.equal(managedSkillEnabled({...hermes,hermesState:{...hermes.hermesState,enabled:true}},'hermes-agent'),true);
 });
 

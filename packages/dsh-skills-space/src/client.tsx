@@ -1,11 +1,11 @@
 import { DshDirectoryEmpty, DshPresetEmpty } from "@/components/dsh-directory-empty";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { BookOpenIcon, BugIcon, CircleArrowUpIcon, FolderOpenIcon, GitBranchIcon, GlobeIcon, InfoIcon, FilePenLineIcon, PackagePlusIcon, RefreshCwIcon, StoreIcon, Trash2Icon } from "lucide-react";
+import { BookOpenIcon, BugIcon, CircleArrowUpIcon, FolderOpenIcon, GitBranchIcon, GlobeIcon, FilePenLineIcon, PackagePlusIcon, RefreshCwIcon, StoreIcon, Trash2Icon } from "lucide-react";
 import GithubIcon from "@lobehub/icons/es/Github";
 import { BulkSelectionBar } from "@/components/bulk-selection-bar";
 import { Hint } from "@/components/hint";
-import { UpdateCardStatus, UpdateQuickFilters, UpdateCheckFailures, SkillDetailVersion, useUpdateReview, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
+import { skillCardIndicators, UpdateStatusFilter, UpdateCheckFailures, SkillDetailVersion, useUpdateReview, UpdateReviewList, SkillFilterControls, useUpdateCheck } from "@/components/skill-updates";
 import { filterUpdateResults, type UpdateFilter, updateCheckSummary, mergeUpdateChecks, updateSourceKey, updateSourceOptions, type ReviewedUpdate, type UpdateChange, type UpdateOrigin } from "@/lib/skill-updates";
 import { InventoryCard, InventoryCardFooter, InventoryCardHeader } from "@/components/inventory-card";
 import { InventoryEmpty } from "@/components/inventory-empty";
@@ -25,10 +25,10 @@ import { DshBatchControls, type DshBatchController, type DshPolicySubmission } f
 import { SkillDocument } from "@/components/skill-document";
 import { AlertDialog, AlertDialogBody, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { OverlayContainer } from "@/components/ui/overlay-container";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -41,7 +41,7 @@ import sonnerStyles from "sonner/dist/styles.css?inline";
 import { SkillStore, type SkillStoreBackend } from "@/components/skill-store";
 import { createMarketplaceSession } from "@/lib/marketplace";
 import { asInstalled, managedSkills, inventorySkills, skillLifecycle, inventorySourceKey, filterInventory, nativeDirectoryState } from "./inventory";
-import { managedSkillSourceLabel } from "@/lib/managed-skill-filters";
+import { managedSkillEnabled, managedSkillSourceLabel } from "@/lib/managed-skill-filters";
 import { Installation, type Destination, type InstallationStart, type InstallPreview, type InstallResult } from "./installation";
 import { DirectorySettings, directoryDraft, type DirectoryConfiguration, type DirectoryDraft, type DirectoryEditorHandle } from "./directories";
 import { RemoveSkills, removalReason, type RemovalItem, type RemovalPreview, type RemovalResult } from "./file-actions";
@@ -153,7 +153,7 @@ function inventorySource(skill: Skill, collection: string, t: Translate) {
   return collection === 'managed' && (skill.installation?.sourceType || skill.installation?.source)
     ? managedSkillSourceLabel(asInstalled(skill), zh) : skill.state ? dshSourceLabel(skill.state, zh) : sourceLabel(skill.source, t);
 }
-function DetailsMetadata({ skill, home, t, collection, onOpen, version, fingerprint, versionState }: { skill: Skill; home: string; t: Translate; collection: string; onOpen?: () => void; version: string | null; fingerprint: string | null; versionState: "loading" | "ready" | "error" }) {
+function DetailsMetadata({ skill, home, t, collection, onOpen, version, fingerprint, versionState, sameSource }: { sameSource?: ReactNode; skill: Skill; home: string; t: Translate; collection: string; onOpen?: () => void; version: string | null; fingerprint: string | null; versionState: "loading" | "ready" | "error" }) {
   const installation = collection === 'managed' ? skill.installation : null;
   const website = installation?.sourceType === 'well-known'
     ? skillSourceUrl({ ...installation, installSource: installation.updateOrigin?.address }) : null;
@@ -164,11 +164,12 @@ function DetailsMetadata({ skill, home, t, collection, onOpen, version, fingerpr
       </SkillDetailField>
       <SkillDetailField icon={website ? GlobeIcon : installation?.sourceType || installation?.source ? GitBranchIcon : FolderOpenIcon} label={t('安装来源', 'Installation source')}>
         {website ? <a className="skill-metadata-link" href={website} target="_blank" rel="noreferrer">{website}</a> : inventorySource(skill, collection, t)}
+        {sameSource}
       </SkillDetailField>
     </SkillDetailMetadata>;
 }
-function Details({ skill, home, collection, workspace, revision, t, onRetry, onOpen, viewDiff }: {
-  viewDiff: boolean;
+function Details({ skill, home, collection, workspace, revision, t, onRetry, onOpen, viewDiff, sameSource }: {
+  viewDiff: boolean; sameSource?: ReactNode;
   skill: Skill; home: string; collection: string; workspace: string; revision: number; t: Translate; onRetry: () => void; onOpen?: () => void;
 }) {
   const load = useCallback((signal: AbortSignal) => request<{ content: string; version: string | null; revision: string | null }>({ inventory: "1", ...(workspace ? { workspace } : {}), skill: skill.id }, { signal }), [workspace, skill.id]);
@@ -179,7 +180,7 @@ function Details({ skill, home, collection, workspace, revision, t, onRetry, onO
   const comparison = useRequest(loadComparison, JSON.stringify([workspace, skill.id, 'diff-status']), revision);
   const versionState = !state ? 'loading' : state.failed ? 'error' : 'ready';
   return <section aria-label={t('技能预览', 'Skill preview')} className="flex min-w-0 flex-col gap-4">
-    <DetailsMetadata skill={skill} home={home} collection={collection} t={t} onOpen={onOpen} version={state?.data?.version ?? null} fingerprint={state?.data?.revision ?? null} versionState={versionState}/>
+    <DetailsMetadata sameSource={sameSource} skill={skill} home={home} collection={collection} t={t} onOpen={onOpen} version={state?.data?.version ?? null} fingerprint={state?.data?.revision ?? null} versionState={versionState}/>
     {!skill.discoverable && <p className="text-sm text-muted-foreground">{t('已安装到共享目录，尚未确认当前预设能否识别此文件。', 'Installed in the shared directory; discovery is not confirmed for the selected preset.')}</p>}
     {skill.shadowed && <p className="text-sm text-muted-foreground">{t('存在优先级更高的同名技能。', 'A higher-priority skill has the same name.')}</p>}
     {viewDiff && !comparison ? <Loading label={t('正在读取差异', 'Loading diff')} />
@@ -201,9 +202,9 @@ type SessionView = { scope: string; global: Preferences; project: Preferences };
 const emptyFilters: Filters = { source: 'all', query: '', status: 'all', update: 'all' };
 const inventoryPreferences = (): Preferences => ({ workspace: '', preset: 'all', filters: new Map() });
 
-function InventoryPage({ config, project, t, preferences, reload, onInstall, inventoryRevision, onMutation, onCount, onDetailChange, getScrollContainer, toolbarLayout = "scroll" }: {
+function InventoryPage({ config, project, t, preferences, reload, onInstall, inventoryRevision, onMutation, onCount, onDetailChange, getScrollContainer }: {
   config: Bootstrap; project: boolean; t: Translate; preferences: Preferences; reload: () => Promise<boolean>; onInstall: (destination: Destination) => void;
-  inventoryRevision: number; onMutation: () => void; onCount: (scope: 'global' | 'project', count: number | null) => void; onDetailChange: (open: boolean) => void; getScrollContainer: () => HTMLElement | null; toolbarLayout?: "scroll" | "wrap";
+  inventoryRevision: number; onMutation: () => void; onCount: (scope: 'global' | 'project', count: number | null) => void; onDetailChange: (open: boolean) => void; getScrollContainer: () => HTMLElement | null;
 }) {
   const [workspace, setWorkspace] = useState(preferences.workspace);
   const [preset, setPreset] = useState(preferences.preset);
@@ -314,7 +315,8 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const inSource = (item: Skill) => !bySource || (sourceFilter.startsWith('origin:')
     ? updateSourceKey(item.installation?.updateOrigin) : inventorySourceKey(item)) === sourceFilter;
   const scopedItems = items.filter(inSource);
-  const managedStatus = ['enabled', 'disabled'].includes(status) ? status : 'all';
+  const showStatus = allItems.some(item => managedSkillEnabled(asInstalled(item), 'deepseek-harness') !== null);
+  const managedStatus = showStatus && ['enabled', 'disabled'].includes(status) ? status : 'all';
   const needle = query.trim();
   const quick = filterUpdateResults(filterInventory(scopedItems, 'all', query, 'all', managedStatus), checked, update);
   const visible = quick.rows;
@@ -337,7 +339,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const presetNames = (ids: string[]) => config.presets.filter(item => ids.includes(item.id)).map(item => presetText(item, t).name).join('、');
   const partial = !!state?.data?.managedPartial || directoryState.failed.length > 0 || items.some(item => item.state?.policyBlocker === 'unavailable');
   const filtered = !!needle || sourceFilter !== 'all' || managedStatus !== 'all' || presetId !== 'all';
-  const filterCount = Number(sourceFilter !== 'all') + Number(managedStatus !== 'all') + Number(presetId !== 'all');
+  const hasContext = (project && !!selectedWorkspace) || !!presetChoices.length;
   const updateable = scopedItems.filter(item => item.managedUpdateable && item.installation?.updateOrigin);
   const installations = bySource || presetId !== 'all' ? [...new Set(updateable.flatMap(item => item.installation?.updateOrigin?.id ?? []))] : undefined;
   const failedChecks = visible.flatMap(item => {
@@ -351,6 +353,8 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   const refresh = () => setRevision(current => current + 1);
   const selecting = selection?.context === context;
   const detail = selecting ? undefined : visible.find(item => item.id === openSkill);
+  const detailOrigin = updateSourceKey(detail?.installation?.updateOrigin);
+  const sameOriginCount = detailOrigin ? allItems.filter(item => updateSourceKey(item.installation?.updateOrigin) === detailOrigin).length : 0;
   const selectable=(item:Skill)=>item.removable||canChangeDsh(asInstalled(item),'invocation');
   const eligible = visible.filter(selectable);
   const chosen = selecting ? scopedItems.filter(item => selection.ids.includes(item.id)) : [];
@@ -600,7 +604,10 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
         onClick={event => void reviewSkillUpdate(detail, event.currentTarget)}><CircleArrowUpIcon data-icon="inline-start" className="text-skill-update" aria-hidden="true"/>{t('更新技能', 'Update skill')}</Button>}
         {detail.removable && <Hint text={t('卸载', 'Uninstall')}><Button variant="ghost" size="icon-sm" disabled={busy || state?.refreshing}
         aria-label={t(`卸载 ${detail.name}`, `Uninstall ${detail.name}`)} onClick={event => void reviewRemoval([detail], event.currentTarget)}><Trash2Icon aria-hidden="true"/></Button></Hint>}</>}/>
-    <Details viewDiff={viewDiff} key={detail.id} skill={detail} home={config.userHome} collection={skillLifecycle(detail)} workspace={workspaceId} revision={revision} t={t} onRetry={refresh} onOpen={config.reveal ? () => void revealSkill(detail) : undefined}/>
+    <Details sameSource={detailOrigin && sameOriginCount > 1 && <Button size="sm" variant="outline" className="ml-2" disabled={busy || !!state?.refreshing}
+      onClick={() => { changeFilters({ ...emptyFilters, source: detailOrigin }); setOpenSkill(''); }}>
+      {t('查看同源技能', 'View from same source')} · {sameOriginCount}
+    </Button>} viewDiff={viewDiff} key={detail.id} skill={detail} home={config.userHome} collection={skillLifecycle(detail)} workspace={workspaceId} revision={revision} t={t} onRetry={refresh} onOpen={config.reveal ? () => void revealSkill(detail) : undefined}/>
     {showRemoval}
     {showUpdate}
     {showBatchUpdate}
@@ -611,20 +618,24 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
     {showBatchUpdate}
     {!selecting&&policyControls}
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
-      {enabled && <InventoryToolbar layout={toolbarLayout}>
-        <div className="toolbar-filters flex min-w-0 flex-1 items-center gap-2">
-          <InventoryToolbarSearch inputRef={searchInput} label={t('搜索技能', 'Search skills')} placeholder={t('搜索…', 'Search…')} value={query} onChange={value => changeFilters({ query: value })} />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild><InventoryToolbarFilterTrigger label={t('筛选', 'Filter')} ariaLabel={t('筛选技能', 'Filter skills')} count={filterCount} /></DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="dsh-filter-menu">
-              {project && selectedWorkspace && <><DropdownMenuLabel>{t('项目', 'Project')}</DropdownMenuLabel><DropdownMenuRadioGroup value={workspaceId} onValueChange={value => { onCount('project', null); preferences.workspace = value; setWorkspace(value); setSelection(undefined); setOpenSkill(''); }}>{config.workspaces.map(item => <DropdownMenuRadioItem key={item.id} value={item.id} title={workspaceLabel(item)}><span className="truncate">{workspaceLabel(item)}</span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup><DropdownMenuSeparator /></>}
-              <UpdateSourceChoices types={sources} sources={installationSources} value={sourceFilter} zh={t('zh', 'en') === 'zh'}
-                onChange={source => changeFilters({ source, update: 'all' })} />
-              <DropdownMenuSeparator /><DropdownMenuLabel>{t('状态', 'Status')}</DropdownMenuLabel><DropdownMenuRadioGroup value={managedStatus} onValueChange={status => changeFilters({ status })}><DropdownMenuRadioItem value="all">{t('全部状态', 'All states')}</DropdownMenuRadioItem><DropdownMenuRadioItem value="enabled">{t('已启用', 'Enabled')}</DropdownMenuRadioItem><DropdownMenuRadioItem value="disabled">{t('已停用', 'Disabled')}</DropdownMenuRadioItem></DropdownMenuRadioGroup>
-              {!!presetChoices.length && <><DropdownMenuSeparator /><DropdownMenuLabel>{t('智能体预设', 'Agent preset')}</DropdownMenuLabel><DropdownMenuRadioGroup value={presetId} onValueChange={value => { preferences.preset = value; setPreset(value); setSelection(undefined); setOpenSkill(''); }}><DropdownMenuRadioItem value="all">{t('全部预设', 'All presets')}</DropdownMenuRadioItem>{presetChoices.map(item => <DropdownMenuRadioItem key={item.id} value={item.id}>{presetText(item, t).name}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></>}
-              {filterCount > 0 && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={clearFilters}>{t('清除筛选', 'Clear filters')}</DropdownMenuItem></>}
-            </DropdownMenuContent>
-          </DropdownMenu>
+      {enabled && <InventoryToolbar>
+        <div className="toolbar-filters flex shrink-0 items-center gap-2">
+          <InventoryToolbarSearch inputRef={searchInput} label={t('搜索技能', 'Search skills')} placeholder={t('搜索技能或来源…', 'Search skills or sources…')} value={query} onChange={query => changeFilters({ query })} />
+          <SkillFilterControls sources={sources} activeSource={activeSource} status={showStatus ? managedStatus : undefined}
+            additionalCount={Number(presetId !== 'all') + Number(quick.active !== 'all')}
+            zh={t('zh', 'en') === 'zh'} disabled={busy || !!state?.refreshing}
+            onChange={next => changeFilters({ ...next, update: 'all' })} onClear={filtered || quick.active !== 'all' ? clearFilters : undefined}>
+            {hasContext && <DropdownMenu>
+              <DropdownMenuTrigger asChild><InventoryToolbarFilterTrigger label={t('范围', 'Scope')} ariaLabel={t('筛选范围', 'Filter scope')} count={Number(presetId !== 'all')} disabled={busy || !!state?.refreshing} /></DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="dsh-filter-menu">
+                {project && selectedWorkspace && <><DropdownMenuLabel>{t('项目', 'Project')}</DropdownMenuLabel><DropdownMenuRadioGroup value={workspaceId} onValueChange={value => { onCount('project', null); preferences.workspace = value; setWorkspace(value); setSelection(undefined); setOpenSkill(''); }}>{config.workspaces.map(item => <DropdownMenuRadioItem key={item.id} value={item.id} title={workspaceLabel(item)}><span className="truncate">{workspaceLabel(item)}</span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></>}
+                {!!presetChoices.length && <>{project && selectedWorkspace && <DropdownMenuSeparator />}<DropdownMenuLabel>{t('智能体预设', 'Agent preset')}</DropdownMenuLabel><DropdownMenuRadioGroup value={presetId} onValueChange={value => { preferences.preset = value; setPreset(value); setSelection(undefined); setOpenSkill(''); }}><DropdownMenuRadioItem value="all">{t('全部预设', 'All presets')}</DropdownMenuRadioItem>{presetChoices.map(item => <DropdownMenuRadioItem key={item.id} value={item.id}>{presetText(item, t).name}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></>}
+              </DropdownMenuContent>
+            </DropdownMenu>}
+            <UpdateStatusFilter counts={quick.counts} active={quick.active} zh={t('zh', 'en') === 'zh'}
+              disabled={busy || checkingContext || !!state?.refreshing} onChange={value => changeFilters({ update: value })} />
+          </SkillFilterControls>
+          {quick.active === 'issues' && <UpdateCheckFailures key={context+sourceFilter} failures={failedChecks} disabled={busy || checkingContext || checkingUpdates || !!state?.refreshing} zh={t('zh', 'en') === 'zh'} retry={ids => void checkUpdates(ids)} />}
           <InventoryToolbarRefresh label={t('刷新', 'Refresh')} busy={!!state?.refreshing || checkingContext} disabled={checkingContext} onClick={() => void refreshContext()} />
         </div>
         <div className="toolbar-actions ml-auto flex shrink-0 items-center gap-2">
@@ -633,10 +644,6 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
           <Button size="sm" disabled={!anyTarget} onClick={add}><PackagePlusIcon data-icon="inline-start" />{t('安装技能', 'Add skills')}</Button>
         </div>
       </InventoryToolbar>}
-      {enabled && <UpdateQuickFilters counts={quick.counts} active={quick.active} zh={t('zh', 'en') === 'zh'}
-        disabled={busy || checkingContext || !!state?.refreshing} onChange={value => changeFilters({ update: value })}>
-          <UpdateCheckFailures key={context+sourceFilter} failures={failedChecks} disabled={busy || checkingContext || checkingUpdates || !!state?.refreshing} zh={t('zh', 'en') === 'zh'} retry={ids => void checkUpdates(ids)} />
-      </UpdateQuickFilters>}
       {selecting && <BulkSelectionBar framed count={chosen.length} disabled={busy || !eligible.length} zh={t('zh', 'en') === 'zh'} onSelectAll={() => selectVisible()} onInvert={() => selectVisible(true)}>{policyControls}<Button variant="outline" size="sm" disabled={busy || !batchUpdateable.length} onClick={event => { rememberTrigger(event.currentTarget); setBatchUpdateResult(undefined); setBatchUpdate({ items: batchUpdateable, destination }); }}><CircleArrowUpIcon data-icon="inline-start" />{t('更新', 'Update')}</Button><Button variant="destructive" size="sm" disabled={busy || !uninstallable.length || exceedsRemovalLimit} onClick={event => void reviewRemoval(chosen, event.currentTarget)}><Trash2Icon data-icon="inline-start" />{t('卸载', 'Uninstall')}</Button></BulkSelectionBar>}
       {exceedsRemovalLimit && <p role="status" className="text-sm text-muted-foreground">{t(`每次最多卸载 ${batchLimit} 项。请减少选择。`, `Select at most ${batchLimit} skills to uninstall at once.`)}</p>}
       {exceedsPolicyLimit && <p role="status" className="text-sm text-muted-foreground">{t(`每次最多为 ${policyLimit} 个技能修改启用状态或调用方式。`, `Change enablement or invocation for at most ${policyLimit} skills at once.`)}</p>}
@@ -649,13 +656,20 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
           {state.data?.ownership === 'error' && <Alert variant="destructive"><AlertDescription role="alert">{t('无法读取安装记录，暂时无法确认哪些技能由 Skills Space 管理。已列出的技能仍会显示，暂时无法卸载。', 'Installation records could not be read. Managed ownership and removal are unavailable; known items are retained.')}{visible.length > 0 && <Button variant="outline" size="sm" className="mt-2" disabled={state.refreshing} onClick={refresh}>{t('重新读取安装记录', 'Reload installation records')}</Button>}</AlertDescription></Alert>}
           {partial && <Alert><AlertDescription>{directoryState.failed.length ? t(`以下预设的技能目录未能完整读取：${presetNames(directoryState.failed)}。请检查目录设置后刷新。`, `Skill directories could not be fully read for ${presetNames(directoryState.failed)}. Check their directory settings and refresh.`) : state.data?.managedPartial ? t('共享技能目录未能完整读取，请刷新重试。', 'The shared skill directory could not be fully read. Refresh to retry.') : t('部分技能文件无法读取，请刷新重试。', 'Some skill files could not be read. Refresh to retry.')}</AlertDescription></Alert>}
           {!visible.length ? <InventoryEmpty kind={state.data?.ownership === 'error' ? 'failed' : partial ? 'failed' : filtered ? 'filtered' : 'managed'} zh={t('zh', 'en') === 'zh'} disabled={state.refreshing || (!filtered && !anyTarget)} onRetry={refresh} onClear={clearFilters} onAdd={add} />
-            : <div ref={cardGrid} className="skill-grid grid gap-3" data-dsh-inventory-grid aria-busy={policyBusy || !!state?.refreshing}>{cardItems.map(item => <InventoryCard key={item.id} onOpen={selecting && !selectable(item) ? undefined : () => selecting ? toggleSkill(item.id) : showCard(item)}>
-              <InventoryCardHeader control={<>{!selecting && <UpdateCardStatus entry={checked(item)} onViewDiff={() => showCard(item, true)} zh={t('zh', 'en') === 'zh'} />}{skillSwitch(item)}</>} selection={selecting && <Checkbox aria-label={t(`选择 ${item.name}`, `Select ${item.name}`)} disabled={busy || !selectable(item)} checked={chosen.includes(item)} onCheckedChange={() => toggleSkill(item.id)} />}
-                heading={selecting ? <span className="block max-w-full truncate">{item.name}</span> : <button type="button" ref={element => { if (element) cardButtons.current.set(item.id, element); else cardButtons.current.delete(item.id); }} className="block max-w-full truncate text-left" onClick={() => showCard(item)}>{item.name}</button>}
-                information={!selecting && item.shadowed && <Hint text={t('存在优先级更高的同名技能。', 'A higher-priority skill has the same name.')}><button type="button" className={buttonVariants({ variant: 'ghost', size: 'icon-xs' })} aria-label={t(`查看 ${item.name} 的技能信息`, `View skill information for ${item.name}`)} onClick={() => showCard(item)}><InfoIcon aria-hidden="true" /></button></Hint>}
-                description={<OverflowText className="min-h-10 line-clamp-2 leading-5" text={item.description} />} />
-              <InventoryCardFooter metadata={<span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"><FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0" /><span className="truncate">{inventorySource(item, skillLifecycle(item), t)}</span></span>}>{skillActions(item)}</InventoryCardFooter>
-            </InventoryCard>)}</div>}
+            : <div ref={cardGrid} className="skill-grid grid gap-3" data-dsh-inventory-grid aria-busy={policyBusy || !!state?.refreshing}>{cardItems.map(item => {
+              const indicators = !selecting ? skillCardIndicators({
+                name: item.name, entry: checked(item), zh: t('zh', 'en') === 'zh',
+                notes: item.shadowed ? [t('存在优先级更高的同名技能。', 'A higher-priority skill has the same name.')] : [],
+                onOpen: () => showCard(item), onViewDiff: () => showCard(item, true),
+              }) : null;
+              return <InventoryCard key={item.id} onOpen={selecting && !selectable(item) ? undefined : () => selecting ? toggleSkill(item.id) : showCard(item)}>
+                <InventoryCardHeader control={<>{indicators?.localChanges}{skillSwitch(item)}</>} selection={selecting && <Checkbox aria-label={t(`选择 ${item.name}`, `Select ${item.name}`)} disabled={busy || !selectable(item)} checked={chosen.includes(item)} onCheckedChange={() => toggleSkill(item.id)} />}
+                  heading={selecting ? <span className="block max-w-full truncate">{item.name}</span> : <button type="button" ref={element => { if (element) cardButtons.current.set(item.id, element); else cardButtons.current.delete(item.id); }} className="block max-w-full truncate text-left" onClick={() => showCard(item)}>{item.name}</button>}
+                  information={indicators?.information}
+                  description={<OverflowText className="min-h-10 line-clamp-2 leading-5" text={item.description} />} />
+                <InventoryCardFooter metadata={<span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"><FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0" /><span className="truncate">{inventorySource(item, skillLifecycle(item), t)}</span></span>}>{skillActions(item)}</InventoryCardFooter>
+              </InventoryCard>;
+            })}</div>}
         </>}
         {!!state?.data && visible.length > 12 && <InventoryPagination key={`${cardPageKey}:${cardPageSize}`} pages={cardPageCount} page={cardPage} size={cardPageSize} zh={t('zh', 'en') === 'zh'} embedded pageDisabled={busy || !!state?.refreshing} onPage={next => {setCardPageChoice({key:cardPageKey,page:next});listScroller()?.scrollTo({top:0});}} onSize={size => {setCardPageSizeOverride(size);setCardPageChoice({key:cardPageKey,page:1});listScroller()?.scrollTo({top:0});}} />}
       </div>
@@ -737,8 +751,8 @@ function Space({ config, reload, failed, t, workspace, view, chooseDirectory, in
           <TabsTrigger data-skill-scope-tab="project" value="project"><FolderOpenIcon aria-hidden="true" />{t("项目管理", "Projects")}{counts.project !== null && <span className="text-xs tabular-nums text-muted-foreground">{counts.project}</span>}</TabsTrigger>
           <TabsTrigger value="store"><StoreIcon aria-hidden="true" />{t("技能商店", "Skill store")}</TabsTrigger>
         </TabsList>}
-        <TabsContent value="global" className={detailOpen ? undefined : "flex min-h-0 flex-1 flex-col overflow-hidden"}><InventoryPage key={inventoryVersion} config={config} project={false} t={t} preferences={view.global} reload={reload} onInstall={destination => startInstall({ destination })} inventoryRevision={inventoryRevision} onMutation={inventoryMutated} onCount={onCount} onDetailChange={setDetailOpen} getScrollContainer={scrollContainer} toolbarLayout={workspace ? "scroll" : "wrap"} /></TabsContent>
-        <TabsContent value="project" className={detailOpen ? undefined : "flex min-h-0 flex-1 flex-col overflow-hidden"}><InventoryPage key={inventoryVersion} config={config} project t={t} preferences={view.project} reload={reload} onInstall={destination => startInstall({ destination })} inventoryRevision={inventoryRevision} onMutation={inventoryMutated} onCount={onCount} onDetailChange={setDetailOpen} getScrollContainer={scrollContainer} toolbarLayout={workspace ? "scroll" : "wrap"} /></TabsContent>
+        <TabsContent value="global" className={detailOpen ? undefined : "flex min-h-0 flex-1 flex-col overflow-hidden"}><InventoryPage key={inventoryVersion} config={config} project={false} t={t} preferences={view.global} reload={reload} onInstall={destination => startInstall({ destination })} inventoryRevision={inventoryRevision} onMutation={inventoryMutated} onCount={onCount} onDetailChange={setDetailOpen} getScrollContainer={scrollContainer} /></TabsContent>
+        <TabsContent value="project" className={detailOpen ? undefined : "flex min-h-0 flex-1 flex-col overflow-hidden"}><InventoryPage key={inventoryVersion} config={config} project t={t} preferences={view.project} reload={reload} onInstall={destination => startInstall({ destination })} inventoryRevision={inventoryRevision} onMutation={inventoryMutated} onCount={onCount} onDetailChange={setDetailOpen} getScrollContainer={scrollContainer} /></TabsContent>
         <TabsContent value="store" className={detailOpen ? undefined : "flex min-h-0 flex-1 flex-col overflow-hidden"}><SkillStore zh={t("zh", "en") === "zh"} initialPageSize={pageSize} onPageSize={async value => setPageSizeOverride(value)}
           disabled={!hasInstallationTarget(config)} session={store} backend={storeBackend} getScrollContainer={storeScrollContainer} onDetailChange={setDetailOpen} embedded
           onInstall={(source, _agents, skills) => startInstall({ source, skills, destination: { workspace: null } })} /></TabsContent>

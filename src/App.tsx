@@ -20,10 +20,10 @@ import { useCodexManagement } from "@/hooks/use-codex-management";
 import { installedCodexPluginCount, codexSkillDisplayName, codexSkillToggleHint, reconcileCodexInventory, codexOrigin, codexToggleSelection, mergeCodexStates } from "@/lib/codex";
 import { PiPackageUpdateDialog } from "@/components/pi-package-update-dialog";
 import { piActionSkills, piPackageBlocker, type PiPackageResult } from "@/lib/pi";
-import { UpdateCardStatus, UpdateQuickFilters, UpdateCheckFailures, SkillDetailVersion, useUpdateReview, UpdateReviewList, UpdateSourceChoices, useUpdateCheck } from "@/components/skill-updates";
+import { skillCardIndicators, UpdateStatusFilter, UpdateCheckFailures, SkillDetailVersion, useUpdateReview, UpdateReviewList, SkillFilterControls, useUpdateCheck } from "@/components/skill-updates";
 import { filterUpdateResults, updateCheckSummary, desktopUpdateChecks, matchesUpdate, retainUpdateChecks, selectedUpdates, updateCheckScope, updateSourceKey, updateSourceOptions } from "@/lib/skill-updates";
 import { Hint } from "@/components/hint";
-import { FunnelXIcon, ClipboardCheckIcon, ListStartIcon, ZapIcon, ScaleIcon } from "lucide-react";
+import { ClipboardCheckIcon, ListStartIcon, ZapIcon, ScaleIcon } from "lucide-react";
 import { SkillBatchToggleControls } from "@/components/skill-batch-toggle-controls";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { PiChangeNotice } from "@/components/pi-change-notice";
@@ -99,7 +99,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { inspectInstalledSkill, isNativeSkillForAgent, skillCollection, agentSkillOrigin, type SkillDiff, type SkillDocumentInfo, skillSourceKind, skillSourceUrl, ambiguousNames, skillInstallationPaths, sameNameNotice, removalTargetAgents, canRemove, canUpdate, availableUpdateSkills, detectedSkillAgents, installedSkillCounts, orderAgents, displayHomePath, expandHomePath, visibleSkills, type SyncOrigin, type SkillSyncReview, type SyncOptions, type DependencyPlan, type DependencyResult, type RestorePlan, type RestoreResult, type CreationPlan, type CreationResult, type Agent, type Inspection, type InstalledSkill, type Inventory, type Operation, type OperationResult, type RemovalPlan, type Preferences, type Project, type Target, type UpdateStatus } from "@/lib/upstream";
 
-import {managedSkillEnabled,managedSkillSourceLabel} from '@/lib/managed-skill-filters';
+import {managedSkillEnabled,managedSkillSourceLabel,matchesAgentFilters} from '@/lib/managed-skill-filters';
 
 import {createFilterSession,filterContext,useViewFilters} from '@/lib/filter-session';
 
@@ -194,7 +194,7 @@ function App() {
   const [selectorFilters]=useViewFilters(filterSession,selectorKey());
   const agentFilter=selectorFilters.agent;
   const queryKey=()=>filterContext(target,"skills",page==="agents"?"agents":"installed",page==="agents"?selectedAgent:filterSession.get(selectorKey()).agent,"all");
-  const [viewFilters]=useViewFilters(filterSession,queryKey());
+  const [viewFilters,patchViewFilters]=useViewFilters(filterSession,queryKey());
   const [builtinFilters, patchBuiltinFilters] = useViewFilters(filterSession, filterContext(globalTarget, "skills", "installed", "builtins"));
   const [codexPlugins]=useViewFilters(filterSession,filterContext(target,"codex","plugins"));
   const [dshNativeFilters,patchDshNativeFilters]=useViewFilters(filterSession,filterContext(target,"deepseek-harness","native"));
@@ -204,8 +204,11 @@ function App() {
   const setSettingsAgentStatus=(value:string)=>patchSettingsFilters({status:value});
   function setQuery(value:string){filterSession.patch(queryKey(),{query:value});}
   function setAgentFilter(value:string){filterSession.patch(selectorKey(),{agent:value});}
-  const sourceFilter=viewFilters.source, setSourceFilter=(value:string)=>filterSession.patch(queryKey(),{source:value});
-  const statusFilter=viewFilters.status, setStatusFilter=(value:string)=>filterSession.patch(queryKey(),{status:value});
+  const { source: sourceFilter, status: statusFilter, update: updateFilter = "all", mode: modeFilter = "all" } = viewFilters;
+  function changeSkillFilters(next: { source?: string; status?: string; mode?: string; update?: string }) {
+    patchViewFilters({ update: "all", ...next });
+    setSelected([]);
+  }
   const codexPluginQuery=codexPlugins.query, setCodexPluginQuery=(value:string)=>filterSession.patch(filterContext(target,"codex","plugins"),{query:value});
   const codexPluginSource=codexPlugins.source, setCodexPluginSource=(value:string)=>filterSession.patch(filterContext(target,"codex","plugins"),{source:value});
   const codexPluginStatus=codexPlugins.status, setCodexPluginStatus=(value:string)=>filterSession.patch(filterContext(target,"codex","plugins"),{status:value});
@@ -425,43 +428,56 @@ function App() {
   const checkRequest = useMemo(() => updateCheckScope(sourceRows.filter(matchesSource), filter || null, bySource),
     [sourceRows, filter, bySource, matchesSource]);
   const emptyCheck = !(checkRequest.installations ?? checkRequest.skills)?.length;
-  const detailOrigin = page === "installed" && !detail?.builtin ? updateSourceKey(detail?.updateOrigin) : null;
+  const detailOrigin = !detail?.builtin ? updateSourceKey(detail?.updateOrigin) : null;
   const sameOriginCount = detailOrigin ? sourceRows.filter(skill => updateSourceKey(skill.updateOrigin) === detailOrigin).length : 0;
   const { checking: checkingUpdates, check: runCheck } = useUpdateCheck(JSON.stringify([
     queryKey(), effectiveSourceFilter, dshFileFilter, dshPresetFilter, busy, loading, !!pending,
   ]));
-  const quick = useMemo(() => page === "installed" ? filterUpdateResults(
-    filteredRows.filter(matchesSource), skill => {
+  const showStatusFilter = !!activeSkillAgent && sourceRows.some(skill =>
+    managedSkillEnabled(skill, activeSkillAgent) !== null || (codexNative && !!skill.codexState));
+  const extraStates = [
+    ...(codexNative && sourceRows.some(skill => skill.codexState?.runtimeScope === "unloaded")
+      ? [{ value: "unloaded", label: t("Codex 未识别", "Not listed by Codex") }] : []),
+    ...(codexNative && sourceRows.some(skill => skill.codexState?.enabled === null && skill.codexState.runtimeScope !== "unloaded")
+      ? [{ value: "unknown", label: t("启用状态未知", "Enablement unconfirmed") }] : []),
+  ];
+  const effectiveStatusFilter = showStatusFilter && (["enabled","disabled"].includes(statusFilter) ||
+    extraStates.some(option => option.value === statusFilter)) ? statusFilter : "all";
+  const modeOptions = piNativeBatch && sourceRows.some(skill => skill.piState) ? [
+    {value:"all", label:t("全部调用方式","All invocation modes")},
+    {value:"auto", label:t("自动选择","Automatic selection")},
+    {value:"manual", label:t("手动调用","Manual invocation")},
+  ] : hermesNative && sourceRows.some(skill => skill.hermesState) ? [
+    {value:"all", label:t("全部加载方式","All loading modes")},
+    {value:"preload", label:t("会话预加载","Session preload")},
+    {value:"ondemand", label:t("按需加载","Load on demand")},
+  ] : [];
+  const effectiveMode = modeOptions.some(option => option.value === modeFilter) ? modeFilter : "all";
+  const quick = useMemo(() => filterUpdateResults(
+    (dshAgentView ? dshVisibleRows : filteredRows).filter(skill =>
+      matchesSource(skill) && matchesAgentFilters(skill, activeSkillAgent, effectiveStatusFilter, effectiveMode)),
+    skill => {
       const result = updatesBySkill.get(skill.name);
       return skill.updateable && matchesUpdate(skill, result, bySource) ? result : undefined;
-    }, statusFilter,
-  ) : null, [page, filteredRows, matchesSource, updatesBySkill, bySource, statusFilter]);
+    }, updateFilter,
+  ), [dshAgentView, dshVisibleRows, filteredRows, matchesSource, activeSkillAgent, effectiveStatusFilter,
+    effectiveMode, updatesBySkill, bySource, updateFilter]);
+  const rows = quick.rows;
   useEffect(() => {
-    if (quick && quick.active !== statusFilter && inventory && !loading && query === deferredQuery) {
-      setStatusFilter("all");
+    if (quick.active !== updateFilter && inventory && !loading && query === deferredQuery && (page === "agents" || page === "installed")) {
+      patchViewFilters({ update: "all" });
     }
-  }, [quick, statusFilter, inventory, loading, query, deferredQuery]);
-  const showStatusFilter=page==="agents" && sourceRows.some(skill=>managedSkillEnabled(skill,activeSkillAgent)!==null||piNativeBatch&&!!skill.piState||hermesNative&&!!skill.hermesState||codexNative&&!!skill.codexState);
-  const statusOptions=[{value:"all",label:t("全部状态","All states")},{value:"enabled",label:t("已启用","Enabled")},{value:"disabled",label:t("已停用","Disabled")},...(piNativeBatch?[{value:"auto",label:t("自动选择","Automatic selection")},{value:"manual",label:t("手动调用","Manual invocation")}]:[]),...(hermesNative?[{value:"preload",label:t("会话预加载","Session preload")},{value:"ondemand",label:t("按需加载","Load on demand")}]:[]),...(codexNative&&sourceRows.some(skill=>skill.codexState?.runtimeScope==="unloaded")?[{value:"unloaded",label:t("Codex 未识别","Not listed by Codex")}]:[]),...(codexNative&&sourceRows.some(skill=>skill.codexState?.enabled===null&&skill.codexState.runtimeScope!=="unloaded")?[{value:"unknown",label:t("启用状态未知","Enablement unconfirmed")}]:[])];
-  const effectiveStatusFilter = quick?.active ?? (showStatusFilter && statusOptions.some(option=>option.value===statusFilter) ? statusFilter : "all");
-  const rows=useMemo(() => quick?.rows ?? (dshAgentView?dshVisibleRows:filteredRows).filter(skill=>{
-    if(!matchesSource(skill))return false;
-    if(effectiveStatusFilter==="all")return true;
-    if(effectiveStatusFilter==="auto"||effectiveStatusFilter==="manual")return !!skill.piState&&(effectiveStatusFilter==="manual"?skill.piState.manualOnly:!skill.piState.manualOnly);
-    if(effectiveStatusFilter==="preload"||effectiveStatusFilter==="ondemand")return !!skill.hermesState&&skill.hermesState.enabled&&(effectiveStatusFilter==="preload"?skill.hermesState.autoLoad:!skill.hermesState.autoLoad);
-    if(effectiveStatusFilter==="unloaded"||effectiveStatusFilter==="unknown")return !!skill.codexState&&(effectiveStatusFilter==="unloaded"?skill.codexState.runtimeScope==="unloaded":skill.codexState.enabled===null&&skill.codexState.runtimeScope!=="unloaded");
-    return managedSkillEnabled(skill,activeSkillAgent)===(effectiveStatusFilter==="enabled");
-  }), [dshAgentView, dshVisibleRows, filteredRows, matchesSource, effectiveStatusFilter, activeSkillAgent, quick]);
+  }, [quick.active, updateFilter, inventory, loading, query, deferredQuery, page, patchViewFilters]);
   const failedChecks = useMemo(() => {
-    const ids = new Set(quick ? quick.rows.flatMap(skill => skill.updateable && skill.updateOrigin ? [skill.updateOrigin.id] : []) : checkRequest.ids);
+    const ids = new Set(rows.flatMap(skill => skill.updateable && skill.updateOrigin ? [skill.updateOrigin.id] : []));
     return updates.flatMap(item => item.status === "unknown" && item.installation && ids.has(item.installation)
       ? [{name:item.skill, installation:item.installation, message:item.message}] : []);
-  }, [checkRequest, quick, updates]);
+  }, [rows, updates]);
   function clearSkillFilters() {
-    filterSession.patch(queryKey(), {query:"", source:"all", status:"all"});
+    filterSession.patch(queryKey(), {query:"", source:"all", status:"all", mode:"all", update:"all"});
     if (page === "installed" && agentFilter) {
       setAgentFilter("");
-      filterSession.patch(queryKey(), {query:"", source:"all", status:"all"});
+      filterSession.patch(queryKey(), {query:"", source:"all", status:"all", mode:"all", update:"all"});
     }
     if (dshNativeDirectory) patchDshNativeFilters({source:"all",status:"all"});
     setSelected([]);
@@ -533,7 +549,9 @@ function App() {
   const dshDirectories = (inventory?.dsh?.roots??[]).filter(root=>dshMatchesMembership(root.memberships,dshFileFilter,dshPresetFilter));
   const dshNativeDirectory = dshNativeBatch;
   const dshContextOptions=dshNativeDirectory&&inventory?.dsh?dshNativeFilterOptions(inventory.dsh,home,zh,dshFileFilter):null;
-  const inventoryFilterCount=Number(effectiveSourceFilter!=="all")+Number(effectiveStatusFilter!=="all")+Number(dshContextOptions!==null&&dshFileFilter!=="all")+Number(dshContextOptions!==null&&dshPresetFilter!=="all");
+  const contextCount = dshContextOptions ? Number(dshFileFilter !== "all") + Number(dshPresetFilter !== "all") : 0;
+  const canClearFilters = (page === "installed" && !!agentFilter) || bySource || !!query.trim() ||
+    effectiveStatusFilter !== "all" || effectiveMode !== "all" || quick.active !== "all" || contextCount > 0;
   const headerDirectories = dshNativeDirectory
     ? loading ? [] : dshDirectories.map(root => ({path:root.path,exists:root.exists}))
     : currentAgent && currentSkillDirectory
@@ -1277,7 +1295,7 @@ function App() {
   const [inventoryPageSizeOverride, setInventoryPageSizeOverride] = useState<number | null>(null);
   const inventoryPageSize = inventoryPageSizeOverride ?? wideInventoryPageSize;
   const [inventoryPageChoice, setInventoryPageChoice] = useState({ key: "", page: 1 });
-  const inventoryPageKey = JSON.stringify([target.scope, target.projectPath, page, selectedAgent, agentFilter, query, sourceFilter, effectiveStatusFilter, dshFileFilter, dshPresetFilter, builtinView, builtinFilters.query]);
+  const inventoryPageKey = JSON.stringify([target.scope, target.projectPath, page, selectedAgent, agentFilter, query, effectiveSourceFilter, effectiveStatusFilter, effectiveMode, quick.active, dshFileFilter, dshPresetFilter, builtinView, builtinFilters.query]);
   const inventoryScrollPosition = useRef(0);
   const restoreInventoryScroll = useCallback((node: HTMLDivElement | null) => {
     if (node) node.scrollTop = inventoryScrollPosition.current;
@@ -1330,17 +1348,20 @@ function App() {
       cardAgentState.codex?.enabled===null?codexSkillToggleHint(cardAgentState.codex,codex.snapshot?.plugins??[],zh):null,
       dshNotice,
       cardHermesState && hermesCardNotice(cardHermesState) ? hermesReason(cardHermesState,zh) : null,
-      page !== "installed" && !native && update?.localState === "modified" ? t("本地已修改", "Locally modified") : null,
-      page !== "installed" && !native && update?.status === "unknown" && skill.updateable ? t("未能检查", "Check unavailable") : null,
-      page !== "installed" && update?.status === "removed" && updateable ? t("来源中已找不到此技能", "Removed upstream") : null,
       skill.eveLocations?.length ? `Eve · ${skill.eveLocations.map(slot => slot === "root" ? t("根智能体", "Root Agent") : slot).join(", ")}` : null,
     ].filter((note): note is string => !!note);
+    const indicators = skillCardIndicators({
+      name: displayName, notes, entry: skill.updateable ? update : undefined, zh,
+      onOpen: () => void cardActions.current.openDetail(skill),
+      onViewDiff: !bulkSelectionMode && (skill.cliManaged || skill.sourceType === "local-sync")
+        ? () => void cardActions.current.openDetail(skill, true) : undefined,
+    });
     return <InventoryCard onOpen={bulkSelectionMode && !builtIn ? undefined : () => void cardActions.current.openDetail(skill)} role={bulkSelectionMode ? "checkbox" : "article"} aria-label={bulkSelectionMode ? `${t("选择", "Select")} ${skill.name}` : undefined} aria-checked={bulkSelectionMode ? checked : undefined} aria-disabled={bulkSelectionMode ? busy || !selectable : undefined} tabIndex={bulkSelectionMode && !busy && selectable ? 0 : undefined} data-skill-card variant="inventory" className={cn("group min-w-0 cursor-pointer text-left", !bulkSelectionMode && "active:ring-ring")}
       onClick={() => {
         if (bulkSelectionMode) { if (!busy && selectable) setSelected(previous => toggle(previous, selectionKey)); return; }
       }}
       onKeyDown={bulkSelectionMode ? event => { if (event.target !== event.currentTarget || event.key !== " " && event.key !== "Enter") return; event.preventDefault(); if (!event.repeat && !busy && selectable) setSelected(previous => toggle(previous, selectionKey)); } : undefined}>
-      <InventoryCardHeader inert={bulkSelectionMode} selection={bulkSelectionMode && <Checkbox className="size-3.5 shrink-0" aria-label={`${t("选择", "Select")} ${displayName}`} disabled={busy || !selectable} checked={checked} />} heading={<button type="button" className="flex w-full min-w-0 cursor-pointer items-center gap-2 text-left" aria-label={`${t("查看技能", "View skill")} ${displayName}`} onClick={() => void cardActions.current.openDetail(skill)}>{codexNative && native && <CodexSkillIcon src={skill.codexState?.icon} fallback={<PackageIcon className="size-4 shrink-0" aria-hidden="true"/>}/>}<OverflowText className="block min-w-0 truncate" text={displayName} /></button>} information={notes.length > 0 && <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="shrink-0 text-primary hover:text-primary" aria-label={`${t("查看技能信息", "View skill information")} ${displayName}`} onClick={() => void cardActions.current.openDetail(skill)}><InfoIcon aria-hidden="true" /></Button></TooltipTrigger><TooltipContent tone="surface" className="whitespace-pre-line">{[...new Set(notes)].join("\n")}</TooltipContent></Tooltip>} control={<>{page === "installed" && skill.updateable && <UpdateCardStatus entry={update} zh={zh} onViewDiff={!bulkSelectionMode && (skill.cliManaged || skill.sourceType === "local-sync") ? () => void cardActions.current.openDetail(skill, true) : undefined} />}{cardAgentState.dsh&&<DshPolicySwitch state={cardAgentState.dsh} name={displayName} project={target.scope==='project'} disabled={busy} zh={zh} onChange={action=>void cardActions.current.changeDshPolicy([skill],action)}/>} {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!cardHermesState.canToggle?0:undefined}><Switch data-preserve-appearance={canToggleHermes} checked={cardHermesState.enabled} disabled={busy || !canToggleHermes} aria-label={`${cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")} ${displayName}`} onCheckedChange={enabled=>cardActions.current.changeHermes(skill,"toggle",enabled)}/></span></TooltipTrigger><TooltipContent>{cardHermesState.canToggle?(cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
+      <InventoryCardHeader inert={bulkSelectionMode} selection={bulkSelectionMode && <Checkbox className="size-3.5 shrink-0" aria-label={`${t("选择", "Select")} ${displayName}`} disabled={busy || !selectable} checked={checked} />} heading={<button type="button" className="flex w-full min-w-0 cursor-pointer items-center gap-2 text-left" aria-label={`${t("查看技能", "View skill")} ${displayName}`} onClick={() => void cardActions.current.openDetail(skill)}>{codexNative && native && <CodexSkillIcon src={skill.codexState?.icon} fallback={<PackageIcon className="size-4 shrink-0" aria-hidden="true"/>}/>}<OverflowText className="block min-w-0 truncate" text={displayName} /></button>} information={indicators.information} control={<>{indicators.localChanges}{cardAgentState.dsh&&<DshPolicySwitch state={cardAgentState.dsh} name={displayName} project={target.scope==='project'} disabled={busy} zh={zh} onChange={action=>void cardActions.current.changeDshPolicy([skill],action)}/>} {activeSkillAgent === "hermes-agent" && cardHermesState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!cardHermesState.canToggle?0:undefined}><Switch data-preserve-appearance={canToggleHermes} checked={cardHermesState.enabled} disabled={busy || !canToggleHermes} aria-label={`${cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")} ${displayName}`} onCheckedChange={enabled=>cardActions.current.changeHermes(skill,"toggle",enabled)}/></span></TooltipTrigger><TooltipContent>{cardHermesState.canToggle?(cardHermesState.enabled?t("已启用","Enabled"):t("已停用","Disabled")):hermesReason(cardHermesState,zh)}</TooltipContent></Tooltip>}
         {cardAgentState.codex && cardAgentState.codex.enabled !== null && <Hint stable text={codexSkillToggleHint(cardAgentState.codex,codex.snapshot?.plugins??[],zh)} disabled={busy || !canToggleCodex}><Switch data-preserve-appearance={canToggleCodex} checked={cardAgentState.codex.enabled===true} disabled={busy || !canToggleCodex} aria-label={`${t("启用技能","Enable skill")} ${displayName}`} onCheckedChange={enabled=>cardActions.current.toggleCodex([skill],enabled)}/></Hint>}
         {activeSkillAgent === "pi" && skill.piState && <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center" tabIndex={!skill.piState.canToggle?0:undefined}><Switch data-preserve-appearance={canTogglePi} checked={skill.piState.enabled} disabled={busy || !canTogglePi} aria-label={`${skill.piState.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")} ${displayName}`} onCheckedChange={enabled => void cardActions.current.togglePiSkill(skill, enabled)} /></span></TooltipTrigger><TooltipContent>{piStateReason(skill.piState, zh)}</TooltipContent></Tooltip>}</>} description={<button type="button" className="block w-full min-w-0 cursor-pointer whitespace-normal text-left" onClick={() => void cardActions.current.openDetail(skill)} aria-label={`${t("查看技能", "View skill")} ${displayName}`}><OverflowText className="min-h-10 line-clamp-2 leading-5" text={skill.description || t("暂无描述", "No description")} /></button>} />
       <InventoryCardFooter inert={bulkSelectionMode} metadata={<span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">{builtIn ? <PackageIcon aria-hidden="true" className="size-3.5 shrink-0" /> : dshNativeBatch&&native?<FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0"/>:<SourceIcon skill={skill} agent={activeSkillAgent??undefined} />}<span className="truncate">{sourceLabel}</span></span>}>
@@ -1463,7 +1484,7 @@ function App() {
             {sourceDirectory ? <DirectoryLink path={sourceDirectory} home={home} zh={zh} onOpen={path => void openDirectory(path)} /> : detailSourceUrl ? <a className="skill-metadata-link" href={detailSourceUrl} onClick={event => { event.preventDefault(); void openUrl(detailSourceUrl).catch(reason => setError(String(reason),t("链接无法打开，请检查系统浏览器设置。","Could not open the link. Check your default browser."))); }}>{builtinDetail?.publisher ?? (detail.sourceType === "well-known" ? detailSourceUrl : displayPath(detail.sourceUrl ?? detail.installSource ?? detail.source ?? ""))}</a> : displayPath(detail.sourceUrl ?? detail.installSource ?? detail.source ?? (dshNativeBatch&&detail.dshState?dshSourceLabel(detail.dshState,zh):detail.piState?.packageSource??skillSourceLabel(detail,zh)))}
             {detailOrigin && sameOriginCount > 1 && <Button size="sm" variant="outline" className="ml-2" disabled={busy || loading}
               onClick={() => {
-                filterSession.patch(queryKey(), { source: detailOrigin, status: "all", query: "" });
+                filterSession.patch(queryKey(), { source: detailOrigin, status: "all", mode: "all", update: "all", query: "" });
                 setSelected([]); documentRequest.current++; documentIdentity.current = null; setDetail(null);
               }}>{t("查看同源技能","View from same source")} · {sameOriginCount}</Button>}
           </SkillMetadataField>
@@ -1491,30 +1512,29 @@ function App() {
         <TabsContent value={builtinView ? "builtins" : "skills"} className="flex min-h-0 flex-1 flex-col gap-4">
         {builtinView ? <InventoryToolbar><div className="toolbar-filters flex shrink-0 items-center gap-2"><InventoryToolbarSearch label={t("搜索内置技能", "Search built-in skills")} placeholder={t("搜索…", "Search…")} value={builtinFilters.query} onChange={query=>patchBuiltinFilters({query})} /><InventoryToolbarRefresh label={t("刷新", "Refresh")} busy={builtin.loading} disabled={busy || builtin.loading || builtin.updating} onClick={()=>void builtin.load()} /></div><div className="toolbar-actions ml-auto flex shrink-0 items-center gap-2"><InventoryToolbarCheckUpdates label={t("检查更新", "Check updates")} checking={builtin.checking} disabled={busy || builtin.checking || builtin.loading || builtin.updating || builtin.failed} onClick={()=>void builtin.check()} /></div></InventoryToolbar> :         <InventoryToolbar>
           <div className="toolbar-filters flex shrink-0 items-center gap-2">
-            <InventoryToolbarSearch label={t("搜索已安装技能", "Search installed skills")} placeholder={page === "installed" ? t("搜索技能或来源…","Search skills or sources…") : t("搜索…", "Search…")} value={query} onChange={setQuery} />
-            {page === "installed" ? <Choice className="filter-trigger" label={t("筛选智能体", "Filter by Agent")} value={agentFilter||"all"} disabled={busy||loading} options={[{value:"all",label:t("所有智能体","All Agents")},...shownAgents.map(agent=>({value:agent.id,label:agent.name,agentId:agent.id}))]} onChange={value=>{setAgentFilter(value==="all"?"":value);setSelected([]);}} /> : null}
-            {page === "installed" ? <>
-              <Choice className="filter-trigger" label={t("筛选来源","Filter source")} value={effectiveSourceFilter}
-                options={activeSource && effectiveSourceFilter.startsWith("origin:") ? [...sourceOptions, activeSource] : sourceOptions}
-                disabled={busy || loading} onChange={source => { filterSession.patch(queryKey(), {source, status:"all"}); setSelected([]); }} />
-              {(agentFilter || bySource || query.trim() || effectiveStatusFilter !== "all") && <Hint text={t("清除筛选","Clear filters")}>
-                <Button variant="ghost" size="icon-sm" disabled={busy || loading} aria-label={t("清除筛选","Clear filters")} onClick={clearSkillFilters}>
-                  <FunnelXIcon aria-hidden="true" />
-                </Button>
-              </Hint>}
-            </> : <DropdownMenu><DropdownMenuTrigger asChild><InventoryToolbarFilterTrigger label={t("筛选", "Filter")} ariaLabel={t("筛选技能", "Filter skills")} count={inventoryFilterCount} disabled={busy||loading} /></DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-max min-w-56 max-w-[min(22rem,calc(100vw-2rem))]">
-
-                <UpdateSourceChoices types={sourceOptions} sources={installationSources} value={effectiveSourceFilter} zh={zh}
-                  onChange={value => { setSourceFilter(value); setSelected([]); }} />
-                {showStatusFilter&&<><DropdownMenuSeparator/><DropdownMenuLabel>{t("状态", "Status")}</DropdownMenuLabel><DropdownMenuRadioGroup value={effectiveStatusFilter} onValueChange={value=>{setStatusFilter(value);setSelected([]);}}>{statusOptions.map(option=><DropdownMenuRadioItem key={option.value} value={option.value}>{option.label}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></>}
-                {dshContextOptions&&<><DropdownMenuSeparator/><DropdownMenuLabel>{t("配置文件", "Configuration")}</DropdownMenuLabel><DropdownMenuRadioGroup value={dshFileFilter} onValueChange={value=>{patchDshNativeFilters({source:value,status:"all"});setSourceFilter("all");setStatusFilter("all");setSelected([]);setDetail(null);}}>{dshContextOptions.configurations.map(option=><DropdownMenuRadioItem key={option.value} value={option.value} title={option.label}><span className="truncate">{option.label}</span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup>{dshFileFilter!=="all"&&<><DropdownMenuSeparator/><DropdownMenuLabel>{t("智能体预设", "Agent preset")}</DropdownMenuLabel><DropdownMenuRadioGroup value={dshPresetFilter} onValueChange={value=>{patchDshNativeFilters({status:value});setSourceFilter("all");setStatusFilter("all");setSelected([]);setDetail(null);}}>{dshContextOptions.presets.map(option=><DropdownMenuRadioItem key={option.value} value={option.value}><span className="truncate">{option.label}</span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></>}</>}
-                {inventoryFilterCount>0&&<><DropdownMenuSeparator/><DropdownMenuItem onSelect={()=>{setSourceFilter("all");setStatusFilter("all");if(dshContextOptions)patchDshNativeFilters({source:"all",status:"all"});setSelected([]);setDetail(null);}}>{t("清除筛选", "Clear filters")}</DropdownMenuItem></>}
-              </DropdownMenuContent></DropdownMenu>}
+            <InventoryToolbarSearch label={t("搜索已安装技能", "Search installed skills")} placeholder={t("搜索技能或来源…","Search skills or sources…")} value={query} onChange={setQuery} />
+            <SkillFilterControls sources={sourceOptions} activeSource={activeSource} zh={zh}
+              agent={page === "installed" ? <Choice className="filter-trigger" label={t("筛选智能体", "Filter by Agent")} value={agentFilter||"all"} disabled={busy||loading} options={[{value:"all",label:t("所有智能体","All Agents")},...shownAgents.map(agent=>({value:agent.id,label:agent.name,agentId:agent.id}))]} onChange={value=>{setAgentFilter(value==="all"?"":value);setSelected([]);}} /> : null}
+              additionalCount={Number(page === "installed" && !!agentFilter) + Number(effectiveMode !== "all") + Number(quick.active !== "all") + contextCount}
+              status={showStatusFilter ? effectiveStatusFilter : undefined} extraStates={extraStates}
+              disabled={busy || loading} onClear={canClearFilters ? clearSkillFilters : undefined}
+              onChange={next => changeSkillFilters(hermesNative && next.status === "disabled" ? {...next, mode:"all"} : next)}>
+              {!!modeOptions.length && <Choice className="filter-trigger" value={effectiveMode} options={modeOptions}
+                label={piNativeBatch ? t("筛选调用方式","Filter by invocation") : t("筛选加载方式","Filter by loading mode")}
+                disabled={busy || loading || (hermesNative && effectiveStatusFilter === "disabled")} onChange={mode => changeSkillFilters({mode})} />}
+              {dshContextOptions && <DropdownMenu>
+                <DropdownMenuTrigger asChild><InventoryToolbarFilterTrigger label={t("配置","Config")} ariaLabel={t("筛选配置和预设","Filter configurations and presets")} count={contextCount} disabled={busy || loading} /></DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-max min-w-56 max-w-[min(22rem,calc(100vw-2rem))]">
+                  <DropdownMenuLabel>{t("配置文件", "Configuration")}</DropdownMenuLabel><DropdownMenuRadioGroup value={dshFileFilter} onValueChange={value=>{patchDshNativeFilters({source:value,status:"all"});changeSkillFilters({source:"all",status:"all"});setDetail(null);}}>{dshContextOptions.configurations.map(option=><DropdownMenuRadioItem key={option.value} value={option.value} title={option.label}><span className="truncate">{option.label}</span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup>{dshFileFilter!=="all"&&<><DropdownMenuSeparator/><DropdownMenuLabel>{t("智能体预设", "Agent preset")}</DropdownMenuLabel><DropdownMenuRadioGroup value={dshPresetFilter} onValueChange={value=>{patchDshNativeFilters({status:value});changeSkillFilters({source:"all",status:"all"});setDetail(null);}}>{dshContextOptions.presets.map(option=><DropdownMenuRadioItem key={option.value} value={option.value}><span className="truncate">{option.label}</span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></>}
+                </DropdownMenuContent>
+              </DropdownMenu>}
+              <UpdateStatusFilter counts={quick.counts} active={quick.active} zh={zh} disabled={busy || loading}
+                onChange={update => changeSkillFilters({update})} />
+            </SkillFilterControls>
+            {quick.active === "issues" && <UpdateCheckFailures key={queryKey()+effectiveSourceFilter} failures={failedChecks} disabled={busy || checkingUpdates || loading || !inventory} zh={zh} retry={ids => void checkUpdates(ids)} />}
             <InventoryToolbarRefresh label={t("刷新", "Refresh")} busy={loading} disabled={busy || loading} onClick={() => {if(activeSkillAgent === "pi")piPackageCache.invalidate(target);void refresh();}} />
           </div>
           <div className="toolbar-actions ml-auto flex shrink-0 items-center gap-2">
-            {page !== "installed" && hasCliSkills && <UpdateCheckFailures key={queryKey()+effectiveSourceFilter} failures={failedChecks} disabled={busy || checkingUpdates || loading || !inventory} zh={zh} retry={ids => void checkUpdates(ids)} />}
             {hasCliSkills&&<InventoryToolbarCheckUpdates label={t("检查更新", "Check updates")} disabledReason={emptyCheck ? t("当前没有支持更新检查的技能", "No skills in this scope support update checks") : undefined} scope={checkScope || undefined} checking={checkingUpdates} disabled={busy || checkingUpdates || loading || !inventory || emptyCheck} onClick={() => void checkUpdates()} />}
             <InventoryToolbarBatchSelect label={t("批量选择", "Select multiple")} cancelLabel={t("取消选择", "Cancel selection")} selecting={bulkSelectionMode} disabled={busy || loading || !rows.some(canSelectSkill)} onClick={() => { setBulkSelectionMode(!bulkSelectionMode); setSelected([]); }} />
             <ActionMenu fitContent={page === "installed" || target.scope === "project"} label={t("更多技能操作", "More skill actions")} disabled={busy || loading} groups={[
@@ -1525,10 +1545,6 @@ function App() {
             <Hint text={t("安装技能", "Add skill")} disabled={busy || loading || !inventory || page === "agents" && !currentAgent}><Button disabled={busy || loading || !inventory || page === "agents" && !currentAgent} aria-label={t("安装技能", "Add skill")} onClick={() => startInstall("", page === "agents" && selectedAgent ? [selectedAgent] : [])}><PackagePlusIcon data-icon="inline-start" aria-hidden="true" /><span>{t("安装技能", "Add skill")}</span></Button></Hint>
           </div>
         </InventoryToolbar>}
-        {!builtinView && quick && <UpdateQuickFilters counts={quick.counts} active={quick.active} zh={zh} disabled={busy || loading}
-          onChange={value => { setStatusFilter(value); setSelected([]); }}>
-          <UpdateCheckFailures key={queryKey()+effectiveSourceFilter} failures={failedChecks} disabled={busy || checkingUpdates || loading || !inventory} zh={zh} retry={ids => void checkUpdates(ids)} />
-        </UpdateQuickFilters>}
         {!builtinView && bulkSelectionMode && <BulkSelectionBar framed count={selectedRecords.length} disabled={busy} zh={zh} onSelectAll={()=>setSelected(selectVisible(selected,rows.filter(canSelectSkill).map(skill=>skill.path)))} onInvert={()=>setSelected(selectVisible(selected,rows.filter(canSelectSkill).map(skill=>skill.path),true))}>
           {!!selectedManagedNames.length&&<Button size="sm" variant="secondary" disabled={busy || !updatableManagedNames.length} onClick={() => prepare("update", updatableManagedNames, [])}>{t("更新", "Update")}</Button>}
           {!!selectedManagedNames.length&&<Button size="sm" variant="destructive" disabled={busy || !removableManagedNames.length} onClick={() => prepare("remove", removableManagedNames, removalAgents)}>{t("卸载", "Uninstall")}</Button>}
@@ -1541,7 +1557,7 @@ function App() {
         {listLoading && <LoadingCards variant="inventory" className="skill-grid" label={builtinView ? t("正在读取内置技能…", "Loading built-in skills…") : t("正在读取安装状态…", "Reading installed state…")} />}
         {!builtinView && !loading && !rows.length && dshUseEmpty && inventory?.dsh && <DshNativeEmpty snapshot={inventory.dsh} zh={zh} disabled={busy||saving} unreadable={dshUnreadablePreset} onOpenConfiguration={path=>void invoke("upstream_dsh_open_configuration",{target,configurationPath:path}).catch(reason=>setError(String(reason),t("配置文件无法打开","Could not open the configuration file")))} onRefresh={()=>void refresh()}/>}
         {!listLoading && !visibleRows.length && (builtinView || !dshUseEmpty) && <InventoryEmpty
-          kind={builtinView ? (builtin.failed || !builtin.rows.length ? "failed" : "filtered") : !inventory?"failed":agentUnconfirmed ? (currentAgent?.installationStatus === "configurationOnly" ? "configurationOnly" : "uninstalled") : deferredQuery.trim() || page === "installed" && agentFilter || effectiveSourceFilter!=="all" || effectiveStatusFilter!=="all" || dshNativeDirectory&&(dshFileFilter!=="all"||dshPresetFilter!=="all") ? "filtered" : "empty"}
+          kind={builtinView ? (builtin.failed || !builtin.rows.length ? "failed" : "filtered") : !inventory?"failed":agentUnconfirmed ? (currentAgent?.installationStatus === "configurationOnly" ? "configurationOnly" : "uninstalled") : canClearFilters || deferredQuery.trim() ? "filtered" : "empty"}
           zh={zh} disabled={busy}
           onRetry={() => void (builtinView ? builtin.load() : refresh())}
           onClear={() => { if(builtinView){patchBuiltinFilters({query:""});return;}clearSkillFilters(); }}

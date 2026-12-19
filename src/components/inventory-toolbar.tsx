@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 /** Keep full labels until the rendered controls actually need more room. */
-export function InventoryToolbar({ children, layout = "scroll" }: { children: ReactNode; layout?: "scroll" | "wrap" }) {
+export function InventoryToolbar({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -17,11 +17,19 @@ export function InventoryToolbar({ children, layout = "scroll" }: { children: Re
       if (!active || !toolbar.clientWidth) return;
       const groups = Array.from(toolbar.children);
       const gap = parseFloat(getComputedStyle(toolbar).columnGap) || 0;
-      for (let level = 0; level <= 3; level++) {
+      const fits = (filters: "select" | "menu", level: number) => {
+        toolbar.dataset.filters = filters;
         toolbar.dataset.compact = String(level);
-        const widths = groups.map(group => group.getBoundingClientRect().width);
-        const width = layout === "wrap" ? Math.max(0, ...widths) : widths.reduce((sum, width) => sum + width, 0) + Math.max(0, groups.length - 1) * gap;
-        if (width <= toolbar.clientWidth) break;
+        const width = groups.reduce((sum, group) => sum + group.getBoundingClientRect().width, 0);
+        return width + Math.max(0, groups.length - 1) * gap <= toolbar.clientWidth;
+      };
+      for (let level = 0; level <= 3; level++) {
+        if (fits("select", level)) return;
+      }
+      if (toolbar.querySelector("[data-filter-menu]")) {
+        for (let level = 0; level <= 3; level++) {
+          if (fits("menu", level)) return;
+        }
       }
     };
     fit();
@@ -29,11 +37,10 @@ export function InventoryToolbar({ children, layout = "scroll" }: { children: Re
     observer.observe(toolbar);
     void document.fonts.ready.then(fit);
     return () => { active = false; observer.disconnect(); };
-  }, [children, layout]);
+  }, [children]);
 
   // The horizontal scrollbar may appear when a filter changes its option set.
   // Keep it inside the existing gap below the row, outside normal flow.
-  if (layout === "wrap") return <div ref={ref} data-compact="0" className="responsive-toolbar flex min-w-0 shrink-0 flex-wrap items-center gap-3 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:thin]">{children}</div>;
   return <div className="inventory-toolbar-frame relative min-w-0 shrink-0"><div ref={ref} data-compact="0" className="layout-toolbar responsive-toolbar absolute inset-x-0 top-0 flex items-center gap-3">{children}</div></div>;
 }
 

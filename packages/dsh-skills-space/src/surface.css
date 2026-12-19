@@ -112,18 +112,4 @@
   min-height: 2rem;
 }
 
-/* The DSH settings section has a narrow content pane. Keep each toolbar row
-   within that pane and let the skill list own its vertical scrolling. */
-.dsh-settings-space .responsive-toolbar {
-  overflow: visible;
-  gap: .5rem;
-}
-.dsh-settings-space .toolbar-filters,
-.dsh-settings-space .toolbar-actions {
-  flex: 1 1 100%;
-  width: 100%;
-}
-.dsh-settings-space .toolbar-actions {
-  margin-left: 0;
-  justify-content: flex-end;
-}
+.dsh-settings-space .responsive-toolbar { gap: .5rem; }

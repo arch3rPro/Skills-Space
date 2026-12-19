@@ -1,152 +1,122 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDownIcon, CircleAlertIcon, FilePenLineIcon, FingerprintIcon, GitBranchIcon, GitCommitHorizontalIcon } from "lucide-react";
+import { ChevronDownIcon, CircleAlertIcon, FilePenLineIcon, FunnelXIcon, FingerprintIcon, InfoIcon, GitBranchIcon, GitCommitHorizontalIcon } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Modal, ModalActions } from "@/components/modal";
 import { errorSummary } from "@/lib/error-summary";
-import { InventoryToolbarSearch } from "@/components/inventory-toolbar";
+import { InventoryToolbarFilterTrigger } from "@/components/inventory-toolbar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Choice } from "@/components/choice";
 import { Hint } from "@/components/hint";
 import { SkillDetailField, SkillVersionMetadata } from "@/components/skill-detail";
 import { VersionValue, type VersionReadState } from "@/components/version-value";
-import {
-  DropdownMenuGroup, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRadioGroup, DropdownMenuRadioItem,
-  DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
-} from "@/components/ui/dropdown-menu";
 import { compareCommits, updateSourceLabel, type ReviewedUpdate, type UpdateOrigin, type UpdateFilter, type UpdateFilterCounts } from "@/lib/skill-updates";
 import { displayHomePath, type UpdateStatus } from "@/lib/upstream";
 
-type Choice = { value: string; label: string };
+type FilterOption = { value: string; label: string };
 
-type SourceChoicesProps = {
-  types: Choice[]; sources: Choice[]; value: string; onChange: (value: string) => void; zh: boolean;
-};
-
-function InstallationSources({ sources, value, onChange, zh }: Omit<SourceChoicesProps, "types">) {
-  const [query, setQuery] = useState("");
-  const search = useRef<HTMLInputElement>(null);
-  const results = useRef<HTMLDivElement>(null);
-  const label = zh ? "安装来源" : "Installation source";
-  const searchLabel = zh ? "搜索安装来源" : "Search installation sources";
-  const needle = query.trim().toLowerCase();
-  const matches = needle ? sources.filter(option => option.label.toLowerCase().includes(needle)) : sources;
-  const selected = sources.find(option => option.value === value);
-  return <DropdownMenuSub onOpenChange={() => setQuery("")}>
-    <DropdownMenuSubTrigger>
-      <span className="min-w-0 flex-1">
-        {label}
-        {selected && <span className="mt-0.5 block max-w-60 whitespace-normal text-xs text-muted-foreground [overflow-wrap:anywhere]">{selected.label}</span>}
-      </span>
-    </DropdownMenuSubTrigger>
-    <DropdownMenuPortal>
-      <DropdownMenuSubContent aria-label={label} collisionPadding={8} sideOffset={4}
-        className="flex max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-[min(22rem,calc(100vw-2rem))] flex-col"
-        onFocus={event => {
-          if (event.target === event.currentTarget) {
-            event.preventDefault();
-            search.current?.focus();
-          }
-        }}>
-        <div className="p-1" onKeyDown={event => {
-          // Let the input handle text editing instead of the menu's typeahead.
-          if (event.key === "Escape" || event.key === "Tab" || (event.key === "ArrowLeft" && !query)) return;
-          event.stopPropagation();
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            const items = results.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
-            if (items?.length) items[event.key === "ArrowDown" ? 0 : items.length - 1].focus();
-          }
-        }}>
-          <InventoryToolbarSearch inputRef={search} label={searchLabel} placeholder={searchLabel} value={query} onChange={setQuery} />
-        </div>
-        <DropdownMenuRadioGroup ref={results} className="overflow-y-auto" aria-label={label} value={value} onValueChange={onChange}>
-          {matches.map((option, index) => <DropdownMenuRadioItem key={option.value} value={option.value}
-            onKeyDown={event => {
-              if (index === 0 && event.key === "ArrowUp") {
-                event.preventDefault();
-                search.current?.focus();
-              }
-            }}>
-            <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{option.label}</span>
-          </DropdownMenuRadioItem>)}
-          {!matches.length && <div role="status" className="px-2 py-3 text-sm text-muted-foreground">
-            {zh ? "没有匹配的安装来源" : "No matching installation sources"}
-          </div>}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuSubContent>
-    </DropdownMenuPortal>
-  </DropdownMenuSub>;
-}
-
-export function UpdateSourceChoices({ types, sources, value, onChange, zh }: SourceChoicesProps) {
-  const label = zh ? "来源类型" : "Source type";
-  return <DropdownMenuGroup>
-    <DropdownMenuLabel>{label}</DropdownMenuLabel>
-    <DropdownMenuRadioGroup value={value} onValueChange={onChange} aria-label={label}>
-      {types.map(option => <DropdownMenuRadioItem key={option.value} value={option.value}>
-        <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{option.label}</span>
-      </DropdownMenuRadioItem>)}
-    </DropdownMenuRadioGroup>
-    {!!sources.length && <>
-      <DropdownMenuSeparator />
-      <InstallationSources sources={sources} value={value} onChange={onChange} zh={zh} />
-    </>}
-  </DropdownMenuGroup>;
-}
-
-type FailedCheck = { name: string; installation: string; message?: string };
-
-export function UpdateQuickFilters({ counts, active, onChange, zh, disabled, children }: {
-  counts: UpdateFilterCounts; active: UpdateFilter; onChange: (value: UpdateFilter) => void;
-  zh: boolean; disabled: boolean; children?: ReactNode;
+export function SkillFilterControls({ agent, additionalCount, sources, activeSource, status, extraStates = [], zh, disabled, onChange, onClear, children }: {
+  agent?: ReactNode;
+  additionalCount: number;
+  sources: FilterOption[];
+  activeSource?: FilterOption;
+  status?: string;
+  extraStates?: FilterOption[];
+  zh: boolean;
+  disabled: boolean;
+  onChange: (next: { source?: string; status?: string }) => void;
+  onClear?: () => void;
+  children?: ReactNode;
 }) {
-  if (!counts.available && !counts.modified && !counts.issues) return null;
+  const options = activeSource?.value.startsWith("origin:") ? [...sources, activeSource] : sources;
+  const count = additionalCount + Number(!!activeSource && activeSource.value !== "all") + Number(!!status && status !== "all");
+  const label = zh ? "筛选" : "Filters";
+  const controls = <>
+    {agent}
+    <Choice className="filter-trigger" label={zh ? "筛选来源" : "Filter source"}
+      value={activeSource?.value ?? "all"} options={options} disabled={disabled} onChange={source => onChange({ source })} />
+    {status && <Choice className="filter-trigger" label={zh ? "筛选启用状态" : "Filter by enablement"} value={status}
+      disabled={disabled} onChange={value => onChange({ status: value })} options={[
+        { value: "all", label: zh ? "全部状态" : "All states" },
+        { value: "enabled", label: zh ? "已启用" : "Enabled" },
+        { value: "disabled", label: zh ? "已停用" : "Disabled" },
+        ...extraStates,
+      ]} />}
+    {children}
+  </>;
+  return <>
+    <div className="contents" data-inline-filters>{controls}</div>
+    <Popover>
+      <PopoverTrigger asChild>
+        <InventoryToolbarFilterTrigger data-filter-menu label={label} ariaLabel={count ? label + " " + count : label} count={count} disabled={disabled} />
+      </PopoverTrigger>
+      <PopoverContent aria-label={label} className="skill-filter-panel w-64">{controls}</PopoverContent>
+    </Popover>
+    {onClear && <Hint text={zh ? "清除筛选" : "Clear filters"}>
+      <Button variant="ghost" size="icon-sm" disabled={disabled} aria-label={zh ? "清除筛选" : "Clear filters"} onClick={onClear}>
+        <FunnelXIcon aria-hidden="true" />
+      </Button>
+    </Hint>}
+  </>;
+}
+
+export function UpdateStatusFilter({ counts, active, onChange, zh, disabled }: {
+  counts: UpdateFilterCounts; active: UpdateFilter; onChange: (value: UpdateFilter) => void;
+  zh: boolean; disabled: boolean;
+}) {
   const labels: Record<UpdateFilter, string> = {
     all: zh ? "全部" : "All", available: zh ? "可更新" : "Updates available",
     modified: zh ? "本地修改" : "Local changes", issues: zh ? "更新异常" : "Update issues",
   };
-  const options: UpdateFilter[] = ["all", "available", "modified", "issues"];
-  return <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
-    <ToggleGroup type="single" size="xs" className="segmented-control min-w-0 shrink-0 overflow-x-auto"
-      aria-label={zh ? "更新筛选" : "Filter by update"} disabled={disabled} value={active}
-      onValueChange={value => onChange(options.find(key => key === value) ?? "all")}>
-      {options.map(key => counts[key] > 0 && <ToggleGroupItem key={key} value={key} className="shrink-0 gap-1.5">
-        {labels[key]}<span className="tabular-nums text-muted-foreground">{counts[key]}</span>
-      </ToggleGroupItem>)}
-    </ToggleGroup>
-    {active === "issues" && children}
-  </div>;
+  const keys: UpdateFilter[] = ["all", "available", "modified", "issues"];
+  const options = keys.filter(key => counts[key] > 0);
+  if (options.length < 2) return null;
+  const label = zh ? "更新状态" : "Update status";
+  return <Choice className="filter-trigger" label={label} value={active} disabled={disabled}
+    onChange={value => onChange(options.find(key => key === value) ?? "all")}
+    options={options.map(key => ({
+      value: key,
+      label: labels[key] + " " + counts[key],
+      triggerLabel: key === "all" ? label : labels[key],
+    }))} />;
 }
 
-export function UpdateCardStatus({ entry, zh, onViewDiff }: {
+export function skillCardIndicators({ name, notes, entry, zh, onOpen, onViewDiff }: {
+  name: string;
+  notes: string[];
+  entry?: Pick<UpdateStatus, "status" | "localState"> & { message?: string };
+  zh: boolean;
+  onOpen: () => void;
   onViewDiff?: () => void;
-  entry?: Pick<UpdateStatus, "status" | "localState"> & { message?: string }; zh: boolean;
 }) {
-  if (!entry) return null;
-  const modified = zh ? "本地修改" : "Local changes";
+  const messages = new Set(notes);
+  if (entry?.status === "removed") {
+    messages.add(zh ? "原来源已不再提供此技能，本地文件已保留。" : "The source no longer lists this skill. Local files were kept.");
+  } else if (entry?.status === "unknown") {
+    const reason = checkFailureReason(entry.message ?? "", zh);
+    messages.add(zh ? "暂时无法检查更新。" + reason : "Could not check for updates. " + reason);
+  }
+  const modified = entry?.localState === "modified";
+  if (modified && !onViewDiff) messages.add(zh ? "本地文件有修改。" : "Local files have changed.");
   const viewDiff = zh ? "查看本地修改" : "View local changes";
-  const missing = entry.status === "removed";
-  const issue = missing ? (zh ? "来源中找不到" : "Missing upstream") : (zh ? "检查失败" : "Check failed");
-  return <>
-    {entry.localState === "modified" && (onViewDiff ? <Hint text={viewDiff}>
+  return {
+    information: messages.size > 0 && <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon-xs" className="shrink-0 text-primary hover:text-primary"
+          aria-label={zh ? `查看技能信息 ${name}` : `View skill information ${name}`} onClick={onOpen}>
+          <InfoIcon aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent tone="surface" className="whitespace-pre-line">{[...messages].join("\n")}</TooltipContent>
+    </Tooltip>,
+    localChanges: modified && onViewDiff && <Hint text={viewDiff}>
       <Button type="button" size="icon-xs" variant="ghost" aria-label={viewDiff} onClick={onViewDiff}>
         <FilePenLineIcon aria-hidden="true" />
       </Button>
-    </Hint> : <Hint text={modified} focusable>
-      <span className="inline-flex shrink-0 text-muted-foreground"><FilePenLineIcon className="size-4" aria-hidden="true" />
-        <span className="sr-only">{modified}</span></span>
-    </Hint>)}
-    {(missing || entry.status === "unknown") && <Hint focusable text={missing
-      ? (zh ? "来源中已找不到此技能，本地文件已保留。" : "The source no longer lists this skill. Local files were kept.")
-      : checkFailureReason(entry.message ?? "", zh)}>
-      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-destructive">
-        <CircleAlertIcon className="size-3.5" aria-hidden="true" />{issue}
-      </span>
-    </Hint>}
-  </>;
+    </Hint>,
+  };
 }
 
 function checkFailureReason(message: string, zh: boolean) {
@@ -158,6 +128,8 @@ function checkFailureReason(message: string, zh: boolean) {
   return errorSummary(message, zh) ?? (zh ? "无法核对来源，请检查安装来源和网络连接。" : "Check the installation source and network connection.");
 }
 
+type FailedCheck = { name: string; installation: string; message?: string };
+
 export function UpdateCheckFailures({ failures, disabled, retry, zh }: {
   failures: FailedCheck[]; disabled: boolean; retry: (ids: string[]) => void; zh: boolean;
 }) {
@@ -165,9 +137,11 @@ export function UpdateCheckFailures({ failures, disabled, retry, zh }: {
   if (!failures.length) return null;
   const label = zh ? failures.length + " 项检查失败" : failures.length + " checks failed";
   return <>
-    <Button variant="outline" aria-label={label} disabled={disabled} onClick={() => setOpen(true)}>
-      <CircleAlertIcon aria-hidden="true" />{label}
-    </Button>
+    <Hint text={label} disabled={disabled}>
+      <Button variant="ghost" size="icon-sm" aria-label={label} disabled={disabled} onClick={() => setOpen(true)}>
+        <CircleAlertIcon aria-hidden="true" />
+      </Button>
+    </Hint>
     <Modal compact open={open} onClose={() => setOpen(false)} title={zh ? "未能检查更新" : "Update checks failed"}>
       <ul className="divide-y">
         {failures.map(item => <li key={item.installation} className="flex flex-col gap-1 py-3 [overflow-wrap:anywhere]">
