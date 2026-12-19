@@ -24,7 +24,8 @@
     "test:skill-document": "node --experimental-strip-types --test src/lib/skill-document.test.ts && node --test scripts/skill-document.test.mjs",
     "test:dsh": "node --experimental-strip-types --test src/lib/dsh.test.ts && node --test scripts/dsh-skills.test.mjs",
     "test:hermes": "node --experimental-strip-types --test src/lib/hermes.test.ts && node --test scripts/hermes-skills.test.mjs",
-    "test:overlays": "node --test scripts/overlay-hints.test.mjs"
+    "test:overlays": "node --test scripts/overlay-hints.test.mjs",
+    "audit:agent-text": "node scripts/context-audit.mjs --check --lint"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
