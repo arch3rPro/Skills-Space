@@ -802,10 +802,26 @@ fn invocation_metadata_is_readonly_and_only_reports_explicit_source_policy() {
         ("missing", None, None),
         ("empty", Some(""), None),
         ("null-policy", Some("policy: null\n"), None),
-        ("default", Some("interface:\n  display_name: Readable\n"), None),
-        ("automatic", Some("policy:\n  allow_implicit_invocation: true\n"), Some(true)),
-        ("manual", Some("policy:\n  allow_implicit_invocation: false\n"), Some(false)),
-        ("wrong-type", Some("policy:\n  allow_implicit_invocation: \"false\"\n"), None),
+        (
+            "default",
+            Some("interface:\n  display_name: Readable\n"),
+            None,
+        ),
+        (
+            "automatic",
+            Some("policy:\n  allow_implicit_invocation: true\n"),
+            Some(true),
+        ),
+        (
+            "manual",
+            Some("policy:\n  allow_implicit_invocation: false\n"),
+            Some(false),
+        ),
+        (
+            "wrong-type",
+            Some("policy:\n  allow_implicit_invocation: \"false\"\n"),
+            None,
+        ),
         ("invalid", Some("policy: [\n"), None),
         ("invalid-policy", Some("policy: false\n"), None),
     ];
@@ -814,7 +830,11 @@ fn invocation_metadata_is_readonly_and_only_reports_explicit_source_policy() {
     for (name, yaml, _) in &cases {
         let root = fixture.0.join(name);
         skill(&root, name);
-        fs::write(root.join("SKILL.json"), r#"{"policy":{"allow_implicit_invocation":false}}"#).unwrap();
+        fs::write(
+            root.join("SKILL.json"),
+            r#"{"policy":{"allow_implicit_invocation":false}}"#,
+        )
+        .unwrap();
         if let Some(yaml) = yaml {
             fs::create_dir_all(root.join("agents")).unwrap();
             fs::write(root.join("agents/openai.yaml"), yaml).unwrap();
@@ -826,8 +846,15 @@ fn invocation_metadata_is_readonly_and_only_reports_explicit_source_policy() {
     for (index, (name, _, expected)) in cases.iter().enumerate() {
         let item = &metadata[&paths[index]];
         assert_eq!(item.allow_implicit_invocation, *expected, "{name}");
-        assert!(item.document.hash.is_none(), "metadata-only must not calculate or alter a content hash");
-        assert_eq!(tree_signature(Path::new(&paths[index])).unwrap(), before[index], "{name}: reading must preserve every file byte");
+        assert!(
+            item.document.hash.is_none(),
+            "metadata-only must not calculate or alter a content hash"
+        );
+        assert_eq!(
+            tree_signature(Path::new(&paths[index])).unwrap(),
+            before[index],
+            "{name}: reading must preserve every file byte"
+        );
     }
     #[cfg(unix)]
     if let Some(binary) = std::env::var_os("SKILLS_SPACE_CODEX_TEST_BINARY") {
@@ -837,11 +864,22 @@ fn invocation_metadata_is_readonly_and_only_reports_explicit_source_policy() {
         fs::create_dir_all(home.join(".codex/skills")).unwrap();
         std::os::unix::fs::symlink(PathBuf::from(binary), home.join(".local/bin/codex")).unwrap();
         for name in ["manual", "automatic"] {
-            std::os::unix::fs::symlink(fixture.0.join(name), home.join(".agents/skills").join(name)).unwrap();
+            std::os::unix::fs::symlink(
+                fixture.0.join(name),
+                home.join(".agents/skills").join(name),
+            )
+            .unwrap();
         }
-        std::os::unix::fs::symlink(fixture.0.join("manual"), home.join(".codex/skills/manual-alias")).unwrap();
+        std::os::unix::fs::symlink(
+            fixture.0.join("manual"),
+            home.join(".codex/skills/manual-alias"),
+        )
+        .unwrap();
         let automatic_document = identity(&fixture.0.join("automatic/SKILL.md"));
-        let config = format!("[[skills.config]]\npath = {}\nenabled = false\n", json!(automatic_document));
+        let config = format!(
+            "[[skills.config]]\npath = {}\nenabled = false\n",
+            json!(automatic_document)
+        );
         fs::write(home.join(".codex/config.toml"), &config).unwrap();
         let native_engine = engine(&home);
         let binary = super::binary(&native_engine).unwrap();
@@ -851,21 +889,63 @@ fn invocation_metadata_is_readonly_and_only_reports_explicit_source_policy() {
         let snapshot = inspect_skills(&native_engine, &global()).unwrap();
         for (name, automatic) in [("manual", false), ("automatic", true)] {
             let document = identity(&fixture.0.join(name).join("SKILL.md"));
-            let found: Vec<_> = snapshot.skills.iter().filter(|row| Path::new(&row.state.document_path) == document).collect();
-            let mut expected: BTreeSet<_> = original.iter().filter(|row| Path::new(&row.state.document_path) == document).map(|row| row.state.installation_path.clone()).collect();
+            let found: Vec<_> = snapshot
+                .skills
+                .iter()
+                .filter(|row| Path::new(&row.state.document_path) == document)
+                .collect();
+            let mut expected: BTreeSet<_> = original
+                .iter()
+                .filter(|row| Path::new(&row.state.document_path) == document)
+                .map(|row| row.state.installation_path.clone())
+                .collect();
             assert!(!expected.is_empty(), "original CLI must discover {name}");
-            expected.insert(home.join(".agents/skills").join(name).to_string_lossy().into_owned());
-            if name == "manual" { expected.insert(home.join(".codex/skills/manual-alias").to_string_lossy().into_owned()); }
-            let actual: BTreeSet<_> = found.iter().map(|row| row.state.installation_path.clone()).collect();
-            for path in expected { assert!(actual.contains(&path), "native record or physical alias missing: {name}: {path}"); }
+            expected.insert(
+                home.join(".agents/skills")
+                    .join(name)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            if name == "manual" {
+                expected.insert(
+                    home.join(".codex/skills/manual-alias")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+            let actual: BTreeSet<_> = found
+                .iter()
+                .map(|row| row.state.installation_path.clone())
+                .collect();
+            for path in expected {
+                assert!(
+                    actual.contains(&path),
+                    "native record or physical alias missing: {name}: {path}"
+                );
+            }
             for row in found {
-                assert_eq!(row.state.allow_implicit_invocation, Some(automatic), "snapshot enrichment: {name}");
-                assert_eq!(row.state.enabled, Some(!automatic), "enablement remains independent of source declaration");
+                assert_eq!(
+                    row.state.allow_implicit_invocation,
+                    Some(automatic),
+                    "snapshot enrichment: {name}"
+                );
+                assert_eq!(
+                    row.state.enabled,
+                    Some(!automatic),
+                    "enablement remains independent of source declaration"
+                );
             }
         }
-        assert_eq!(fs::read_to_string(home.join(".codex/config.toml")).unwrap(), config);
+        assert_eq!(
+            fs::read_to_string(home.join(".codex/config.toml")).unwrap(),
+            config
+        );
         for (index, _) in cases.iter().enumerate() {
-            assert_eq!(tree_signature(Path::new(&paths[index])).unwrap(), before[index], "native snapshot must preserve source files");
+            assert_eq!(
+                tree_signature(Path::new(&paths[index])).unwrap(),
+                before[index],
+                "native snapshot must preserve source files"
+            );
         }
     }
     #[cfg(unix)]
@@ -875,15 +955,27 @@ fn invocation_metadata_is_readonly_and_only_reports_explicit_source_policy() {
         fs::create_dir_all(root.join("agents")).unwrap();
         std::os::unix::fs::symlink("missing.yaml", root.join("agents/openai.yaml")).unwrap();
         let path = root.to_string_lossy().into_owned();
-        assert_eq!(e.codex_documents(&[path.clone()]).unwrap()[&path].allow_implicit_invocation, None);
-        assert!(fs::symlink_metadata(root.join("agents/openai.yaml")).unwrap().file_type().is_symlink());
+        assert_eq!(
+            e.codex_documents(&[path.clone()]).unwrap()[&path].allow_implicit_invocation,
+            None
+        );
+        assert!(fs::symlink_metadata(root.join("agents/openai.yaml"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
         fs::remove_file(root.join("agents/openai.yaml")).unwrap();
         let outside = fixture.0.join("outside.yaml");
         fs::write(&outside, "policy:\n  allow_implicit_invocation: false\n").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("agents/openai.yaml")).unwrap();
-        assert_eq!(e.codex_documents(&[path.clone()]).unwrap()[&path].allow_implicit_invocation, None, "escaped metadata must not be followed");
-        assert_eq!(fs::read_to_string(outside).unwrap(), "policy:\n  allow_implicit_invocation: false\n");
-
+        assert_eq!(
+            e.codex_documents(&[path.clone()]).unwrap()[&path].allow_implicit_invocation,
+            None,
+            "escaped metadata must not be followed"
+        );
+        assert_eq!(
+            fs::read_to_string(outside).unwrap(),
+            "policy:\n  allow_implicit_invocation: false\n"
+        );
     }
 }
 

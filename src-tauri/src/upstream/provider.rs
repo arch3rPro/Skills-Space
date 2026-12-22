@@ -35,7 +35,9 @@ fn inspect_selected(
 ) -> Result<Inspection, String> {
     validate_url(url)?;
     let mut command = engine.command(&engine.node, &engine.home);
-    command.arg(engine.resources.join("inspect-upstream-provider.mjs")).arg(url);
+    command
+        .arg(engine.resources.join("inspect-upstream-provider.mjs"))
+        .arg(url);
     if let Some((original, name)) = alias {
         command.args(["--alias", original, name]);
     } else if let Some(name) = only {
@@ -188,7 +190,9 @@ pub(super) fn snapshot(
         internal: skill.internal,
         signature: skill.signature,
         hashes: vec![
-            skill.download_digest.ok_or("Missing original provider digest.")?,
+            skill
+                .download_digest
+                .ok_or("Missing original provider digest.")?,
             skill.fingerprint.ok_or("Missing provider content hash.")?,
         ],
     })
@@ -200,7 +204,8 @@ pub(super) fn check_index(
 ) -> Result<serde_json::Value, String> {
     validate_url(source)?;
     let output = run_process(
-        engine.command(&engine.node, &engine.home)
+        engine
+            .command(&engine.node, &engine.home)
             .arg(engine.resources.join("inspect-upstream-provider.mjs"))
             .args([source, "--check-index"])
             .arg(serde_json::to_string(names).map_err(|e| e.to_string())?),
@@ -358,28 +363,56 @@ pub(super) mod tests {
         (f, e, target)
     }
     #[test]
-    fn document_only_provider_selects_one_v1_skill_without_support_files_and_keeps_v2_digest_checks() {
+    fn document_only_provider_selects_one_v1_skill_without_support_files_and_keeps_v2_digest_checks(
+    ) {
         let (_f, e, _) = fixture();
         let server = Server::new();
-        let read = |name: &str| run_process(e.command(&e.node, &e.home)
-            .arg(e.resources.join("inspect-upstream-provider.mjs")).arg(&server.url).arg("--document").arg(name)).unwrap();
-        server.put("/.well-known/agent-skills/selected/SKILL.md", doc("selected"));
+        let read = |name: &str| {
+            run_process(
+                e.command(&e.node, &e.home)
+                    .arg(e.resources.join("inspect-upstream-provider.mjs"))
+                    .arg(&server.url)
+                    .arg("--document")
+                    .arg(name),
+            )
+            .unwrap()
+        };
+        server.put(
+            "/.well-known/agent-skills/selected/SKILL.md",
+            doc("selected"),
+        );
         server.index(serde_json::json!({"skills":[
             {"name":"other","description":"Other","files":["SKILL.md"]},
             {"name":"selected","description":"Selected","files":["SKILL.md","unavailable.bin"]}
         ]}));
-        let output=read("selected");assert!(output.success,"{}",output.stderr);
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&output.stdout).unwrap()["content"],doc("selected"));
-        assert!(!server.requests.lock().unwrap().iter().any(|path|path.contains("other/")||path.ends_with("unavailable.bin")));
+        let output = read("selected");
+        assert!(output.success, "{}", output.stderr);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&output.stdout).unwrap()["content"],
+            doc("selected")
+        );
+        assert!(!server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|path| path.contains("other/") || path.ends_with("unavailable.bin")));
         assert!(!read("missing").success);
-        let zip=archive(&e,"zip","selected",false);
-        server.put("/downloads/selected.zip",&zip);
-        let mut entry=artifact(&e,"selected","/downloads/selected.zip","archive",&zip);
+        let zip = archive(&e, "zip", "selected", false);
+        server.put("/downloads/selected.zip", &zip);
+        let mut entry = artifact(&e, "selected", "/downloads/selected.zip", "archive", &zip);
         server.index(v2(vec![entry.clone()]));
-        let output=read("selected");assert!(output.success,"{}",output.stderr);
-        assert!(serde_json::from_str::<serde_json::Value>(&output.stdout).unwrap()["content"].as_str().unwrap().contains("name: selected"));
-        entry["digest"]=serde_json::json!(format!("sha256:{}","0".repeat(64)));
-        server.index(v2(vec![entry]));assert!(!read("selected").success);
+        let output = read("selected");
+        assert!(output.success, "{}", output.stderr);
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&output.stdout).unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .contains("name: selected")
+        );
+        entry["digest"] = serde_json::json!(format!("sha256:{}", "0".repeat(64)));
+        server.index(v2(vec![entry]));
+        assert!(!read("selected").success);
         assert!(!e.home.join(".agents/skills").exists());
     }
 
@@ -527,7 +560,8 @@ if(kind==='tgz') {
                 [0, 255, 2]
             );
             assert_eq!(s.install_source.as_deref(), Some(server.url.as_str()));
-            let detail = read_inventory_document(&e, &global(), s.path.clone(), None, None, None).unwrap();
+            let detail =
+                read_inventory_document(&e, &global(), s.path.clone(), None, None, None).unwrap();
             let expected = (s.name == "tar-skill").then_some("1.2.3");
             assert_eq!(detail.version.as_deref(), expected);
             assert_eq!(detail.revision.as_deref().map(str::len), Some(64));
@@ -547,7 +581,13 @@ if(kind==='tgz') {
         let changed = format!("{md}Version 2\n");
         server.put("/downloads/skill.md", &changed);
         server.index(v2(vec![
-            artifact(&e, "md-skill", "/downloads/skill.md", "skill-md", changed.as_bytes()),
+            artifact(
+                &e,
+                "md-skill",
+                "/downloads/skill.md",
+                "skill-md",
+                changed.as_bytes(),
+            ),
             artifact(&e, "unused", "/downloads/unavailable.tgz", "archive", &tar),
         ]));
         let checked = check_updates(&e, &global()).unwrap();
@@ -703,13 +743,25 @@ if(kind==='tgz') {
         let (_f, engine, project) = fixture();
         let server = Server::new();
         server.legacy("fixture-skill", false);
-        let mut op = confirmed(&engine, &server.url, project.clone(), &["fixture-skill"], true);
+        let mut op = confirmed(
+            &engine,
+            &server.url,
+            project.clone(),
+            &["fixture-skill"],
+            true,
+        );
         op.agents = vec!["codex".into()];
         op.rename = Some("alternate".into());
         let result = apply(&engine, &op).unwrap();
         assert_eq!(result.items[0].status, "complete", "{}", result.logs);
-        assert_eq!(engine.lock(&project).unwrap()["skills"]["alternate"]["skillName"], "fixture-skill");
-        assert_eq!(check_updates(&engine, &project).unwrap()[0].status, "current");
+        assert_eq!(
+            engine.lock(&project).unwrap()["skills"]["alternate"]["skillName"],
+            "fixture-skill"
+        );
+        assert_eq!(
+            check_updates(&engine, &project).unwrap()[0].status,
+            "current"
+        );
     }
 
     #[test]
@@ -731,8 +783,14 @@ if(kind==='tgz') {
             );
             let checked = check_updates(&e, &target).unwrap();
             assert_eq!(checked[0].status, "available");
-            let path = target.directory(&e.home).unwrap().join(".agents/skills/fixture-skill");
-            op.update_selection = Some(crate::upstream::tests::reviewed_update(&checked[0], vec![path.to_string_lossy().into_owned()]));
+            let path = target
+                .directory(&e.home)
+                .unwrap()
+                .join(".agents/skills/fixture-skill");
+            op.update_selection = Some(crate::upstream::tests::reviewed_update(
+                &checked[0],
+                vec![path.to_string_lossy().into_owned()],
+            ));
             op.action = "update".into();
             op.agents.clear();
             op.source_hashes = None;

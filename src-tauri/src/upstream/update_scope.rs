@@ -259,7 +259,8 @@ pub(super) fn install(
             let mut command = engine.command(&engine.node, &root);
             updates.configure(engine, &mut command);
             return run_git_transfer(
-                command.arg(engine.resources.join("install-reviewed-git.mjs"))
+                command
+                    .arg(engine.resources.join("install-reviewed-git.mjs"))
                     .arg(request.to_string()),
                 engine.progress.clone(),
             );

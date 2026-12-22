@@ -24,11 +24,11 @@ pub mod shared_installs;
 pub mod skill_sync;
 pub mod source_removal;
 mod update_git;
-mod update_scope;
 mod update_safety;
+mod update_scope;
 pub mod usage;
-pub mod workshop;
 pub(crate) mod worker;
+pub mod workshop;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -49,10 +49,16 @@ struct MutationGuard<'a> {
 
 impl MutationLock {
     fn lock(&self) -> Result<MutationGuard<'_>, String> {
-        self.0.lock().map(MutationGuard::new).map_err(|error| error.to_string())
+        self.0
+            .lock()
+            .map(MutationGuard::new)
+            .map_err(|error| error.to_string())
     }
     fn try_lock(&self) -> Result<MutationGuard<'_>, String> {
-        self.0.try_lock().map(MutationGuard::new).map_err(|error| error.to_string())
+        self.0
+            .try_lock()
+            .map(MutationGuard::new)
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -220,7 +226,9 @@ fn agent_definitions(path: &Path) -> Result<Vec<AgentDefinition>, String> {
     static DEFINITIONS: std::sync::LazyLock<Mutex<Entries>> =
         std::sync::LazyLock::new(Default::default);
     let stamp = inventory_cache::Stamp::read(path);
-    let mut cache = DEFINITIONS.lock().map_err(|_| "Agent definitions are unavailable.")?;
+    let mut cache = DEFINITIONS
+        .lock()
+        .map_err(|_| "Agent definitions are unavailable.")?;
     if let (Some(stamp), Some((observed, definitions))) = (&stamp, cache.get(path)) {
         if stamp == observed {
             return Ok(definitions.clone());
@@ -294,7 +302,9 @@ fn run_git_transfer(
     command: &mut Command,
     progress: Option<Channel<InstallationProgress>>,
 ) -> Result<ProcessResult, String> {
-    command.env("GIT_HTTP_LOW_SPEED_LIMIT", "1").env("GIT_HTTP_LOW_SPEED_TIME", "90");
+    command
+        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1")
+        .env("GIT_HTTP_LOW_SPEED_TIME", "90");
     run_process_with_progress(command, GIT_TRANSFER_TIMEOUT, progress).map_err(|error| {
         if error.starts_with("Operation timed out") {
             "Repository operation exceeded 10 minutes. Refresh actual state before retrying.".into()
@@ -490,10 +500,9 @@ impl Engine {
         }
         // Inventory must include installed internal documents. Only a verified internal
         // update opts into upstream's internal discovery; ambient flags never broaden writes.
-        if args
-            .first()
-            .is_some_and(|arg| arg == "list" || internal_update && matches!(arg.as_str(), "add" | "update"))
-        {
+        if args.first().is_some_and(|arg| {
+            arg == "list" || internal_update && matches!(arg.as_str(), "add" | "update")
+        }) {
             command.env("INSTALL_INTERNAL_SKILLS", "1");
         } else {
             command.env_remove("INSTALL_INTERNAL_SKILLS");
@@ -504,7 +513,10 @@ impl Engine {
         command
             .arg(self.resources.join("skills/bin/cli.mjs"))
             .args(dsh::cli_args(args));
-        if args.first().is_some_and(|arg| matches!(arg.as_str(), "add" | "update")) {
+        if args
+            .first()
+            .is_some_and(|arg| matches!(arg.as_str(), "add" | "update"))
+        {
             run_git_transfer(&mut command, self.progress.clone())
         } else {
             run_process(&mut command)
@@ -527,7 +539,11 @@ impl Engine {
     fn agents(&self, target: &Target) -> Result<Vec<Agent>, String> {
         self.agents_observed(target, None)
     }
-    fn agents_observed(&self, target: &Target, mut footprint: Option<&mut inventory_cache::Footprint>) -> Result<Vec<Agent>, String> {
+    fn agents_observed(
+        &self,
+        target: &Target,
+        mut footprint: Option<&mut inventory_cache::Footprint>,
+    ) -> Result<Vec<Agent>, String> {
         let directory = target.directory(&self.home)?;
         let definitions_path = self.resources.join("agents.json");
         let definitions = agent_definitions(&definitions_path)?;
@@ -654,7 +670,8 @@ impl Engine {
                         .into_owned(),
                 );
             }
-            let (mut installation_status, mut installation_evidence) = detection.inspect(&agent.id, &agent.name, detected);
+            let (mut installation_status, mut installation_evidence) =
+                detection.inspect(&agent.id, &agent.name, detected);
             if let Some(dependency) = agent.detection_dependency.as_deref() {
                 if let Some(evidence) = detection::dependency_evidence(&directory, dependency) {
                     installation_status = detection::InstallationStatus::Confirmed;
@@ -718,44 +735,50 @@ impl Engine {
             footprint.include(execution_directory.clone());
         }
         let observe_agents = footprint.is_some();
-        let (output, mut agents, agent_inputs, hermes_read, pi_read, codex_read, dsh_read) = std::thread::scope(|scope| {
-            let listed = scope.spawn(|| self.cli(&args, target));
-            let agents = scope.spawn(|| {
-                let mut inputs = inventory_cache::Footprint::default();
-                let agents = self.agents_observed(target, observe_agents.then_some(&mut inputs))?;
-                Ok::<_, String>((agents, inputs))
-            });
-            let hermes = scope.spawn(|| {
-                self.resources
-                    .join("inspect-hermes-config.mjs")
-                    .is_file()
-                    .then(|| hermes::inspect(self, target))
-            });
-            let pi = scope.spawn(|| {
-                self.resources
-                    .join("inspect-pi-skills.mjs")
-                    .is_file()
-                    .then(|| pi::inspect(self, target))
-            });
-            let codex = scope.spawn(|| codex::read_snapshot(self, target));
-            let dsh = scope.spawn(|| dsh::inspect_context(self, target, dsh_context_key));
-            let (agents, inputs) = agents.join().map_err(|_| "Agent detection stopped unexpectedly.")??;
-            Ok::<_, String>((
-                listed.join().map_err(|_| "Upstream list stopped unexpectedly.")??,
-                agents,
-                inputs,
-                hermes
+        let (output, mut agents, agent_inputs, hermes_read, pi_read, codex_read, dsh_read) =
+            std::thread::scope(|scope| {
+                let listed = scope.spawn(|| self.cli(&args, target));
+                let agents = scope.spawn(|| {
+                    let mut inputs = inventory_cache::Footprint::default();
+                    let agents =
+                        self.agents_observed(target, observe_agents.then_some(&mut inputs))?;
+                    Ok::<_, String>((agents, inputs))
+                });
+                let hermes = scope.spawn(|| {
+                    self.resources
+                        .join("inspect-hermes-config.mjs")
+                        .is_file()
+                        .then(|| hermes::inspect(self, target))
+                });
+                let pi = scope.spawn(|| {
+                    self.resources
+                        .join("inspect-pi-skills.mjs")
+                        .is_file()
+                        .then(|| pi::inspect(self, target))
+                });
+                let codex = scope.spawn(|| codex::read_snapshot(self, target));
+                let dsh = scope.spawn(|| dsh::inspect_context(self, target, dsh_context_key));
+                let (agents, inputs) = agents
                     .join()
-                    .map_err(|_| "Hermes inspection stopped unexpectedly.")?,
-                pi.join()
-                    .map_err(|_| "Pi inspection stopped unexpectedly.")?,
-                codex
-                    .join()
-                    .map_err(|_| "Codex inspection stopped unexpectedly.")?,
-                dsh.join()
-                    .map_err(|_| "DSH inspection stopped unexpectedly.")?,
-            ))
-        })?;
+                    .map_err(|_| "Agent detection stopped unexpectedly.")??;
+                Ok::<_, String>((
+                    listed
+                        .join()
+                        .map_err(|_| "Upstream list stopped unexpectedly.")??,
+                    agents,
+                    inputs,
+                    hermes
+                        .join()
+                        .map_err(|_| "Hermes inspection stopped unexpectedly.")?,
+                    pi.join()
+                        .map_err(|_| "Pi inspection stopped unexpectedly.")?,
+                    codex
+                        .join()
+                        .map_err(|_| "Codex inspection stopped unexpectedly.")?,
+                    dsh.join()
+                        .map_err(|_| "DSH inspection stopped unexpectedly.")?,
+                ))
+            })?;
         if let Some(footprint) = &mut footprint {
             footprint.merge(agent_inputs);
         }
@@ -795,40 +818,44 @@ impl Engine {
         for agent in agents.iter().filter(|agent| agent.id != dsh::ID) {
             for directory in std::iter::once(&agent.path).chain(&agent.additional_paths) {
                 let hermes = agent.id == "hermes-agent";
-                discovered.entry((hermes, directory.clone())).or_insert_with(|| {
-                    if known_directories.insert(directory.clone()) {
-                        if let Some(footprint) = &mut footprint {
-                            footprint.include(PathBuf::from(directory));
-                        }
-                    }
-                    let paths = if hermes {
-                        hermes::paths(Path::new(directory), &mut warnings)
-                    } else {
-                        match fs::read_dir(directory) {
-                            Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
-                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-                            Err(e) => {
-                                warnings.push(format!("{directory}: {e}"));
-                                Vec::new()
+                discovered
+                    .entry((hermes, directory.clone()))
+                    .or_insert_with(|| {
+                        if known_directories.insert(directory.clone()) {
+                            if let Some(footprint) = &mut footprint {
+                                footprint.include(PathBuf::from(directory));
                             }
                         }
-                    };
-                    for path in &paths {
-                        if !seen_documents.insert(path.clone()) {
-                            continue;
-                        }
-                        if let Some(footprint) = &mut footprint {
-                            footprint.include(path.clone());
-                            if path.is_dir() {
-                                footprint.include(path.join("SKILL.md"));
+                        let paths = if hermes {
+                            hermes::paths(Path::new(directory), &mut warnings)
+                        } else {
+                            match fs::read_dir(directory) {
+                                Ok(entries) => {
+                                    entries.flatten().map(|entry| entry.path()).collect()
+                                }
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                                Err(e) => {
+                                    warnings.push(format!("{directory}: {e}"));
+                                    Vec::new()
+                                }
+                            }
+                        };
+                        for path in &paths {
+                            if !seen_documents.insert(path.clone()) {
+                                continue;
+                            }
+                            if let Some(footprint) = &mut footprint {
+                                footprint.include(path.clone());
+                                if path.is_dir() {
+                                    footprint.include(path.join("SKILL.md"));
+                                }
+                            }
+                            if path.join("SKILL.md").is_file() {
+                                documents.insert(path.to_string_lossy().into_owned());
                             }
                         }
-                        if path.join("SKILL.md").is_file() {
-                            documents.insert(path.to_string_lossy().into_owned());
-                        }
-                    }
-                    paths
-                });
+                        paths
+                    });
             }
         }
         let paths: Vec<_> = documents.into_iter().collect();
@@ -837,7 +864,9 @@ impl Engine {
         let mut indexed = std::collections::HashMap::new();
         for skill in &listed {
             if let Ok(path) = dunce::canonicalize(&skill.path) {
-                indexed.entry((skill.name.as_str(), path.to_string_lossy().into_owned())).or_insert(skill);
+                indexed
+                    .entry((skill.name.as_str(), path.to_string_lossy().into_owned()))
+                    .or_insert(skill);
             }
         }
 
@@ -875,8 +904,10 @@ impl Engine {
                     let canonical = if let Some(canonical) = canonical_paths.get(path) {
                         canonical.clone()
                     } else {
-                        let canonical = dunce::canonicalize(path).map_err(|error| error.to_string())?
-                            .to_string_lossy().into_owned();
+                        let canonical = dunce::canonicalize(path)
+                            .map_err(|error| error.to_string())?
+                            .to_string_lossy()
+                            .into_owned();
                         canonical_paths.insert(path.clone(), canonical.clone());
                         canonical
                     };
@@ -1040,11 +1071,14 @@ impl Engine {
                 skill.update_origin = update_scope::origin(target, &skill.name, entry);
             }
             skill.updateable = skill.update_origin.is_some()
-                && (entry["sourceType"] == "local" && entry[revision_key(target,entry)].as_str().is_some_and(|hash| !hash.is_empty())
+                && (entry["sourceType"] == "local"
+                    && entry[revision_key(target, entry)]
+                        .as_str()
+                        .is_some_and(|hash| !hash.is_empty())
                     || entry["sourceType"] == "well-known"
-                    && entry["wellKnownDigest"].is_string()
-                    && provider::reinstall_source(entry).is_some()
-                    && !skill.agents.iter().any(|a| a == "eve")
+                        && entry["wellKnownDigest"].is_string()
+                        && provider::reinstall_source(entry).is_some()
+                        && !skill.agents.iter().any(|a| a == "eve")
                     || entry["skillPath"].as_str().is_some_and(|p| !p.is_empty())
                         && matches!(
                             entry["sourceType"].as_str(),
@@ -1107,7 +1141,9 @@ impl Engine {
         &self,
         paths: &[String],
     ) -> Result<BTreeMap<String, CodexDocumentMetadata>, String> {
-        if paths.is_empty() { return Ok(BTreeMap::new()); }
+        if paths.is_empty() {
+            return Ok(BTreeMap::new());
+        }
         let documents: Vec<CodexDocumentMetadata> =
             worker::call(self, "documents", serde_json::json!([paths, true]), None)?;
         Ok(documents
@@ -1118,11 +1154,21 @@ impl Engine {
     fn documents(&self, paths: &[String]) -> Result<BTreeMap<String, DocumentMetadata>, String> {
         self.document_metadata(paths, false)
     }
-    fn document_metadata(&self, paths: &[String], memoize: bool) -> Result<BTreeMap<String, DocumentMetadata>, String> {
-        if paths.is_empty() { return Ok(BTreeMap::new()); }
-        let documents: Vec<DocumentMetadata> =
-            worker::call(self, "documents", serde_json::json!([paths, false, memoize]), None)
-                .map_err(|error| format!("Cannot inspect skill documents: {error}"))?;
+    fn document_metadata(
+        &self,
+        paths: &[String],
+        memoize: bool,
+    ) -> Result<BTreeMap<String, DocumentMetadata>, String> {
+        if paths.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let documents: Vec<DocumentMetadata> = worker::call(
+            self,
+            "documents",
+            serde_json::json!([paths, false, memoize]),
+            None,
+        )
+        .map_err(|error| format!("Cannot inspect skill documents: {error}"))?;
         Ok(documents
             .into_iter()
             .map(|document| (document.path.clone(), document))
@@ -1154,12 +1200,16 @@ impl Engine {
             Ok(bytes) => {
                 let mut value: serde_json::Value = serde_json::from_slice(&bytes)
                     .map_err(|e| format!("Cannot inspect lockfile: {e}"))?;
-                let version = value["version"].as_u64().ok_or("Invalid skills lock version.")?;
+                let version = value["version"]
+                    .as_u64()
+                    .ok_or("Invalid skills lock version.")?;
                 let global = target.scope == "global";
                 if !matches!(version, 1 | 2) && !(global && version == 3) {
                     return Err("Unsupported upstream lock schema version. Update checking was not started.".into());
                 }
-                let entries = value["skills"].as_object_mut().ok_or("Invalid skills lock.")?;
+                let entries = value["skills"]
+                    .as_object_mut()
+                    .ok_or("Invalid skills lock.")?;
                 for record in entries.values_mut() {
                     let fields = record.as_object_mut().ok_or("Invalid skill record.")?;
                     // Upstream migrates global records in memory, and writes on mutation only.
@@ -1337,7 +1387,11 @@ fn parsed_source(engine: &Engine, source: &str) -> Result<ParsedSource, String> 
     }
     let parsed: ParsedSource =
         serde_json::from_str(&output.stdout).map_err(|_| "Unsupported source parser response.")?;
-    if parsed.skill_filter.as_ref().is_some_and(|s| !explicit_skill_name(s)) {
+    if parsed
+        .skill_filter
+        .as_ref()
+        .is_some_and(|s| !explicit_skill_name(s))
+    {
         return Err(
             "Choose an explicit skill filter; wildcards are unavailable in source preview.".into(),
         );
@@ -1405,14 +1459,18 @@ fn validate_git_url(input: &str) -> Result<(), String> {
 fn prepare_skill_tree(engine: &Engine, root: &Path, revision: &str) -> Result<(), String> {
     engine.report_installation("fetching", 0, 0);
     let result = run_git_transfer(
-        engine.command(&engine.node, &engine.home)
+        engine
+            .command(&engine.node, &engine.home)
             .arg(engine.resources.join("prepare-skill-tree.mjs"))
             .arg(root)
             .arg(revision),
         None,
     )?;
     if !result.success {
-        return Err(format!("Cannot prepare Git skill directories: {}", result.stderr));
+        return Err(format!(
+            "Cannot prepare Git skill directories: {}",
+            result.stderr
+        ));
     }
     Ok(())
 }
@@ -1427,11 +1485,19 @@ fn clone_index(engine: &Engine, location: &GitSource) -> Result<TemporaryDirecto
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
     }
     let mut command = engine.command(Path::new("git"), &engine.home);
-    command.args(["-c", "core.hooksPath=/dev/null", "clone", "--depth", "1",
-        "--filter=blob:none", "--no-checkout"]);
+    command.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "clone",
+        "--depth",
+        "1",
+        "--filter=blob:none",
+        "--no-checkout",
+    ]);
     if engine.progress.is_some() {
         command.arg("--progress");
     }
@@ -1449,8 +1515,24 @@ fn clone_index(engine: &Engine, location: &GitSource) -> Result<TemporaryDirecto
     }
     let repo = temp.0.join("repo");
     if let Some(commit) = pinned {
-        inspection_session::git(engine, &repo, &["fetch", "--depth", "1", "--no-tags", "--filter=blob:none", "--", "origin", commit])?;
-        if !inspection_session::git(engine, &repo, &["rev-parse", "FETCH_HEAD"])?.trim().eq_ignore_ascii_case(commit) {
+        inspection_session::git(
+            engine,
+            &repo,
+            &[
+                "fetch",
+                "--depth",
+                "1",
+                "--no-tags",
+                "--filter=blob:none",
+                "--",
+                "origin",
+                commit,
+            ],
+        )?;
+        if !inspection_session::git(engine, &repo, &["rev-parse", "FETCH_HEAD"])?
+            .trim()
+            .eq_ignore_ascii_case(commit)
+        {
             return Err("Could not verify the requested Git commit.".into());
         }
     }
@@ -1491,7 +1573,12 @@ fn bounded_signature(root: &Path, source: bool) -> Option<Vec<u8>> {
     signature_profile(root, if source { 1 } else { 0 })
 }
 const MAX_SKILL_CONTENT_BYTES: usize = 16 * 1024 * 1024;
-fn visit_signature(root: &Path, profile: u8, ignore_cache: bool, mut sink: impl FnMut(&[u8])) -> Option<()> {
+fn visit_signature(
+    root: &Path,
+    profile: u8,
+    ignore_cache: bool,
+    mut sink: impl FnMut(&[u8]),
+) -> Option<()> {
     fn visit(
         root: &Path,
         path: &Path,
@@ -1508,14 +1595,22 @@ fn visit_signature(root: &Path, profile: u8, ignore_cache: bool, mut sink: impl 
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
             let kind = entry.file_type().ok()?;
-            if ignore_cache && (kind.is_dir() || kind.is_file())
-                && entry.file_name().to_str().is_some_and(|name| update_safety::ignored(name, kind.is_dir()))
+            if ignore_cache
+                && (kind.is_dir() || kind.is_file())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| update_safety::ignored(name, kind.is_dir()))
             {
                 continue;
             }
             // Consolidation moves the whole folder. Never compare a filtered subset.
-            if profile == 3 && (entry.file_name() == ".git" || entry.file_name() == "node_modules"
-                || entry.file_name().to_str().is_none() || !(kind.is_dir() || kind.is_file())) {
+            if profile == 3
+                && (entry.file_name() == ".git"
+                    || entry.file_name() == "node_modules"
+                    || entry.file_name().to_str().is_none()
+                    || !(kind.is_dir() || kind.is_file()))
+            {
                 return None;
             }
             if (profile < 2 || profile == 2 && kind.is_dir()) && entry.file_name() == ".git"
@@ -1541,7 +1636,15 @@ fn visit_signature(root: &Path, profile: u8, ignore_cache: bool, mut sink: impl 
                 return None;
             }
             if kind.is_dir() {
-                visit(root, &entry.path(), sink, size, count, profile, ignore_cache)?;
+                visit(
+                    root,
+                    &entry.path(),
+                    sink,
+                    size,
+                    count,
+                    profile,
+                    ignore_cache,
+                )?;
             } else if kind.is_file() {
                 let length = usize::try_from(entry.metadata().ok()?.len()).ok()?;
                 let name = relative_path_text(entry.path().strip_prefix(root).ok()?);
@@ -1576,7 +1679,9 @@ fn visit_signature(root: &Path, profile: u8, ignore_cache: bool, mut sink: impl 
 }
 fn signature_profile(root: &Path, profile: u8) -> Option<Vec<u8>> {
     let mut result = Vec::new();
-    visit_signature(root, profile, false, |bytes| result.extend_from_slice(bytes))?;
+    visit_signature(root, profile, false, |bytes| {
+        result.extend_from_slice(bytes)
+    })?;
     Some(result)
 }
 type TreeDigest = [u8; 32];
@@ -1629,7 +1734,9 @@ fn inspect_for_install(
             }
         }
         if let Some(filter) = parsed.skill_filter {
-            inspection.skills.retain(|s| s.name.eq_ignore_ascii_case(&filter));
+            inspection
+                .skills
+                .retain(|s| s.name.eq_ignore_ascii_case(&filter));
             if inspection.skills.len() != 1 {
                 return Err("Website skill selector did not match one skill.".into());
             }
@@ -1654,7 +1761,15 @@ fn inspect_for_install(
     } else {
         base.clone()
     };
-    inspect_directory(engine, source, include_internal, parsed, &base, &path, alias)
+    inspect_directory(
+        engine,
+        source,
+        include_internal,
+        parsed,
+        &base,
+        &path,
+        alias,
+    )
 }
 fn inspect_directory(
     engine: &Engine,
@@ -1730,7 +1845,12 @@ fn inspect_directory(
     for skill in &mut skills {
         if let Some((_, installed)) = alias.filter(|(original, _)| skill.name == *original) {
             // Keep the original selection fingerprint independent of the rewritten SKILL.md.
-            let (signature, hash) = renamed_document(engine, Path::new(&skill.path), installed, skill.signature.as_deref())?;
+            let (signature, hash) = renamed_document(
+                engine,
+                Path::new(&skill.path),
+                installed,
+                skill.signature.as_deref(),
+            )?;
             skill.signature = Some(signature);
             skill.fingerprint = Some(hash);
         }
@@ -1785,14 +1905,21 @@ fn explicit_skill_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')
         && !name.contains(['*', '?', '[', ']', '{', '}'])
-        && !["!(", "+(", "@("].iter().any(|pattern| name.contains(pattern))
+        && !["!(", "+(", "@("]
+            .iter()
+            .any(|pattern| name.contains(pattern))
         && !name.chars().any(char::is_control)
 }
 
 fn validate_install_name(operation: &Operation) -> Result<(), String> {
-    let Some(name) = &operation.rename else { return Ok(()) };
-    if operation.action != "add" || operation.sync_origin.is_some() || operation.skills.len() != 1
-        || operation.skills[0] == *name || !restoration::safe_name(name)
+    let Some(name) = &operation.rename else {
+        return Ok(());
+    };
+    if operation.action != "add"
+        || operation.sync_origin.is_some()
+        || operation.skills.len() != 1
+        || operation.skills[0] == *name
+        || !restoration::safe_name(name)
         || restoration::folder_name(name) != *name
     {
         return Err("Choose a valid installation name for one source skill.".into());
@@ -1808,11 +1935,18 @@ fn validate_install_name(operation: &Operation) -> Result<(), String> {
 fn operation_args(engine: &Engine, operation: &Operation) -> Result<Vec<String>, String> {
     operation_args_with_agents(engine, operation, None)
 }
-fn operation_args_with_agents(engine: &Engine, operation: &Operation, agents: Option<&[Agent]>) -> Result<Vec<String>, String> {
+fn operation_args_with_agents(
+    engine: &Engine,
+    operation: &Operation,
+    agents: Option<&[Agent]>,
+) -> Result<Vec<String>, String> {
     operation.target.directory(&engine.home)?;
     validate_install_name(operation)?;
     if operation.skills.is_empty()
-        || operation.skills.iter().any(|name| !explicit_skill_name(name))
+        || operation
+            .skills
+            .iter()
+            .any(|name| !explicit_skill_name(name))
     {
         return Err("Choose explicit skill names.".into());
     }
@@ -1996,7 +2130,12 @@ fn removal_plan(
     operation: &Operation,
     inventory: &Inventory,
 ) -> Result<Vec<RemovalPlan>, String> {
-    removal_plan_with_lock(engine, operation, inventory, &engine.lock(&operation.target)?)
+    removal_plan_with_lock(
+        engine,
+        operation,
+        inventory,
+        &engine.lock(&operation.target)?,
+    )
 }
 fn removal_plan_with_lock(
     engine: &Engine,
@@ -2296,14 +2435,23 @@ struct MutationBatch {
 }
 fn lifecycle_inventory(mut inventory: Inventory, action: &str) -> Inventory {
     if action == "update" {
-        inventory.skills.retain(|skill| skill.source_type.as_deref() != Some("local-sync"));
+        inventory
+            .skills
+            .retain(|skill| skill.source_type.as_deref() != Some("local-sync"));
     }
     inventory
 }
 fn inventory_digests(inventory: &Inventory) -> BTreeMap<(String, String), Option<TreeDigest>> {
-    inventory.skills.iter().map(|skill| {
-        ((skill.name.clone(), skill.path.clone()), tree_digest(Path::new(&skill.path)))
-    }).collect()
+    inventory
+        .skills
+        .iter()
+        .map(|skill| {
+            (
+                (skill.name.clone(), skill.path.clone()),
+                tree_digest(Path::new(&skill.path)),
+            )
+        })
+        .collect()
 }
 
 fn apply(engine: &Engine, operation: &Operation) -> Result<OperationResult, String> {
@@ -2314,7 +2462,12 @@ fn apply(engine: &Engine, operation: &Operation) -> Result<OperationResult, Stri
         engine.report_installation("checking", 0, operation.skills.len());
     }
     let mut result = apply_dispatch(engine, operation)?;
-    if let Err(error) = operation.update_selection.is_none().then(|| skill_sync::detach_removed_sources(engine)).transpose() {
+    if let Err(error) = operation
+        .update_selection
+        .is_none()
+        .then(|| skill_sync::detach_removed_sources(engine))
+        .transpose()
+    {
         result.items.push(ItemResult {
             skill: operation.skills.join(", "),
             status: "failed".into(),
@@ -2340,8 +2493,12 @@ fn apply_dispatch(engine: &Engine, operation: &Operation) -> Result<OperationRes
     if operation.sync_origin.is_some() {
         return skill_sync::sync(engine, operation);
     }
-    if operation.action == "remove" && operation.removals.iter().flatten()
-        .any(|plan| plan.paths.iter().any(|p| p.kind == "sync-link"))
+    if operation.action == "remove"
+        && operation
+            .removals
+            .iter()
+            .flatten()
+            .any(|plan| plan.paths.iter().any(|p| p.kind == "sync-link"))
     {
         return skill_sync::unlink(engine, operation);
     }
@@ -2420,16 +2577,22 @@ fn check_install_destination(
     let entry = &lock["skills"][name];
     let occupied = "install-name-occupied";
     if !entry.is_null() {
-        if operation.rename.is_some() || entry["skillName"].as_str().is_some_and(|s| s != original) {
+        if operation.rename.is_some() || entry["skillName"].as_str().is_some_and(|s| s != original)
+        {
             return Err(occupied.into());
         }
         if let Some(origin) = update_scope::origin(&operation.target, name, entry) {
             let same = if origin.kind == "local" && source.source_type == "local" {
                 let current = source.local_path.as_deref().unwrap_or(&source.url);
                 Path::new(&origin.address) == Path::new(current)
-                    || dunce::canonicalize(&origin.address).is_ok_and(|path| dunce::canonicalize(current).is_ok_and(|other| other == path))
+                    || dunce::canonicalize(&origin.address).is_ok_and(|path| {
+                        dunce::canonicalize(current).is_ok_and(|other| other == path)
+                    })
             } else {
-                origin.address.trim_end_matches('/').trim_end_matches(".git")
+                origin
+                    .address
+                    .trim_end_matches('/')
+                    .trim_end_matches(".git")
                     == source.url.trim_end_matches('/').trim_end_matches(".git")
             };
             if !same {
@@ -2439,9 +2602,11 @@ fn check_install_destination(
             return Err(occupied.into());
         }
     }
-    if lock["skills"].as_object().is_some_and(|entries| entries.keys()
-        .any(|key| key != name && restoration::folder_name(key) == folder))
-    {
+    if lock["skills"].as_object().is_some_and(|entries| {
+        entries
+            .keys()
+            .any(|key| key != name && restoration::folder_name(key) == folder)
+    }) {
         return Err(occupied.into());
     }
     if operation.rename.is_none() {
@@ -2451,7 +2616,11 @@ fn check_install_destination(
         return Err(occupied.into());
     }
     let mut paths = std::collections::BTreeSet::new();
-    for agent in inventory.agents.iter().filter(|agent| operation.agents.contains(&agent.id)) {
+    for agent in inventory
+        .agents
+        .iter()
+        .filter(|agent| operation.agents.contains(&agent.id))
+    {
         if agent.id == "eve" {
             paths.extend(eve::paths(operation, &engine.home, name)?);
         } else {
@@ -2459,7 +2628,13 @@ fn check_install_destination(
         }
     }
     if !operation.copy && paths.len() > 1 && operation.agents.iter().any(|agent| agent != "eve") {
-        paths.insert(operation.target.directory(&engine.home)?.join(".agents/skills").join(name));
+        paths.insert(
+            operation
+                .target
+                .directory(&engine.home)?
+                .join(".agents/skills")
+                .join(name),
+        );
     }
     for path in paths {
         match fs::symlink_metadata(path) {
@@ -2471,7 +2646,11 @@ fn check_install_destination(
     Ok(())
 }
 
-fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Inventory>) -> Result<OperationResult, String> {
+fn apply_unlocked(
+    engine: &Engine,
+    operation: &Operation,
+    initial: Option<Inventory>,
+) -> Result<OperationResult, String> {
     let initial_observed = match initial {
         Some(inventory) => inventory,
         None => engine.inventory(&operation.target)?,
@@ -2503,9 +2682,12 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                 .iter()
                 .filter(|skill| &skill.name == name)
                 .filter(|skill| operation.removal_source.is_none() || skill.cli_managed)
-                .filter(|skill| operation.update_selection.as_ref().is_none_or(|selection| {
-                    selection[name].paths.contains(&skill.path)
-                }))
+                .filter(|skill| {
+                    operation
+                        .update_selection
+                        .as_ref()
+                        .is_none_or(|selection| selection[name].paths.contains(&skill.path))
+                })
                 .collect();
             if records.is_empty()
                 && operation.action == "remove"
@@ -2560,10 +2742,18 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
     let mut eve_expected = BTreeMap::new();
     let mut eve_hashes = BTreeMap::new();
     if operation.action == "add" {
-        let source = parsed_source(engine, operation.source.as_deref().ok_or("Missing source.")?)?;
+        let source = parsed_source(
+            engine,
+            operation.source.as_deref().ok_or("Missing source.")?,
+        )?;
         plugin_lock_expected = operation.target.scope == "global" && source.owner_repo.is_some();
-        alias_lock_expected = operation.rename.is_some() && (operation.target.scope == "project"
-            || plugin_lock_expected || matches!(source.source_type.as_str(), "local" | "well-known" | "download"));
+        alias_lock_expected = operation.rename.is_some()
+            && (operation.target.scope == "project"
+                || plugin_lock_expected
+                || matches!(
+                    source.source_type.as_str(),
+                    "local" | "well-known" | "download"
+                ));
         check_install_destination(engine, operation, &initial, &initial_lock, &source)?;
         let inspection = inspection_session::recheck(engine, operation)?;
         if inspection.skills.iter().any(|s| s.download_url.is_some())
@@ -2631,8 +2821,7 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                     .signature
                     .as_ref()
                     .ok_or("Eve source exceeds verification limits.")?;
-                eve_expected
-                    .insert(skill.name.clone(), Some(eve::signature(engine, signature)?));
+                eve_expected.insert(skill.name.clone(), Some(eve::signature(engine, signature)?));
                 eve_hashes.insert(
                     skill.name.clone(),
                     skill
@@ -2642,25 +2831,43 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                 );
             }
             use sha2::{Digest, Sha256};
-            expected.insert(skill.name, skill.signature.map(|bytes| TreeDigest::from(Sha256::digest(bytes))));
+            expected.insert(
+                skill.name,
+                skill
+                    .signature
+                    .map(|bytes| TreeDigest::from(Sha256::digest(bytes))),
+            );
         }
     }
     // A newly requested shared root must not silently absorb an existing copy.
     // Existing identical shared content can supply new links without a second entity.
-    if operation.action == "add" && !operation.copy && operation.agents.iter().any(|id| id == "universal") {
-        let root = operation.target.directory(&engine.home)?.join(".agents/skills");
+    if operation.action == "add"
+        && !operation.copy
+        && operation.agents.iter().any(|id| id == "universal")
+    {
+        let root = operation
+            .target
+            .directory(&engine.home)?
+            .join(".agents/skills");
         for (name, signature) in &expected {
             let folder = restoration::folder_name(name);
             let shared = root.join(&folder);
-            if shared.symlink_metadata().is_ok() && (shared.is_symlink() || signature.is_none()
-                || tree_digest(&shared) != *signature)
+            if shared.symlink_metadata().is_ok()
+                && (shared.is_symlink()
+                    || signature.is_none()
+                    || tree_digest(&shared) != *signature)
             {
                 return Err("shared-install-conflict".into());
             }
-            for agent in initial.agents.iter().filter(|a| !a.shared_directory && a.id != "eve" && operation.agents.contains(&a.id)) {
+            for agent in initial.agents.iter().filter(|a| {
+                !a.shared_directory && a.id != "eve" && operation.agents.contains(&a.id)
+            }) {
                 let path = Path::new(&agent.path).join(&folder);
-                if path.symlink_metadata().is_ok() && (!path.is_symlink() || !shared.is_dir()
-                    || dunce::canonicalize(&path).ok() != dunce::canonicalize(&shared).ok()) {
+                if path.symlink_metadata().is_ok()
+                    && (!path.is_symlink()
+                        || !shared.is_dir()
+                        || dunce::canonicalize(&path).ok() != dunce::canonicalize(&shared).ok())
+                {
                     return Err("shared-install-conflict".into());
                 }
             }
@@ -2668,10 +2875,16 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
     }
     // Arguments and the preview refer to source names. Everything observed
     // after the CLI runs (including preservation checks) uses installed names.
-    let original = operation.rename.as_ref().map(|_| operation.skills[0].as_str());
+    let original = operation
+        .rename
+        .as_ref()
+        .map(|_| operation.skills[0].as_str());
     let installed;
     let operation = if let Some(name) = &operation.rename {
-        installed = Operation { skills: vec![name.clone()], ..operation.clone() };
+        installed = Operation {
+            skills: vec![name.clone()],
+            ..operation.clone()
+        };
         &installed
     } else {
         operation
@@ -2679,17 +2892,35 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
     let mut source_cache = SourceCache::default();
     let mut update_snapshots = BTreeMap::new();
     if operation.action == "update" {
-        update_git::prepare(engine, &operation.target, &initial_lock, operation.skills.iter(), None, &mut source_cache);
+        update_git::prepare(
+            engine,
+            &operation.target,
+            &initial_lock,
+            operation.skills.iter(),
+            None,
+            &mut source_cache,
+        );
         for name in &operation.skills {
             update_snapshots.insert(
                 name.clone(),
-                source_snapshot_from_entry(engine, &operation.target, name, &initial_lock["skills"][name], &mut source_cache)
-                    .and_then(|snapshot| {
-                        if let Some(selection) = &operation.update_selection {
-                            update_scope::check_snapshot(&selection[name], &snapshot, &initial_lock["skills"][name], &operation.target)?;
-                        }
-                        Ok(snapshot)
-                    }),
+                source_snapshot_from_entry(
+                    engine,
+                    &operation.target,
+                    name,
+                    &initial_lock["skills"][name],
+                    &mut source_cache,
+                )
+                .and_then(|snapshot| {
+                    if let Some(selection) = &operation.update_selection {
+                        update_scope::check_snapshot(
+                            &selection[name],
+                            &snapshot,
+                            &initial_lock["skills"][name],
+                            &operation.target,
+                        )?;
+                    }
+                    Ok(snapshot)
+                }),
             );
         }
     }
@@ -2702,7 +2933,10 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
     let batch = if operation.action == "add"
         || operation.action == "update"
             && operation.update_selection.is_none()
-            && !batch_operation.skills.iter().any(|name| initial_lock["skills"][name]["sourceType"] == "local")
+            && !batch_operation
+                .skills
+                .iter()
+                .any(|name| initial_lock["skills"][name]["sourceType"] == "local")
             && skill_sync::automatic_targets_match(&initial, &batch_operation.skills)
             && !batch_operation.skills.is_empty()
             && !skill_sync::has_relations(engine, &operation.skills)?
@@ -2730,7 +2964,12 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
         if operation.action == "add" {
             engine.report_installation("installing", 0, operation.skills.len());
         }
-        let output = engine.cli_with_internal(&args, &operation.target, internal, Some(&source_cache.updates));
+        let output = engine.cli_with_internal(
+            &args,
+            &operation.target,
+            internal,
+            Some(&source_cache.updates),
+        );
         if operation.action == "add" {
             engine.report_installation("verifying", 0, operation.skills.len());
         }
@@ -2766,7 +3005,9 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
             .map(|batch| Ok(batch.before.clone()))
             .unwrap_or_else(|| match &last_observed {
                 None => Ok(initial.clone()),
-                Some(result) => result.clone().map(|inventory| lifecycle_inventory(inventory, &operation.action)),
+                Some(result) => result
+                    .clone()
+                    .map(|inventory| lifecycle_inventory(inventory, &operation.action)),
             }) {
             Ok(inventory) => inventory,
             Err(error) => {
@@ -2801,7 +3042,10 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
         } else {
             None
         };
-        let review = operation.update_selection.as_ref().and_then(|selection| selection.get(name));
+        let review = operation
+            .update_selection
+            .as_ref()
+            .and_then(|selection| selection.get(name));
         let before_signatures: BTreeMap<_, _> = before
             .skills
             .iter()
@@ -2840,7 +3084,9 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
             None => engine.lock(&single.target)?,
         };
         let removal = if let Some(plan) = removals.iter().find(|plan| &plan.skill == name) {
-            let current = removal_plan_with_lock(engine, &single, &before, &before_lock)?.into_iter().next();
+            let current = removal_plan_with_lock(engine, &single, &before, &before_lock)?
+                .into_iter()
+                .next();
             let reviewed = current.as_ref().is_some_and(|current| {
                 if current == plan {
                     return true;
@@ -2888,18 +3134,47 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                     let entry = &before_lock["skills"][name];
                     // Explicit add always writes. Preserve local edits on an unchanged source.
                     if let Some(selection) = review {
-                        if !preserved_lock_entry(engine, &single.target, &initial_lock, &before_lock, name) {
+                        if !preserved_lock_entry(
+                            engine,
+                            &single.target,
+                            &initial_lock,
+                            &before_lock,
+                            name,
+                        ) {
                             Err("The update source changed. Check updates again.".into())
                         } else {
-                            update_scope::install(engine, &single, &before, &before_lock, selection, snapshot, &source_cache.updates)
+                            update_scope::install(
+                                engine,
+                                &single,
+                                &before,
+                                &before_lock,
+                                selection,
+                                snapshot,
+                                &source_cache.updates,
+                            )
                         }
-                    } else if entry[revision_key(&single.target, entry)].as_str()
-                        .is_some_and(|hash| snapshot.hashes.iter().any(|candidate| candidate == hash))
+                    } else if entry[revision_key(&single.target, entry)]
+                        .as_str()
+                        .is_some_and(|hash| {
+                            snapshot.hashes.iter().any(|candidate| candidate == hash)
+                        })
                     {
-                        Ok(ProcessResult { success: true, stdout: String::new(), stderr: String::new() })
+                        Ok(ProcessResult {
+                            success: true,
+                            stdout: String::new(),
+                            stderr: String::new(),
+                        })
                     } else {
-                        skill_sync::update_args(engine, &single, &before, entry, None)
-                            .and_then(|args| engine.cli_with_internal(&args, &single.target, snapshot.internal, Some(&source_cache.updates)))
+                        skill_sync::update_args(engine, &single, &before, entry, None).and_then(
+                            |args| {
+                                engine.cli_with_internal(
+                                    &args,
+                                    &single.target,
+                                    snapshot.internal,
+                                    Some(&source_cache.updates),
+                                )
+                            },
+                        )
                     }
                 } else {
                     let args = operation_args_with_agents(engine, &single, Some(&before.agents))?;
@@ -2907,7 +3182,9 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                 }
             }
         };
-        let observed = batch.as_ref().map(|batch| batch.observed.clone())
+        let observed = batch
+            .as_ref()
+            .map(|batch| batch.observed.clone())
             .unwrap_or_else(|| engine.inventory(&operation.target));
         let local_lock;
         let local_signatures;
@@ -2929,9 +3206,12 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                         let records: Vec<_> = inventory
                             .skills
                             .iter()
-                            .filter(|skill| &skill.name == name
-                                && review.is_none_or(|r| r.paths.contains(&skill.path))
-                                && (operation.action != "update" || skill.source_type.as_deref() != Some("local-sync")))
+                            .filter(|skill| {
+                                &skill.name == name
+                                    && review.is_none_or(|r| r.paths.contains(&skill.path))
+                                    && (operation.action != "update"
+                                        || skill.source_type.as_deref() != Some("local-sync"))
+                            })
                             .collect();
                         let matches =
                             |id: &String| records.iter().any(|skill| skill.agents.contains(id));
@@ -2939,13 +3219,19 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                             before_signatures
                                 .iter()
                                 .all(|((other_name, path), signature)| {
-                                    after_signatures.get(&(other_name.clone(), path.clone()))
-                                        .is_some_and(|after| signature.is_none() || after == signature)
+                                    after_signatures
+                                        .get(&(other_name.clone(), path.clone()))
+                                        .is_some_and(|after| {
+                                            signature.is_none() || after == signature
+                                        })
                                 });
                         let targets_preserved = before
                             .skills
                             .iter()
-                            .filter(|skill| &skill.name == name && review.is_none_or(|r| r.paths.contains(&skill.path)))
+                            .filter(|skill| {
+                                &skill.name == name
+                                    && review.is_none_or(|r| r.paths.contains(&skill.path))
+                            })
                             .all(|skill| {
                                 skill
                                     .agents
@@ -2954,18 +3240,16 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                                     .all(matches)
                             });
                         if let Some(plan) = &removal {
-                            removal_details = Some(removal_report(
-                                after_lock,
-                                plan,
-                                other_skills_preserved,
-                            ));
+                            removal_details =
+                                Some(removal_report(after_lock, plan, other_skills_preserved));
                         }
                         let verified = match operation.action.as_str() {
                             "add" => {
                                 targets_preserved
-                                    && (!alias_lock_expected || after_lock.as_ref().is_ok_and(|lock| {
-                                        lock["skills"][name]["skillName"].as_str() == original
-                                    }))
+                                    && (!alias_lock_expected
+                                        || after_lock.as_ref().is_ok_and(|lock| {
+                                            lock["skills"][name]["skillName"].as_str() == original
+                                        }))
                                     && batch.as_ref().is_none_or(|batch| {
                                         after_lock.as_ref().is_ok_and(|lock| {
                                             batch.lock["skills"].as_object().is_none_or(|entries| {
@@ -3038,8 +3322,13 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                                                     .get(name)
                                                     .and_then(Option::as_ref)
                                                     .is_none_or(|signature| {
-                                                        after_signatures.get(&(skill.name.clone(), skill.path.clone()))
-                                                            .and_then(Option::as_ref) == Some(signature)
+                                                        after_signatures
+                                                            .get(&(
+                                                                skill.name.clone(),
+                                                                skill.path.clone(),
+                                                            ))
+                                                            .and_then(Option::as_ref)
+                                                            == Some(signature)
                                                     })
                                         })
                                     })
@@ -3071,20 +3360,39 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
                                 let hash_key = revision_key(&operation.target, old);
                                 targets_preserved
                                     && review.is_none_or(|selection| {
-                                        selection.paths.iter().all(|path| records.iter().any(|skill| &skill.path == path))
-                                            && lock.is_some_and(|lock| update_scope::preserved(
-                                                engine, &single.target, name, &before_lock, lock, snapshot
-                                            ))
+                                        selection.paths.iter().all(|path| {
+                                            records.iter().any(|skill| &skill.path == path)
+                                        }) && lock.is_some_and(|lock| {
+                                            update_scope::preserved(
+                                                engine,
+                                                &single.target,
+                                                name,
+                                                &before_lock,
+                                                lock,
+                                                snapshot,
+                                            )
+                                        })
                                     })
-                                    && records.iter().all(|current| before.skills.iter().any(|previous|
-                                        previous.name == *name && previous.path == current.path
-                                        && current.cli_agents.iter().all(|id| previous.cli_agents.contains(id))))
+                                    && records.iter().all(|current| {
+                                        before.skills.iter().any(|previous| {
+                                            previous.name == *name
+                                                && previous.path == current.path
+                                                && current
+                                                    .cli_agents
+                                                    .iter()
+                                                    .all(|id| previous.cli_agents.contains(id))
+                                        })
+                                    })
                                     && lock.is_some_and(|lock| {
                                         let updated = &lock["skills"][name];
                                         updated["skillName"] == old["skillName"]
                                             && updated["ref"] == old["ref"]
-                                            && (old["skillPath"].is_null() || updated["skillPath"] == old["skillPath"])
-                                            && (old["commit"].is_null() || updated["commit"].as_str().is_some_and(is_commit))
+                                            && (old["skillPath"].is_null()
+                                                || updated["skillPath"] == old["skillPath"])
+                                            && (old["commit"].is_null()
+                                                || updated["commit"]
+                                                    .as_str()
+                                                    .is_some_and(is_commit))
                                     })
                                     && (!has_eve
                                         || snapshot.signature.as_ref().is_none_or(|signature| {
@@ -3175,13 +3483,31 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
         }
         let mut message = message;
         let mut copies = Vec::new();
-        if status == "complete" && operation.action == "add" && !operation.copy
-            && operation.agents.iter().any(|id| before.agents.iter().any(|a| &a.id == id && a.shared_directory))
+        if status == "complete"
+            && operation.action == "add"
+            && !operation.copy
+            && operation.agents.iter().any(|id| {
+                before
+                    .agents
+                    .iter()
+                    .any(|a| &a.id == id && a.shared_directory)
+            })
         {
             let folder = restoration::folder_name(name);
-            copies = before.agents.iter().filter(|a| !a.shared_directory && a.id != "eve" && operation.agents.contains(&a.id))
-                .filter(|a| Path::new(&a.path).join(&folder).symlink_metadata().is_ok_and(|m| m.is_dir() && !m.is_symlink()))
-                .map(|a| a.id.clone()).collect();
+            copies = before
+                .agents
+                .iter()
+                .filter(|a| {
+                    !a.shared_directory && a.id != "eve" && operation.agents.contains(&a.id)
+                })
+                .filter(|a| {
+                    Path::new(&a.path)
+                        .join(&folder)
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.is_dir() && !m.is_symlink())
+                })
+                .map(|a| a.id.clone())
+                .collect();
             if !copies.is_empty() {
                 message = "link-fallback-copy";
             }
@@ -3226,7 +3552,10 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
         (None, None) => Some(initial_observed),
     };
     if matches!(operation.action.as_str(), "add" | "update") {
-        if let Some(actual) = actual.clone().map(|inventory| lifecycle_inventory(inventory, &operation.action)) {
+        if let Some(actual) = actual
+            .clone()
+            .map(|inventory| lifecycle_inventory(inventory, &operation.action))
+        {
             for item in items.iter().filter(|item| item.status == "complete") {
                 if operation.action == "update"
                     && update_snapshots
@@ -3256,7 +3585,9 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
             }
         }
     }
-    if operation.update_selection.is_none() && matches!(operation.action.as_str(), "update" | "remove") {
+    if operation.update_selection.is_none()
+        && matches!(operation.action.as_str(), "update" | "remove")
+    {
         let sources: Vec<_> = initial
             .skills
             .iter()
@@ -3282,7 +3613,9 @@ fn apply_unlocked(engine: &Engine, operation: &Operation, initial: Option<Invent
     }
     Ok(OperationResult {
         items,
-        inventory: if skill_sync::has_store(engine) && matches!(operation.action.as_str(), "update" | "remove") {
+        inventory: if skill_sync::has_store(engine)
+            && matches!(operation.action.as_str(), "update" | "remove")
+        {
             engine.inventory(&operation.target).ok()
         } else {
             actual
@@ -3402,11 +3735,16 @@ fn is_commit(value: &str) -> bool {
 }
 
 // Only restoration and local Diff use a commit. Update discovery follows ref.
-fn installed_source(entry: &serde_json::Value) -> Result<std::borrow::Cow<'_, serde_json::Value>, String> {
+fn installed_source(
+    entry: &serde_json::Value,
+) -> Result<std::borrow::Cow<'_, serde_json::Value>, String> {
     if entry["commit"].is_null() {
         return Ok(std::borrow::Cow::Borrowed(entry));
     }
-    let commit = entry["commit"].as_str().filter(|s| is_commit(s)).ok_or("Invalid recorded Git commit.")?;
+    let commit = entry["commit"]
+        .as_str()
+        .filter(|s| is_commit(s))
+        .ok_or("Invalid recorded Git commit.")?;
     let mut pinned = entry.clone();
     pinned["ref"] = commit.into();
     Ok(std::borrow::Cow::Owned(pinned))
@@ -3426,7 +3764,10 @@ fn source_location(
         .as_ref()
         .map_err(Clone::clone)?;
     let mut location = location.clone();
-    if entry["ref"].as_str().is_some_and(|r| r.is_empty() || r.starts_with('-') || r.chars().any(char::is_control)) {
+    if entry["ref"]
+        .as_str()
+        .is_some_and(|r| r.is_empty() || r.starts_with('-') || r.chars().any(char::is_control))
+    {
         return Err("Invalid locked Git reference.".into());
     }
     location.reference = entry["ref"]
@@ -3448,7 +3789,10 @@ fn source_document(
         .filter(|p| !p.is_empty())
         .ok_or("No source skill path was recorded. Preview and reinstall the source.")?;
     let document = contained_path(&root, document)?;
-    let folder = document.parent().ok_or("Invalid source skill path.")?.to_path_buf();
+    let folder = document
+        .parent()
+        .ok_or("Invalid source skill path.")?
+        .to_path_buf();
     Ok((root, folder))
 }
 
@@ -3467,21 +3811,36 @@ fn prefetch_source_documents<'a>(
 }
 
 // The upstream formatter rewrites only the top-level SKILL.md of an alias.
-fn renamed_document(engine: &Engine, folder: &Path, name: &str, signature: Option<&[u8]>) -> Result<(Vec<u8>, String), String> {
+fn renamed_document(
+    engine: &Engine,
+    folder: &Path,
+    name: &str,
+    signature: Option<&[u8]>,
+) -> Result<(Vec<u8>, String), String> {
     if restoration::folder_name(name) != name || name.is_empty() {
         return Err("Invalid installed skill alias.".into());
     }
     let mut files = document_diff::files(signature.ok_or("Cannot verify the renamed skill.")?)?;
-    let result = run_process(engine.command(&engine.node, &engine.home)
-        .arg(engine.resources.join("inspect-skill-documents.mjs"))
-        .arg("--renamed").arg(folder).arg(name))?;
+    let result = run_process(
+        engine
+            .command(&engine.node, &engine.home)
+            .arg(engine.resources.join("inspect-skill-documents.mjs"))
+            .arg("--renamed")
+            .arg(folder)
+            .arg(name),
+    )?;
     if !result.success {
         return Err("Cannot verify the renamed skill document.".into());
     }
     #[derive(Deserialize)]
-    struct Renamed { content: String, hash: String }
+    struct Renamed {
+        content: String,
+        hash: String,
+    }
     let renamed: Renamed = serde_json::from_str(&result.stdout).map_err(|e| e.to_string())?;
-    *files.get_mut("SKILL.md").ok_or("Missing renamed skill document.")? = renamed.content.into_bytes();
+    *files
+        .get_mut("SKILL.md")
+        .ok_or("Missing renamed skill document.")? = renamed.content.into_bytes();
     // Match visit_signature's directory traversal order (by component).
     let mut files: Vec<_> = files.into_iter().collect();
     files.sort_by(|a, b| Path::new(&a.0).cmp(Path::new(&b.0)));
@@ -3517,8 +3876,7 @@ fn source_snapshot_from_entry(
         inspected = engine.documents(std::slice::from_ref(&key))?;
         inspected.get(&key)
     };
-    let metadata = metadata
-        .ok_or("Source document could not be inspected.")?;
+    let metadata = metadata.ok_or("Source document could not be inspected.")?;
     let source_name = entry["skillName"].as_str().unwrap_or(name);
     if metadata.name.as_deref() != Some(source_name) {
         return Err("The recorded source skill was removed or renamed. Inspect the source before reinstalling.".into());
@@ -3599,7 +3957,9 @@ fn can_check_skill_source(inventory: &Inventory, skill: &Skill) -> bool {
             .skills
             .iter()
             .filter(|record| {
-                record.name == skill.name && record.cli_managed && record.source_type.as_deref() != Some("local-sync")
+                record.name == skill.name
+                    && record.cli_managed
+                    && record.source_type.as_deref() != Some("local-sync")
             })
             .all(|record| record.source == skill.source && record.updateable)
 }
@@ -3629,14 +3989,17 @@ fn check_skill_update(
     }
     let entry = &lock["skills"][&skill.name];
     let current_revision = entry[revision_key(target, entry)]
-    .as_str()
-    .map(str::to_owned);
+        .as_str()
+        .map(str::to_owned);
     let mut latest_revision = None;
     let mut latest_commit = None;
     let installation = skill.update_origin.as_ref().map(|o| o.id.clone());
-    let result = if entry["sourceType"] == "well-known" && can_check_skill_source(inventory, skill) {
+    let result = if entry["sourceType"] == "well-known" && can_check_skill_source(inventory, skill)
+    {
         let original = entry["skillName"].as_str().unwrap_or(&skill.name);
-        let published = website.and_then(|result| result.as_ref().ok()).map(|index| &index[original]);
+        let published = website
+            .and_then(|result| result.as_ref().ok())
+            .map(|index| &index[original]);
         if published.is_some_and(|item| item["removed"] == true) {
             return UpdateStatus {
                 installation, targets: None, latest_commit, current_revision, latest_revision,
@@ -3645,12 +4008,21 @@ fn check_skill_update(
                 message: "The source no longer provides this skill. Installed files are retained; use Uninstall to review their removal.".into(),
             };
         }
-        published.and_then(|item| item["digest"].as_str()).filter(|digest| !digest.is_empty())
+        published
+            .and_then(|item| item["digest"].as_str())
+            .filter(|digest| !digest.is_empty())
             .map(|digest| SourceSnapshot {
-                commit: None, internal: false, signature: None, hashes: vec![digest.to_owned()],
+                commit: None,
+                internal: false,
+                signature: None,
+                hashes: vec![digest.to_owned()],
             })
-            .ok_or_else(|| published.and_then(|item| item["error"].as_str())
-                .unwrap_or("Cannot read discovery index.").to_owned())
+            .ok_or_else(|| {
+                published
+                    .and_then(|item| item["error"].as_str())
+                    .unwrap_or("Cannot read discovery index.")
+                    .to_owned()
+            })
     } else if can_check_skill_source(inventory, skill) {
         if let Some(snapshot) = source_cache.updates.unchanged.remove(&skill.name) {
             Ok(snapshot)
@@ -3699,10 +4071,9 @@ fn check_skill_update(
                     record.name == skill.name && record.source_type.as_deref() != Some("local-sync")
                 })
                 .all(|record| {
-                    snapshot
-                        .signature
-                        .as_ref()
-                        .is_some_and(|signature| update_safety::content_matches(engine, record, signature))
+                    snapshot.signature.as_ref().is_some_and(|signature| {
+                        update_safety::content_matches(engine, record, signature)
+                    })
                 })
             {
                 {
@@ -3732,7 +4103,8 @@ fn check_skill_update(
         Err(error) => ("unknown", error),
     };
     UpdateStatus {
-        targets: (status == "available" && installation.is_some()).then(|| update_scope::targets(inventory, &skill.name)),
+        targets: (status == "available" && installation.is_some())
+            .then(|| update_scope::targets(inventory, &skill.name)),
         installation,
         latest_commit,
         current_revision,
@@ -3752,13 +4124,17 @@ fn check_updates(engine: &Engine, target: &Target) -> Result<Vec<UpdateStatus>, 
 
 #[cfg(test)]
 fn check_selected_updates(
-    engine: &Engine, target: &Target, installations: Option<&BTreeSet<String>>,
+    engine: &Engine,
+    target: &Target,
+    installations: Option<&BTreeSet<String>>,
 ) -> Result<Vec<UpdateStatus>, String> {
     check_updates_in_scope(engine, target, installations, None)
 }
 
 fn check_updates_in_scope(
-    engine: &Engine, target: &Target, installations: Option<&BTreeSet<String>>,
+    engine: &Engine,
+    target: &Target,
+    installations: Option<&BTreeSet<String>>,
     skills: Option<&BTreeSet<String>>,
 ) -> Result<Vec<UpdateStatus>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3781,10 +4157,14 @@ fn check_updates_in_scope(
             continue;
         }
         if let Some(ids) = installations {
-            let Some(origin) = skill.update_origin.as_ref() else { continue };
-            if !skill.cli_managed || !ids.contains(&origin.id)
+            let Some(origin) = skill.update_origin.as_ref() else {
+                continue;
+            };
+            if !skill.cli_managed
+                || !ids.contains(&origin.id)
                 || update_scope::origin(target, &skill.name, &lock["skills"][&skill.name])
-                    .is_none_or(|current| current.id != origin.id) {
+                    .is_none_or(|current| current.id != origin.id)
+            {
                 continue;
             }
         }
@@ -3796,9 +4176,15 @@ fn check_updates_in_scope(
             .as_str()
             .or_else(|| entry["source"].as_str())
             .unwrap_or("");
-        let website = (entry["sourceType"] == "well-known").then(|| provider::reinstall_source(entry)).flatten();
-        let key = serde_json::to_string(&(website.as_deref(), website.is_none().then_some(source), entry["ref"].as_str()))
-            .map_err(|e| e.to_string())?;
+        let website = (entry["sourceType"] == "well-known")
+            .then(|| provider::reinstall_source(entry))
+            .flatten();
+        let key = serde_json::to_string(&(
+            website.as_deref(),
+            website.is_none().then_some(source),
+            entry["ref"].as_str(),
+        ))
+        .map_err(|e| e.to_string())?;
         sources.entry(key).or_default().push((index, skill));
     }
     if installations.is_some_and(|ids| ids.len() != checked.len()) {
@@ -3819,28 +4205,52 @@ fn check_updates_in_scope(
                         let Some(group) = groups.get(index) else {
                             break;
                         };
-                        update_git::prepare(engine, target, &lock, group.iter()
-                            .filter(|(_, skill)| can_check_skill_source(&inventory, skill))
-                            .map(|(_, skill)| &skill.name), Some(&inventory), &mut cache);
+                        update_git::prepare(
+                            engine,
+                            target,
+                            &lock,
+                            group
+                                .iter()
+                                .filter(|(_, skill)| can_check_skill_source(&inventory, skill))
+                                .map(|(_, skill)| &skill.name),
+                            Some(&inventory),
+                            &mut cache,
+                        );
                         let start = output.len();
-                        let website_names: BTreeSet<_> = group.iter().filter_map(|(_, skill)| {
-                            let entry = &lock["skills"][&skill.name];
-                            (entry["sourceType"] == "well-known" && can_check_skill_source(&inventory, skill))
+                        let website_names: BTreeSet<_> = group
+                            .iter()
+                            .filter_map(|(_, skill)| {
+                                let entry = &lock["skills"][&skill.name];
+                                (entry["sourceType"] == "well-known"
+                                    && can_check_skill_source(&inventory, skill))
                                 .then(|| entry["skillName"].as_str().unwrap_or(&skill.name))
-                        }).collect();
-                        let website = if website_names.is_empty() { None } else {
-                            provider::reinstall_source(&lock["skills"][&group[0].1.name])
-                                .map(|source| provider::check_index(engine, &source, &website_names))
+                            })
+                            .collect();
+                        let website = if website_names.is_empty() {
+                            None
+                        } else {
+                            provider::reinstall_source(&lock["skills"][&group[0].1.name]).map(
+                                |source| provider::check_index(engine, &source, &website_names),
+                            )
                         };
                         for (position, skill) in group {
                             output.push((
                                 *position,
                                 check_skill_update(
-                                    engine, target, skill, &inventory, &lock, &mut cache, website.as_ref(),
+                                    engine,
+                                    target,
+                                    skill,
+                                    &inventory,
+                                    &lock,
+                                    &mut cache,
+                                    website.as_ref(),
                                 ),
                             ));
                         }
-                        if output[start..].iter().any(|(_, status)| status.status == "available") {
+                        if output[start..]
+                            .iter()
+                            .any(|(_, status)| status.status == "available")
+                        {
                             update_git::retain(engine, target, cache);
                         }
                     }
@@ -3877,7 +4287,8 @@ fn check_updates_in_scope(
 #[tauri::command]
 pub async fn upstream_agents(app: AppHandle, target: Target) -> Result<Vec<Agent>, String> {
     tauri::async_runtime::spawn_blocking(move || Engine::from_app(&app)?.agents(&target))
-        .await.map_err(|error| error.to_string())?
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -3888,7 +4299,12 @@ pub async fn upstream_inventory(
     fresh: Option<bool>,
 ) -> Result<Inventory, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        inventory_cache::read(&Engine::from_app(&app)?, &target, dsh_context_key.as_deref(), fresh.unwrap_or(true))
+        inventory_cache::read(
+            &Engine::from_app(&app)?,
+            &target,
+            dsh_context_key.as_deref(),
+            fresh.unwrap_or(true),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3958,7 +4374,9 @@ pub async fn upstream_apply(
         let mut engine = Engine::from_app(&app)?;
         engine.progress = progress;
         let mut result = apply(&engine, &operation)?;
-        if let (Some(inventory), Some(context)) = (&mut result.inventory, dsh_context_key.as_deref()) {
+        if let (Some(inventory), Some(context)) =
+            (&mut result.inventory, dsh_context_key.as_deref())
+        {
             let observed = dsh::inspect_context(&engine, &operation.target, Some(context));
             inventory.skills.retain(|skill| {
                 skill.dsh_state.is_none() || skill.agents.iter().any(|agent| agent != dsh::ID)
@@ -3982,9 +4400,16 @@ pub async fn upstream_check_updates(
     installations: Option<BTreeSet<String>>,
     skills: Option<BTreeSet<String>>,
 ) -> Result<Vec<UpdateStatus>, String> {
-    tauri::async_runtime::spawn_blocking(move || check_updates_in_scope(&Engine::from_app(&app)?, &target, installations.as_ref(), skills.as_ref()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        check_updates_in_scope(
+            &Engine::from_app(&app)?,
+            &target,
+            installations.as_ref(),
+            skills.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 // Refresh only local edit status; returning to the app must not clone sources again.
 #[tauri::command]
@@ -4001,10 +4426,16 @@ pub async fn upstream_update_local_states(
     .map_err(|e| e.to_string())?
 }
 
-fn update_local_states(engine: &Engine, target: &Target, skills: &[String]) -> Result<BTreeMap<String, String>, String> {
+fn update_local_states(
+    engine: &Engine,
+    target: &Target,
+    skills: &[String],
+) -> Result<BTreeMap<String, String>, String> {
     let inventory = engine.inventory_context(target, None)?;
     let requested = skills.iter().collect::<BTreeSet<_>>();
-    let names = inventory.skills.iter()
+    let names = inventory
+        .skills
+        .iter()
         .filter(|skill| skill.cli_managed && requested.contains(&skill.name))
         .map(|skill| skill.name.as_str())
         .collect::<BTreeSet<_>>();
@@ -4031,7 +4462,14 @@ pub async fn upstream_document(
 ) -> Result<SkillDocumentInfo, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<SkillDocumentInfo, String> {
         let engine = Engine::from_app(&app)?;
-        read_inventory_document(&engine, &target, path, dsh_context_key, codex_native, dsh_native)
+        read_inventory_document(
+            &engine,
+            &target,
+            path,
+            dsh_context_key,
+            codex_native,
+            dsh_native,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -4042,7 +4480,14 @@ fn declared_version(engine: &Engine, content: &str) -> Result<Option<String>, St
     worker::call(engine, "skill-version", serde_json::json!([content]), None)
 }
 
-fn read_inventory_document(engine: &Engine, target: &Target, path: String, dsh_context_key: Option<String>, codex_native: Option<bool>, dsh_native: Option<bool>) -> Result<SkillDocumentInfo, String> {
+fn read_inventory_document(
+    engine: &Engine,
+    target: &Target,
+    path: String,
+    dsh_context_key: Option<String>,
+    codex_native: Option<bool>,
+    dsh_native: Option<bool>,
+) -> Result<SkillDocumentInfo, String> {
     if codex_native.unwrap_or(false) {
         if target.host != "local" {
             return Err("Native documents require a local target.".into());
@@ -4054,13 +4499,18 @@ fn read_inventory_document(engine: &Engine, target: &Target, path: String, dsh_c
     let context = dsh_context_key.as_deref();
     let inventory = if dsh_native.unwrap_or(false) {
         engine.inventory_context(target, context)?
-    } else if let Some(inventory) = inventory_cache::standard_document(engine, target, context, &path) {
+    } else if let Some(inventory) =
+        inventory_cache::standard_document(engine, target, context, &path)
+    {
         inventory
     } else {
         engine.inventory_context(target, context)?
     };
     if dsh_native.unwrap_or(false) {
-        let snapshot = inventory.dsh.as_ref().ok_or("DSH discovery is unavailable. Refresh first.")?;
+        let snapshot = inventory
+            .dsh
+            .as_ref()
+            .ok_or("DSH discovery is unavailable. Refresh first.")?;
         return dsh::read_discovered_document(snapshot, &path);
     }
     let skill = inventory
@@ -4148,7 +4598,9 @@ pub async fn upstream_source_directory(
         let engine = Engine::from_app(&app)?;
         let directory = target.directory(&engine.home)?;
         let context = dsh_context_key.as_deref();
-        let inventory = if let Some(inventory) = inventory_cache::standard_document(&engine, &target, context, &path) {
+        let inventory = if let Some(inventory) =
+            inventory_cache::standard_document(&engine, &target, context, &path)
+        {
             inventory
         } else {
             engine.inventory_context(&target, context)?
@@ -4158,7 +4610,8 @@ pub async fn upstream_source_directory(
             .iter()
             .find(|skill| skill.path == path)
             .ok_or("Skill is no longer in this inventory. Refresh first.")?;
-        Ok(local_source_directory(skill, &directory).map(|path| path.to_string_lossy().into_owned()))
+        Ok(local_source_directory(skill, &directory)
+            .map(|path| path.to_string_lossy().into_owned()))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -4173,18 +4626,34 @@ pub struct LocalDirectory {
 
 // Metadata only: never scan inventories or read file contents to show a path link.
 fn local_directories(paths: Vec<String>) -> Vec<LocalDirectory> {
-    paths.into_iter().filter_map(|value| {
-        let path = Path::new(&value);
-        if !path.is_absolute() { return None; }
-        let metadata = fs::metadata(path).ok()?;
-        let directory = if metadata.is_dir() { path } else if metadata.is_file() { path.parent()? } else { return None; };
-        Some(LocalDirectory { directory: directory.to_string_lossy().into_owned(), path: value })
-    }).collect()
+    paths
+        .into_iter()
+        .filter_map(|value| {
+            let path = Path::new(&value);
+            if !path.is_absolute() {
+                return None;
+            }
+            let metadata = fs::metadata(path).ok()?;
+            let directory = if metadata.is_dir() {
+                path
+            } else if metadata.is_file() {
+                path.parent()?
+            } else {
+                return None;
+            };
+            Some(LocalDirectory {
+                directory: directory.to_string_lossy().into_owned(),
+                path: value,
+            })
+        })
+        .collect()
 }
 
 #[tauri::command]
 pub async fn upstream_local_directories(paths: Vec<String>) -> Result<Vec<LocalDirectory>, String> {
-    tauri::async_runtime::spawn_blocking(move || local_directories(paths)).await.map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || local_directories(paths))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 // Opening a user-selected local folder must not rediscover every Agent or
@@ -4237,6 +4706,10 @@ pub async fn upstream_open_directory(
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn marketplace_skill_document(app: &AppHandle, source: &str, name: &str) -> Result<String, String> {
+pub(crate) fn marketplace_skill_document(
+    app: &AppHandle,
+    source: &str,
+    name: &str,
+) -> Result<String, String> {
     provider::marketplace_document(app, source, name)
 }

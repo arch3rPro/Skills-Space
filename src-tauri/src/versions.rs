@@ -1,5 +1,5 @@
 //! Read-only published release metadata. Never replace runtime files.
-use quick_xml::{events::Event, Reader};
+use quick_xml::{events::Event, Reader, XmlVersion};
 use serde::Serialize;
 use std::{io::Read, time::Duration};
 use tauri::AppHandle;
@@ -157,7 +157,7 @@ fn parse_feed(source: &str, tag_prefix: &str) -> Result<Vec<ReleaseNote>, &'stat
                 for attribute in e.attributes() {
                     let attribute = attribute.map_err(|_| "response")?;
                     let value = attribute
-                        .decode_and_unescape_value(reader.decoder())
+                        .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
                         .map_err(|_| "response")?;
                     match attribute.key.as_ref() {
                         b"rel" => alternate = value == "alternate",
@@ -344,7 +344,6 @@ mod tests {
             assert_eq!(item.state, expected);
             assert_eq!(item.url.is_some(), expected == "available");
         }
-
     }
     #[test]
     fn atom_notes_preserve_complete_html_and_sort_published_versions() {

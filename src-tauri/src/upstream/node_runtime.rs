@@ -241,21 +241,32 @@ fn probe(path: &Path) -> Result<String, String> {
     Ok(probe_runtime(path)?.version)
 }
 #[derive(Deserialize)]
-struct RuntimeProbe { version: String, executable: PathBuf }
+struct RuntimeProbe {
+    version: String,
+    executable: PathBuf,
+}
 fn probe_runtime(path: &Path) -> Result<RuntimeProbe, String> {
     if !path.is_absolute() || !path.is_file() {
         return Err("Choose an existing Node executable.".into());
     }
     let result = run_process_with_timeout(
         Command::new(path)
-            .args(["-p", "JSON.stringify({version:process.version,executable:process.execPath})"])
+            .args([
+                "-p",
+                "JSON.stringify({version:process.version,executable:process.execPath})",
+            ])
             .env_remove("NODE_OPTIONS")
             .env_remove("NODE_PATH"),
         Duration::from_secs(3),
-    ).map_err(|_| "The selected file is not a usable Node executable.")?;
+    )
+    .map_err(|_| "The selected file is not a usable Node executable.")?;
     let value = serde_json::from_str::<RuntimeProbe>(result.stdout.trim());
     let value = value.map_err(|_| "The selected file is not a usable Node executable.")?;
-    if !result.success || version(&value.version).is_none() || !value.executable.is_absolute() || !value.executable.is_file() {
+    if !result.success
+        || version(&value.version).is_none()
+        || !value.executable.is_absolute()
+        || !value.executable.is_file()
+    {
         return Err("The selected file is not a usable Node executable.".into());
     }
     Ok(value)
@@ -285,7 +296,11 @@ fn managed_node(loc: &Locations) -> Result<PathBuf, String> {
     }))
 }
 fn npm_entry(root: &Path) -> PathBuf {
-    root.join(if cfg!(windows) { "node_modules/npm/bin/npm-cli.js" } else { "lib/node_modules/npm/bin/npm-cli.js" })
+    root.join(if cfg!(windows) {
+        "node_modules/npm/bin/npm-cli.js"
+    } else {
+        "lib/node_modules/npm/bin/npm-cli.js"
+    })
 }
 fn cache_status(
     loc: &Locations,
@@ -324,7 +339,9 @@ fn cache_status(
 fn cached(loc: &Locations, selected: &Option<PathBuf>) -> Option<Status> {
     let cache = CACHE.lock().ok()?;
     let c = cache.as_ref()?;
-    if c.status.source.as_deref() == Some("downloaded") && !npm_entry(&loc.data.join(stem().ok()?)).is_file() {
+    if c.status.source.as_deref() == Some("downloaded")
+        && !npm_entry(&loc.data.join(stem().ok()?)).is_file()
+    {
         return None;
     }
     if c.config != loc.config
@@ -335,8 +352,10 @@ fn cached(loc: &Locations, selected: &Option<PathBuf>) -> Option<Status> {
     }
     let metadata = fs::metadata(&c.resolved).ok()?;
     let original_metadata = fs::metadata(&c.original).ok()?;
-    (metadata.len() == c.len && metadata.modified().ok()? == c.modified
-        && original_metadata.len() == c.original_len && original_metadata.modified().ok()? == c.original_modified)
+    (metadata.len() == c.len
+        && metadata.modified().ok()? == c.modified
+        && original_metadata.len() == c.original_len
+        && original_metadata.modified().ok()? == c.original_modified)
         .then(|| c.status.clone())
 }
 fn inspect(loc: &Locations, paths: &[PathBuf]) -> Result<Status, String> {
@@ -346,18 +365,30 @@ fn inspect(loc: &Locations, paths: &[PathBuf]) -> Result<Status, String> {
     }
     let mut invalid = None;
     let selected = selection.path.clone();
-    let search = selected.iter().map(|p| (p.clone(), "custom")).chain(paths.iter().map(|p| (p.clone(), "system")));
+    let search = selected
+        .iter()
+        .map(|p| (p.clone(), "custom"))
+        .chain(paths.iter().map(|p| (p.clone(), "system")));
     for (path, source) in search {
         if let Ok(value) = probe_runtime(&path) {
             if compatible(&value.version) {
-                return cache_status(loc, &selected, &path, &value.executable, &value.version, source);
+                return cache_status(
+                    loc,
+                    &selected,
+                    &path,
+                    &value.executable,
+                    &value.version,
+                    source,
+                );
             }
             invalid.get_or_insert((path, value.version));
         }
     }
     let fallback = managed_node(loc)?;
     if let Ok(value) = probe(&fallback) {
-        if value == format!("v{}", manifest().version) && npm_entry(&loc.data.join(stem()?)).is_file() {
+        if value == format!("v{}", manifest().version)
+            && npm_entry(&loc.data.join(stem()?)).is_file()
+        {
             return cache_status(loc, &selected, &fallback, &fallback, &value, "downloaded");
         }
     }
@@ -453,9 +484,23 @@ fn install(loc: &Locations) -> Result<(), String> {
             PathBuf::from("/usr/bin/tar")
         };
         let files: &[&str] = if cfg!(windows) {
-            &["node.exe", "LICENSE", "npm", "npm.cmd", "npx", "npx.cmd", "node_modules/npm"]
+            &[
+                "node.exe",
+                "LICENSE",
+                "npm",
+                "npm.cmd",
+                "npx",
+                "npx.cmd",
+                "node_modules/npm",
+            ]
         } else {
-            &["bin/node", "LICENSE", "bin/npm", "bin/npx", "lib/node_modules/npm"]
+            &[
+                "bin/node",
+                "LICENSE",
+                "bin/npm",
+                "bin/npx",
+                "lib/node_modules/npm",
+            ]
         };
         let result = run_process_with_timeout(
             Command::new(tar)
@@ -537,12 +582,22 @@ pub(super) fn resolve(app: &AppHandle) -> Result<PathBuf, String> {
 #[cfg(test)]
 pub(super) fn test_node() -> PathBuf {
     static RUNTIME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        candidates(&home).into_iter()
-            .find_map(|p| probe_runtime(&p).ok().filter(|v| compatible(&v.version)).map(|v| v.executable))
-            .expect("Native tests require Node >=22.20.0")
-    }).clone()
+    RUNTIME
+        .get_or_init(|| {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            candidates(&home)
+                .into_iter()
+                .find_map(|p| {
+                    probe_runtime(&p)
+                        .ok()
+                        .filter(|v| compatible(&v.version))
+                        .map(|v| v.executable)
+                })
+                .expect("Native tests require Node >=22.20.0")
+        })
+        .clone()
 }
 #[tauri::command]
 pub async fn application_node_status(app: AppHandle) -> Result<Status, String> {

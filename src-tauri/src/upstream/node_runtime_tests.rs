@@ -215,18 +215,50 @@ fn official_node_download_is_verified_minimal_and_reusable() {
     assert!(!loc.data.join("download").exists());
     let root = loc.data.join(stem().unwrap());
     assert!(root.join("LICENSE").is_file());
-    let npm = root.join(if cfg!(windows) { "node_modules/npm/bin/npm-cli.js" } else { "lib/node_modules/npm/bin/npm-cli.js" });
+    let npm = root.join(if cfg!(windows) {
+        "node_modules/npm/bin/npm-cli.js"
+    } else {
+        "lib/node_modules/npm/bin/npm-cli.js"
+    });
     assert!(npm.is_file());
     let empty_config = loc.home.join("empty.npmrc");
     let global_config = loc.home.join("global.npmrc");
     fs::write(&empty_config, "").unwrap();
     fs::write(&global_config, "").unwrap();
-    let result = run_process_with_timeout(Command::new(&node).arg(&npm).arg("--version").env("HOME", &loc.home).env("USERPROFILE", &loc.home).env("NPM_CONFIG_USERCONFIG", &empty_config).env("NPM_CONFIG_GLOBALCONFIG", &global_config).env("npm_config_cache", loc.home.join("npm-cache")), Duration::from_secs(10)).unwrap();
+    let result = run_process_with_timeout(
+        Command::new(&node)
+            .arg(&npm)
+            .arg("--version")
+            .env("HOME", &loc.home)
+            .env("USERPROFILE", &loc.home)
+            .env("NPM_CONFIG_USERCONFIG", &empty_config)
+            .env("NPM_CONFIG_GLOBALCONFIG", &global_config)
+            .env("npm_config_cache", loc.home.join("npm-cache")),
+        Duration::from_secs(10),
+    )
+    .unwrap();
     assert!(result.success, "{}", result.stderr);
     assert!(result.stdout.trim().split('.').count() >= 3);
-    #[cfg(unix)] {
-        let path = std::env::join_paths([node.parent().unwrap(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
-        let npm_result = run_process_with_timeout(Command::new(root.join("bin/npm")).arg("--version").env("PATH", path).env("HOME", &loc.home).env("USERPROFILE", &loc.home).env("NPM_CONFIG_USERCONFIG", &empty_config).env("NPM_CONFIG_GLOBALCONFIG", &global_config).env("npm_config_cache", loc.home.join("npm-cache")), Duration::from_secs(10)).unwrap();
+    #[cfg(unix)]
+    {
+        let path = std::env::join_paths([
+            node.parent().unwrap(),
+            Path::new("/usr/bin"),
+            Path::new("/bin"),
+        ])
+        .unwrap();
+        let npm_result = run_process_with_timeout(
+            Command::new(root.join("bin/npm"))
+                .arg("--version")
+                .env("PATH", path)
+                .env("HOME", &loc.home)
+                .env("USERPROFILE", &loc.home)
+                .env("NPM_CONFIG_USERCONFIG", &empty_config)
+                .env("NPM_CONFIG_GLOBALCONFIG", &global_config)
+                .env("npm_config_cache", loc.home.join("npm-cache")),
+            Duration::from_secs(10),
+        )
+        .unwrap();
         assert!(npm_result.success, "{}", npm_result.stderr);
         assert_eq!(npm_result.stdout, result.stdout);
     }

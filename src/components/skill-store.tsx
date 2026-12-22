@@ -41,6 +41,8 @@ const desktopBackend: SkillStoreBackend = {
 };
 type Props = {
   zh: boolean;
+  translationEnabled?: boolean;
+  translationProvider?: 'google' | 'microsoft' | 'ai';
   initialPageSize: number;
   onPageSize: (size: number) => Promise<void>;
   disabled: boolean;
@@ -118,7 +120,7 @@ function StoreCards({ skills, metric, descriptions, loadDescription, disabled, i
   })}</div>;
 }
 
-export function SkillStore({ zh, initialPageSize, onPageSize, disabled, session, onInstall, backend = desktopBackend, embedded = false, getScrollContainer = scrollContainer, onDetailChange }: Props) {
+export function SkillStore({ zh, translationEnabled = false, translationProvider = "google", initialPageSize, onPageSize, disabled, session, onInstall, backend = desktopBackend, embedded = false, getScrollContainer = scrollContainer, onDetailChange }: Props) {
   const [loadDocument] = useState(() => session.current.documentLoader ??= createResourceLoader(session.current.documents, id => backend.document(id, false)));
   const [loadDescription] = useState(() => session.current.descriptionLoader ??= createDescriptionLoader(session.current.descriptions, async id => {
     const document = await loadDocument(id);
@@ -326,7 +328,7 @@ export function SkillStore({ zh, initialPageSize, onPageSize, disabled, session,
         <div className="flex min-w-0 flex-wrap gap-2">{detailMetadata.topics.map(topic => <Badge key={topic.url} variant="secondary" className="max-w-full" asChild><a href={topic.url} onClick={event => { event.preventDefault(); external(topic.url); }}><OverflowText text={topic.label} className="min-w-0 truncate" /></a></Badge>)}</div>
       </SkillMetadataField>}
     </SkillDetailMetadata>
-    {detail.loading || detail.content || detail.document?.html || hasDetailPanels ? <Suspense fallback={<Skeleton className="h-32 w-full" />}><SkillDocument key={detail.skill.id} content={detail.content ?? ''} html={detail.document?.html ?? undefined} preferInstallation installation={detailMetadata?.installation} overviewHtml={detailMetadata?.summaryHtml} loading={detail.loading} zh={zh} onOpenExternal={external} /></Suspense>
+    {detail.loading || detail.content || detail.document?.html || hasDetailPanels ? <Suspense fallback={<Skeleton className="h-32 w-full" />}><SkillDocument translationEnabled={translationEnabled} translationProvider={translationProvider} key={detail.skill.id} content={detail.content ?? ''} html={detail.document?.html ?? undefined} preferInstallation installation={detailMetadata?.installation} overviewHtml={detailMetadata?.summaryHtml} loading={detail.loading} zh={zh} onOpenExternal={external} /></Suspense>
       : <Empty><EmptyHeader><EmptyMedia variant="icon"><SearchIcon aria-hidden="true" /></EmptyMedia><EmptyTitle>{detail.missing ? t('官网未找到此技能', 'Skill not found on skills.sh') : detailError ? t('技能说明读取失败', 'Could not read skill details') : t('此来源暂不支持内容预览', 'Content preview is unavailable')}</EmptyTitle><EmptyDescription>{t('可打开来源查看技能说明。', 'Open the source to read the skill.')}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={() => void inspectDetail(detail.skill, detail.metric)}>{t('重试', 'Try again')}</Button><Button variant="ghost" onClick={() => void openSource(detail.skill)}>{t('打开来源', 'Open source')}<ExternalLinkIcon aria-hidden="true" /></Button></EmptyContent></Empty>}
   </SkillDetail>;
 

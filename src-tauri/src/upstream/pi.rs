@@ -121,8 +121,13 @@ pub(super) fn inspect(engine: &Engine, target: &Target) -> Result<Snapshot, Stri
     let directory = target.directory(&engine.home)?;
     let agent = agent_directory(engine)?;
     let project = (target.scope == "project").then_some(directory);
-    worker::call(engine, "pi", serde_json::json!([engine.home, agent, project, true]), None)
-        .map_err(|error| format!("Cannot inspect Pi skill settings. {error}"))
+    worker::call(
+        engine,
+        "pi",
+        serde_json::json!([engine.home, agent, project, true]),
+        None,
+    )
+    .map_err(|error| format!("Cannot inspect Pi skill settings. {error}"))
 }
 
 fn settings(path: &Path) -> Result<serde_json::Value, String> {

@@ -705,14 +705,19 @@ fn inspect_mode(
     let cwd = target.directory(&engine.home)?;
     let version = capabilities::version(engine, &binary, &cwd)?;
     let home = engine.env_home("CODEX_HOME", ".codex");
-    let (config, mut skills, mut warnings) = rpc::with_read_session(engine, &binary, &cwd, |session| {
-        if session.codex_home.as_ref().is_some_and(|actual| identity(actual) != identity(&home)) {
-            return Err("Codex returned a different configuration directory.".into());
-        }
-        let config = read_config(session, &cwd)?;
-        let (skills, warnings) = list_skills(session, &cwd)?;
-        Ok((config, skills, warnings))
-    })?;
+    let (config, mut skills, mut warnings) =
+        rpc::with_read_session(engine, &binary, &cwd, |session| {
+            if session
+                .codex_home
+                .as_ref()
+                .is_some_and(|actual| identity(actual) != identity(&home))
+            {
+                return Err("Codex returned a different configuration directory.".into());
+            }
+            let config = read_config(session, &cwd)?;
+            let (skills, warnings) = list_skills(session, &cwd)?;
+            Ok((config, skills, warnings))
+        })?;
     let layer = user_layer(&config)?;
     let revision = layer["version"]
         .as_str()
@@ -788,11 +793,14 @@ fn inspect_mode(
                 .map(|p| p.to_string_lossy().into_owned())
         })
         .collect();
-    let metadata_paths: Vec<String> = skills.iter()
+    let metadata_paths: Vec<String> = skills
+        .iter()
         .filter_map(|skill| Path::new(&skill.state.document_path).parent())
         .map(|path| path.to_string_lossy().into_owned())
         .chain(missing_documents)
-        .collect::<BTreeSet<_>>().into_iter().collect();
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let metadata = if metadata_paths.is_empty() {
         None
     } else {
@@ -898,9 +906,13 @@ fn inspect_mode(
         }
     }
     for skill in &mut skills {
-        skill.state.allow_implicit_invocation = metadata.as_ref()
-            .and_then(|items| Path::new(&skill.state.document_path).parent()
-                .and_then(|path| items.get(&path.to_string_lossy().into_owned())))
+        skill.state.allow_implicit_invocation = metadata
+            .as_ref()
+            .and_then(|items| {
+                Path::new(&skill.state.document_path)
+                    .parent()
+                    .and_then(|path| items.get(&path.to_string_lossy().into_owned()))
+            })
             .and_then(|item| item.allow_implicit_invocation);
         if let Some(plugin) = plugins
             .iter()
@@ -1161,7 +1173,10 @@ fn toggle(engine: &Engine, request: ToggleRequest) -> Result<Snapshot, String> {
         // ordinary skills select their document path. Inventory ownership is
         // distinct from the original runtime's skill configuration authority.
         for path in &documents {
-            let skill = observed.skills.iter().find(|skill| skill.state.document_path == *path)
+            let skill = observed
+                .skills
+                .iter()
+                .find(|skill| skill.state.document_path == *path)
                 .ok_or("Selected skill is no longer available.")?;
             let params = if skill.name.contains(':') && observed.capabilities.name_rules {
                 json!({"name":skill.name,"enabled":request.enabled})
@@ -1171,9 +1186,11 @@ fn toggle(engine: &Engine, request: ToggleRequest) -> Result<Snapshot, String> {
             session.call("skills/config/write", params)?;
         }
         let after = inspect(engine, &request.target)?;
-        if documents.iter().any(|path| !after.skills.iter().any(|skill| {
-            skill.state.document_path == *path && skill.state.enabled == Some(request.enabled)
-        })) {
+        if documents.iter().any(|path| {
+            !after.skills.iter().any(|skill| {
+                skill.state.document_path == *path && skill.state.enabled == Some(request.enabled)
+            })
+        }) {
             return Err("A selected skill did not reach the requested setting.".into());
         }
         return Ok(after);
@@ -1517,7 +1534,6 @@ pub(super) fn read_document(root: &Path) -> Result<SkillDocumentInfo, String> {
         version: None,
     })
 }
-
 
 pub(crate) fn cleanup_read_sessions() {
     rpc::cleanup();

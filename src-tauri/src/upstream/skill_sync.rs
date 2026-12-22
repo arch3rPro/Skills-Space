@@ -87,7 +87,9 @@ fn read(engine: &Engine) -> Result<Relations, String> {
     // Older versions left verified direct links pending. Reconcile in memory
     // on read; the next explicit mutation persists this without writing on scan.
     for r in &mut data.records {
-        if !r.copy && r.pending.as_ref() == Some(&r.baseline) && r.work.is_none()
+        if !r.copy
+            && r.pending.as_ref() == Some(&r.baseline)
+            && r.work.is_none()
             && verified_link(engine, r)
             && fingerprint(Path::new(&r.source)).as_ref().ok() == Some(&r.baseline)
         {
@@ -117,14 +119,28 @@ fn save(engine: &Engine, data: &Relations) -> Result<(), String> {
 // A copied, same-scope relation can become a link to its existing source.
 // Never reparent a relation, or take over a pending write or single-file sync.
 pub(super) fn reviewed_copy(
-    engine: &Engine, target: &Target, name: &str, source: &Path, path: &Path,
+    engine: &Engine,
+    target: &Target,
+    name: &str,
+    source: &Path,
+    path: &Path,
 ) -> Option<String> {
     let data = read(engine).ok()?;
-    let mut matches = data.records.iter().filter(|r| Path::new(&r.destination) == path);
+    let mut matches = data
+        .records
+        .iter()
+        .filter(|r| Path::new(&r.destination) == path);
     let r = matches.next()?;
-    if matches.next().is_some() || !r.copy || r.single_file || r.eve_slot.is_some()
-        || r.pending.is_some() || r.work.is_some() || r.name != name
-        || &r.target != target || &r.source_target != target || Path::new(&r.source) != source
+    if matches.next().is_some()
+        || !r.copy
+        || r.single_file
+        || r.eve_slot.is_some()
+        || r.pending.is_some()
+        || r.work.is_some()
+        || r.name != name
+        || &r.target != target
+        || &r.source_target != target
+        || Path::new(&r.source) != source
         || destination(engine, r).ok()? != path
         || lock_identity(engine, target, name).ok()? != r.lock_identity
     {
@@ -135,19 +151,21 @@ pub(super) fn reviewed_copy(
 
 // Commit the mode change only after all links and backups have been verified.
 // A failed save lets the caller restore all original directories.
-pub(super) fn commit_links(
-    engine: &Engine, links: &[(&str, &str)],
-) -> Result<(), String> {
+pub(super) fn commit_links(engine: &Engine, links: &[(&str, &str)]) -> Result<(), String> {
     if links.is_empty() {
         return Ok(());
     }
     let _guard = record_lock(engine)?;
     let mut data = read(engine)?;
     for &(path, expected) in links {
-        let r = data.records.iter_mut().find(|r| r.destination == path)
+        let r = data
+            .records
+            .iter_mut()
+            .find(|r| r.destination == path)
             .ok_or("Sync record missing.")?;
         let revision = document_diff::revision(&serde_json::to_vec(r).map_err(|e| e.to_string())?);
-        if revision != expected || !owned_link(r, Path::new(path))
+        if revision != expected
+            || !owned_link(r, Path::new(path))
             || lock_identity(engine, &r.target, &r.name)? != r.lock_identity
         {
             return Err("Sync record changed.".into());
@@ -207,7 +225,12 @@ fn fingerprint_files(path: &Path, ignore_cache: bool) -> Result<String, String> 
         }
         Ok(())
     }
-    fn visit(hash: &mut Sha256, root: &Path, path: &Path, ignore_cache: bool) -> Result<(), String> {
+    fn visit(
+        hash: &mut Sha256,
+        root: &Path,
+        path: &Path,
+        ignore_cache: bool,
+    ) -> Result<(), String> {
         let mut entries = fs::read_dir(path)
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
@@ -219,8 +242,11 @@ fn fingerprint_files(path: &Path, ignore_cache: bool) -> Result<String, String> 
                 continue;
             }
             let kind = entry.file_type().map_err(|e| e.to_string())?;
-            if ignore_cache && (kind.is_dir() || kind.is_file())
-                && name.to_str().is_some_and(|name| update_safety::ignored(name, kind.is_dir()))
+            if ignore_cache
+                && (kind.is_dir() || kind.is_file())
+                && name
+                    .to_str()
+                    .is_some_and(|name| update_safety::ignored(name, kind.is_dir()))
             {
                 continue;
             }
@@ -373,7 +399,8 @@ fn owned_link(r: &Relation, p: &Path) -> bool {
         && restoration::link_destination(&link) == Some(PathBuf::from(&r.source))
 }
 fn verified_link(engine: &Engine, r: &Relation) -> bool {
-    !r.copy && r.work.is_none()
+    !r.copy
+        && r.work.is_none()
         && destination(engine, r).is_ok_and(|p| owned_link(r, &p))
         && lock_identity(engine, &r.target, &r.name).as_ref().ok() == Some(&r.lock_identity)
 }
@@ -1049,11 +1076,19 @@ pub(super) fn augment(engine: &Engine, target: &Target, inventory: &mut Inventor
         // A plugin's qualified sync name can differ from the local SKILL.md name.
         // Keep the original plugin as owner and expose only the verified alias.
         if !r.copy && !r.single_file && owned_link(r, &p) {
-            if let Some(state) = inventory.skills.iter_mut()
+            if let Some(state) = inventory
+                .skills
+                .iter_mut()
                 .filter_map(|s| s.codex_state.as_mut())
-                .find(|s| s.plugin_id.is_some() && Path::new(&r.source).join("SKILL.md") == Path::new(&s.document_path))
+                .find(|s| {
+                    s.plugin_id.is_some()
+                        && Path::new(&r.source).join("SKILL.md") == Path::new(&s.document_path)
+                })
             {
-                if r.work.is_none() && lock_identity(engine, target, &r.name).as_ref().ok() == Some(&r.lock_identity) {
+                if r.work.is_none()
+                    && lock_identity(engine, target, &r.name).as_ref().ok()
+                        == Some(&r.lock_identity)
+                {
                     state.sync_links.push(link_plan(r));
                 }
                 continue;
@@ -1103,11 +1138,19 @@ pub(super) fn augment(engine: &Engine, target: &Target, inventory: &mut Inventor
 }
 // A sync relation has no historical files. Only use the source while it
 // still represents the recorded copy, and never offer file restoration.
-pub(super) fn comparison_source(engine: &Engine, target: &Target, skill: &Skill) -> Result<Vec<u8>, String> {
+pub(super) fn comparison_source(
+    engine: &Engine,
+    target: &Target,
+    skill: &Skill,
+) -> Result<Vec<u8>, String> {
     let data = read(engine)?;
-    let relation = data.records.iter().find(|r| {
-        r.copy && &r.target == target && r.name == skill.name && r.destination == skill.path
-    }).ok_or("This skill has no recorded source for comparison.")?;
+    let relation = data
+        .records
+        .iter()
+        .find(|r| {
+            r.copy && &r.target == target && r.name == skill.name && r.destination == skill.path
+        })
+        .ok_or("This skill has no recorded source for comparison.")?;
     destination(engine, relation)?;
     let bytes = relation_signature(engine, relation)?;
     if document_diff::revision(&bytes) != relation.baseline {
@@ -1263,9 +1306,13 @@ pub(super) fn unlink(engine: &Engine, op: &Operation) -> Result<OperationResult,
         return Err("Review one sync link.".into());
     };
     let Some(index) = data.records.iter().position(|r| {
-        !r.copy && !r.single_file && r.target == op.target
-            && op.skills == [r.name.as_str()] && op.agents == r.agents
-            && link_plan(r) == *plan && verified_link(engine, r)
+        !r.copy
+            && !r.single_file
+            && r.target == op.target
+            && op.skills == [r.name.as_str()]
+            && op.agents == r.agents
+            && link_plan(r) == *plan
+            && verified_link(engine, r)
     }) else {
         return Err("Sync link changed. Refresh the skill list.".into());
     };
@@ -1398,14 +1445,29 @@ pub(super) fn removal_plan(
 // all Agents when none are detected). Only batch when this is the same set
 // of physical targets for every skill. Eve needs its recorded subagents.
 pub(super) fn automatic_targets_match(inventory: &Inventory, names: &[String]) -> bool {
-    let detected: Vec<_> = inventory.agents.iter()
+    let detected: Vec<_> = inventory
+        .agents
+        .iter()
         .filter(|agent| agent.detected && agent.id != dsh::ID)
         .collect();
-    !detected.is_empty() && detected.iter().all(|agent| agent.shared_directory)
+    !detected.is_empty()
+        && detected.iter().all(|agent| agent.shared_directory)
         && names.iter().all(|name| {
-            let mut entries = inventory.skills.iter().filter(|s| &s.name == name && s.cli_managed).peekable();
-            entries.peek().is_some() && entries.all(|s| s.shared && s.cli_agents.iter().all(|id|
-                inventory.agents.iter().any(|a| &a.id == id && a.shared_directory)))
+            let mut entries = inventory
+                .skills
+                .iter()
+                .filter(|s| &s.name == name && s.cli_managed)
+                .peekable();
+            entries.peek().is_some()
+                && entries.all(|s| {
+                    s.shared
+                        && s.cli_agents.iter().all(|id| {
+                            inventory
+                                .agents
+                                .iter()
+                                .any(|a| &a.id == id && a.shared_directory)
+                        })
+                })
         })
 }
 
@@ -1418,17 +1480,29 @@ pub(super) fn update_args(
 ) -> Result<Vec<String>, String> {
     let relations = read(engine).map(|data| data.records).unwrap_or_default();
     let name = &op.skills[0];
-    let originals: Vec<_> = inventory.skills.iter()
-        .filter(|s| s.name == *name && s.cli_managed && s.source_type.as_deref() != Some("local-sync"))
+    let originals: Vec<_> = inventory
+        .skills
+        .iter()
+        .filter(|s| {
+            s.name == *name && s.cli_managed && s.source_type.as_deref() != Some("local-sync")
+        })
         .collect();
-    let source = originals.iter().find_map(|skill| skill.install_source.clone())
+    let source = originals
+        .iter()
+        .find_map(|skill| skill.install_source.clone())
         .ok_or("Original update source is missing.")?;
     // A retained copy-mode lock must not turn linked consumers back into copies.
     // Only the physical shared folder is an update target for these associations.
-    let canonical = op.target.directory(&engine.home)?.join(".agents/skills")
+    let canonical = op
+        .target
+        .directory(&engine.home)?
+        .join(".agents/skills")
         .join(restoration::folder_name(name));
-    let shared = canonical.symlink_metadata().is_ok_and(|m| m.is_dir() && !m.is_symlink())
-        .then(|| dunce::canonicalize(&canonical).ok()).flatten();
+    let shared = canonical
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_dir() && !m.is_symlink())
+        .then(|| dunce::canonicalize(&canonical).ok())
+        .flatten();
     let mut agents: Vec<_> = originals
         .iter()
         .flat_map(|s| {
@@ -1441,7 +1515,12 @@ pub(super) fn update_args(
                 .any(|r| r.target == op.target && r.name == *name && r.agents.contains(id))
         })
         .map(|(id, physical)| {
-            if physical || inventory.agents.iter().any(|a| &a.id == id && a.shared_directory) {
+            if physical
+                || inventory
+                    .agents
+                    .iter()
+                    .any(|a| &a.id == id && a.shared_directory)
+            {
                 "universal".to_owned()
             } else {
                 id.clone()
@@ -1763,7 +1842,11 @@ mod tests {
         save(&e, &data).unwrap();
         assert!(read(&e).unwrap().records[0].pending.is_none());
         let mut inventory = e.inventory(&global()).unwrap();
-        let skill = inventory.skills.iter_mut().find(|s| s.path == o.path).unwrap();
+        let skill = inventory
+            .skills
+            .iter_mut()
+            .find(|s| s.path == o.path)
+            .unwrap();
         skill.name = "other-display-name".into();
         skill.codex_state = Some(serde_json::from_value(serde_json::json!({
             "documentPath":source.join("SKILL.md"), "installationPath":source, "origin":"plugin",
@@ -1771,7 +1854,15 @@ mod tests {
             "needsConfirmation":false, "lifecycleOwner":"codex-plugin"
         })).unwrap());
         augment(&e, &global(), &mut inventory);
-        let links = &inventory.skills.iter().find(|s| s.path == o.path).unwrap().codex_state.as_ref().unwrap().sync_links;
+        let links = &inventory
+            .skills
+            .iter()
+            .find(|s| s.path == o.path)
+            .unwrap()
+            .codex_state
+            .as_ref()
+            .unwrap()
+            .sync_links;
         assert_eq!(links.len(), 1);
         op.action = "remove".into();
         op.skills = vec![o.name.clone()];
@@ -1834,7 +1925,8 @@ mod tests {
         assert_eq!(status(&e, &global(), &o.name).unwrap().local_state, "clean");
         fs::write(claude.join("references/one.txt"), "local edit").unwrap();
         let revision = document_diff::revision(&tree_signature(&claude).unwrap());
-        let diff = document_diff::compare(&e, &global(), claude.to_str().unwrap(), &revision).unwrap();
+        let diff =
+            document_diff::compare(&e, &global(), claude.to_str().unwrap(), &revision).unwrap();
         assert_eq!(diff.files.len(), 1);
         assert_eq!(diff.files[0].path, "references/one.txt");
         fs::remove_file(claude.join(".DS_Store")).unwrap();

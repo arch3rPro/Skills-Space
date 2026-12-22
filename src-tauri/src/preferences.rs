@@ -1,3 +1,4 @@
+use crate::translation::TranslationPreferences;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use tauri::{AppHandle, Manager, Theme};
@@ -81,8 +82,12 @@ pub struct Preferences {
     pub agent_order: Vec<String>,
     #[serde(default)]
     pub dsh_contexts: std::collections::BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    pub translation: TranslationPreferences,
 }
-fn default_store_page_size() -> usize { 12 }
+fn default_store_page_size() -> usize {
+    12
+}
 fn default_color_theme() -> String {
     "codex".into()
 }
@@ -128,16 +133,24 @@ impl Default for Preferences {
             visible_agents: vec![],
             agent_order: vec![],
             dsh_contexts: Default::default(),
+            translation: TranslationPreferences::default(),
         }
     }
 }
 fn valid_workshop_directory(path: &str) -> bool {
-    !path.contains('\0') && (std::path::Path::new(path).is_absolute() || path.starts_with("~/") && path.len() > 2)
+    !path.contains('\0')
+        && (std::path::Path::new(path).is_absolute() || path.starts_with("~/") && path.len() > 2)
 }
-pub(crate) fn workshop_path(path: Option<&str>, home: &std::path::Path) -> Result<std::path::PathBuf, String> {
+pub(crate) fn workshop_path(
+    path: Option<&str>,
+    home: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
     match path {
         None => Ok(home.join(".skills-space").join("workshop")),
-        Some(path) if valid_workshop_directory(path) => Ok(path.strip_prefix("~/").map(|part| home.join(part)).unwrap_or_else(|| path.into())),
+        Some(path) if valid_workshop_directory(path) => Ok(path
+            .strip_prefix("~/")
+            .map(|part| home.join(part))
+            .unwrap_or_else(|| path.into())),
         _ => Err("Workshop directory must be an absolute path or a ~/ path.".into()),
     }
 }
@@ -225,12 +238,22 @@ pub fn upstream_save_preferences(
     }) {
         return Err("Duplicate project paths.".into());
     }
-    if preferences.workshop_directory.as_deref().is_some_and(|path| !valid_workshop_directory(path)) {
+    if preferences
+        .workshop_directory
+        .as_deref()
+        .is_some_and(|path| !valid_workshop_directory(path))
+    {
         return Err("Workshop directory must be an absolute path or a ~/ path.".into());
     }
     let previous = read(&app)?;
-    for path in previous.workshop_history_paths.into_iter().chain(previous.workshop_directory.filter(|path| Some(path) != preferences.workshop_directory.as_ref())) {
-        if !preferences.workshop_history_paths.contains(&path) { preferences.workshop_history_paths.push(path); }
+    for path in previous.workshop_history_paths.into_iter().chain(
+        previous
+            .workshop_directory
+            .filter(|path| Some(path) != preferences.workshop_directory.as_ref()),
+    ) {
+        if !preferences.workshop_history_paths.contains(&path) {
+            preferences.workshop_history_paths.push(path);
+        }
     }
     let directory = app.path().app_config_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
@@ -250,10 +273,29 @@ mod tests {
     use super::*;
     #[test]
     fn store_page_sizes_round_trip_without_losing_other_fields() {
-        let old = Preferences {theme:"dark".into(), hidden_agents:vec!["codex".into()], projects:vec![Project{path:"/tmp/project".into(),name:"project".into(),icon:"folder".into()}], ..Preferences::default()};
-        for size in [12,24,48] {
-            let prefs=Preferences{store_page_size:size,..old.clone()};let bytes=serde_json::to_vec_pretty(&prefs).unwrap();let json:serde_json::Value=serde_json::from_slice(&bytes).unwrap();assert_eq!(json["storePageSize"],size);
-            let restored:Preferences=serde_json::from_slice(&bytes).unwrap();assert_eq!(restored.store_page_size,size);assert_eq!(restored.projects,old.projects);assert_eq!(restored.hidden_agents,old.hidden_agents);assert_eq!(restored.theme,old.theme);
+        let old = Preferences {
+            theme: "dark".into(),
+            hidden_agents: vec!["codex".into()],
+            projects: vec![Project {
+                path: "/tmp/project".into(),
+                name: "project".into(),
+                icon: "folder".into(),
+            }],
+            ..Preferences::default()
+        };
+        for size in [12, 24, 48] {
+            let prefs = Preferences {
+                store_page_size: size,
+                ..old.clone()
+            };
+            let bytes = serde_json::to_vec_pretty(&prefs).unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(json["storePageSize"], size);
+            let restored: Preferences = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(restored.store_page_size, size);
+            assert_eq!(restored.projects, old.projects);
+            assert_eq!(restored.hidden_agents, old.hidden_agents);
+            assert_eq!(restored.theme, old.theme);
         }
     }
 
@@ -275,11 +317,15 @@ mod tests {
         assert!(p.collapsed_sections.is_empty());
         assert_eq!(p.hidden_agents, vec!["codex"]);
         assert!(valid_appearance(&p));
-        assert_eq!(p.language, "en");assert_eq!(p.install_mode, InstallMode::Symlink);
-        assert_eq!(p.store_page_size, 12);assert!(p.agent_order.is_empty() && p.dsh_contexts.is_empty());
+        assert_eq!(p.language, "en");
+        assert_eq!(p.install_mode, InstallMode::Symlink);
+        assert_eq!(p.store_page_size, 12);
+        assert!(p.agent_order.is_empty() && p.dsh_contexts.is_empty());
         assert_eq!(p.visible_agents, vec!["pi"]);
-        assert!(serde_json::to_value(&p).unwrap().get("hideUnmanageableCodexPlugins").is_none());
-
+        assert!(serde_json::to_value(&p)
+            .unwrap()
+            .get("hideUnmanageableCodexPlugins")
+            .is_none());
     }
     #[test]
     fn nine_palettes_and_font_settings_round_trip() {
@@ -334,7 +380,12 @@ mod order_tests {
     use super::*;
     #[test]
     fn agent_order_round_trips_with_visible_agents() {
-        let ordered = Preferences {agent_order:vec!["pi".into(),"codex".into(),"eve".into()], visible_agents:vec!["pi".into()], theme:"dark".into(), ..Preferences::default()};
+        let ordered = Preferences {
+            agent_order: vec!["pi".into(), "codex".into(), "eve".into()],
+            visible_agents: vec!["pi".into()],
+            theme: "dark".into(),
+            ..Preferences::default()
+        };
         let saved = serde_json::to_vec(&ordered).unwrap();
         let restored: Preferences = serde_json::from_slice(&saved).unwrap();
         assert_eq!(restored.agent_order, ordered.agent_order);
@@ -388,7 +439,11 @@ mod install_mode_tests {
     }
     #[test]
     fn dsh_management_contexts_preserve_scope_isolation() {
-        let mut saved = Preferences {theme:"dark".into(), language:"zh-CN".into(), ..Preferences::default()};
+        let mut saved = Preferences {
+            theme: "dark".into(),
+            language: "zh-CN".into(),
+            ..Preferences::default()
+        };
         saved.dsh_contexts.insert(
             "settings".into(),
             Some("desktop:profile-web:preset-alpha".into()),

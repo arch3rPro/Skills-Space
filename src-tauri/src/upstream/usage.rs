@@ -946,10 +946,24 @@ mod tests {
             .unwrap();
             let path = root(&cache, &plan.id).unwrap();
             let request: Request = read(&path.join("request.json")).unwrap();
-            assert!(request.args.windows(2).any(|args|args[0] == "--agent" && args[1] == agent));
-            let command = if agent == "claude-code" { "claude" } else { agent };
-            assert_eq!(Path::new(request.agent_command.as_deref().unwrap()).file_name().and_then(|name|name.to_str()), Some(command));
-            if agent != "codex" { continue; }
+            assert!(request
+                .args
+                .windows(2)
+                .any(|args| args[0] == "--agent" && args[1] == agent));
+            let command = if agent == "claude-code" {
+                "claude"
+            } else {
+                agent
+            };
+            assert_eq!(
+                Path::new(request.agent_command.as_deref().unwrap())
+                    .file_name()
+                    .and_then(|name| name.to_str()),
+                Some(command)
+            );
+            if agent != "codex" {
+                continue;
+            }
 
             let mut child = Command::new("/usr/bin/script")
                 .args(["-q", "/dev/null"])

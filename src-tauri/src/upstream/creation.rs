@@ -240,7 +240,10 @@ pub fn upstream_open_created(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::upstream::{tests::{engine, global}, TemporaryDirectory};
+    use crate::upstream::{
+        tests::{engine, global},
+        TemporaryDirectory,
+    };
     #[test]
     fn real_init_creates_previewable_template_without_installing_or_overwriting() {
         for named in [false, true] {

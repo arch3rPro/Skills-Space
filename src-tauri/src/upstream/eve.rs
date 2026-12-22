@@ -618,8 +618,17 @@ mod tests {
         commit();
         let updated = check_updates(&e, &t).unwrap();
         assert_eq!(updated[0].status, "available");
-        let selected = e.inventory(&t).unwrap().skills.into_iter().map(|s| s.path).collect();
-        op.update_selection = Some(crate::upstream::tests::reviewed_update(&updated[0], selected));
+        let selected = e
+            .inventory(&t)
+            .unwrap()
+            .skills
+            .into_iter()
+            .map(|s| s.path)
+            .collect();
+        op.update_selection = Some(crate::upstream::tests::reviewed_update(
+            &updated[0],
+            selected,
+        ));
         op.action = "update".into();
         op.agents.clear();
         op.eve_subagents.clear();

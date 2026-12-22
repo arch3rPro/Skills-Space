@@ -374,7 +374,9 @@ fn creation_review(
         .as_array()
         .and_then(|roots| {
             roots.iter().find(|root| {
-                root["path"].as_str().is_some_and(|path| Path::new(path) == Path::new(&directory))
+                root["path"]
+                    .as_str()
+                    .is_some_and(|path| Path::new(path) == Path::new(&directory))
                     && root["inScope"] == true
                     && root["canCreate"] == true
                     && matches!(
@@ -594,7 +596,8 @@ mod tests {
             "target":global(),"key":before["configurations"][0]["key"],
             "revision":before["revision"],"customSkillDirs":[home.join("extra")],
             "includeDefaultRoots":false,"directoryOnly":true
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(request.watch.is_none());
         let saved = configuration_save(&e, request).unwrap();
         assert_eq!(saved["configurations"][0]["watch"], false);
@@ -610,8 +613,13 @@ mod tests {
         assert!(raw.contains("secret: keep"));
         let restarted = inspect(&engine(&home), &global()).unwrap();
         assert_eq!(restarted["configurations"][0]["watch"], false);
-        assert!(restarted["configurations"][0]["hasOverride"].as_bool().unwrap());
-        assert_eq!(restarted["configurations"][0]["canRestoreDirectories"], false);
+        assert!(restarted["configurations"][0]["hasOverride"]
+            .as_bool()
+            .unwrap());
+        assert_eq!(
+            restarted["configurations"][0]["canRestoreDirectories"],
+            false
+        );
     }
     #[test]
     #[ignore = "requires SKILLS_SPACE_DSH_TEST_INSTALL pointing to an original DSH package"]
@@ -844,19 +852,35 @@ mod tests {
         let primary_before = fs::read(&primary).unwrap();
         let before = inspect(&e, &global()).unwrap();
         let key = before["contextKey"].as_str().unwrap();
-        let selected = before["configurations"].as_array().unwrap().iter().find(|row| row["key"] == key).unwrap();
+        let selected = before["configurations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == key)
+            .unwrap();
         assert_eq!(selected["entryId"], "primary");
-        let row = before["skills"].as_array().unwrap().iter().find(|row| row["file"] == secondary.to_string_lossy().as_ref()).unwrap();
+        let row = before["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["file"] == secondary.to_string_lossy().as_ref())
+            .unwrap();
         assert_eq!(row["modelInvocable"], true);
         assert_eq!(row["userInvocable"], true);
         let secondary_before = fs::read(&secondary).unwrap();
         let after = inspect_context(&e, &global(), Some(key)).unwrap();
-        assert!(after["skills"].as_array().unwrap().iter().any(|row| row["file"] == secondary.to_string_lossy().as_ref()));
+        assert!(after["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["file"] == secondary.to_string_lossy().as_ref()));
         assert_eq!(fs::read(&secondary).unwrap(), secondary_before);
         assert_eq!(after["contextKey"], key);
         assert_eq!(fs::read(&primary).unwrap(), primary_before);
         assert_eq!(fs::read_to_string(&patch).unwrap(), body);
-        assert!(fs::read_to_string(&secondary).unwrap().ends_with("---\r\nBody\r\n"));
+        assert!(fs::read_to_string(&secondary)
+            .unwrap()
+            .ends_with("---\r\nBody\r\n"));
     }
 
     #[test]

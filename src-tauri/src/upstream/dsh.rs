@@ -1,9 +1,9 @@
 //! DSH inventory and bounded native extensions. CLI lifecycle uses the original universal target.
 mod native;
 mod policy;
-pub use policy::*;
 use super::*;
 pub use native::*;
+pub use policy::*;
 
 pub(super) const ID: &str = "deepseek-harness";
 
@@ -54,7 +54,9 @@ fn helper_command(engine: &Engine, directory: &Path) -> Command {
             let executable = bundle.join("Contents/MacOS/DeepSeek Harness");
             if detection::executable(&executable)
                 && (bundle.join("Contents/Resources/app.asar").is_file()
-                    || bundle.join("Contents/Resources/app/dsh/package.json").is_file())
+                    || bundle
+                        .join("Contents/Resources/app/dsh/package.json")
+                        .is_file())
             {
                 let mut command = engine.command(&executable, directory);
                 command
@@ -89,10 +91,15 @@ pub struct SkillState {
     pub document_revision: String,
 }
 
-pub(super) fn agent(engine: &Engine, target: &Target, detection: &detection::Detection<'_>) -> Result<Agent, String> {
+pub(super) fn agent(
+    engine: &Engine,
+    target: &Target,
+    detection: &detection::Detection<'_>,
+) -> Result<Agent, String> {
     let path = target.directory(&engine.home)?.join(".agents/skills");
     let configured = harness_home(engine).is_dir();
-    let (installation_status, installation_evidence) = detection.inspect(ID, "DeepSeek Harness", configured);
+    let (installation_status, installation_evidence) =
+        detection.inspect(ID, "DeepSeek Harness", configured);
     Ok(Agent {
         id: ID.into(),
         name: "DeepSeek Harness".into(),
@@ -122,10 +129,13 @@ pub(super) fn inspect_context(
     if engine.isolated {
         options["runtimeVersion"] = "0.2.0-rc.2".into();
     }
-    worker::call(engine, "dsh", serde_json::json!([
-        engine.home, harness_home(engine), project, options
-    ]), Some(helper_command(engine, &engine.home)))
-        .map_err(|_| "DSH skill inspection failed. No configuration was changed.".into())
+    worker::call(
+        engine,
+        "dsh",
+        serde_json::json!([engine.home, harness_home(engine), project, options]),
+        Some(helper_command(engine, &engine.home)),
+    )
+    .map_err(|_| "DSH skill inspection failed. No configuration was changed.".into())
 }
 
 pub(super) fn validate_target(engine: &Engine, operation: &Operation) -> Result<(), String> {
@@ -277,17 +287,26 @@ pub(super) fn read_discovered_document(
     if !snapshot["contextIssue"].is_null() {
         return Err("DSH configuration changed. Refresh first.".into());
     }
-    let row = snapshot["skills"].as_array().and_then(|rows| rows.iter().find(|row| {
-        row["path"].as_str() == Some(path) && row["reason"].is_null()
-    })).ok_or("Skill is no longer in DSH discovery. Refresh first.")?;
+    let row = snapshot["skills"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["path"].as_str() == Some(path) && row["reason"].is_null())
+        })
+        .ok_or("Skill is no longer in DSH discovery. Refresh first.")?;
     let document = row["file"].as_str().ok_or("Invalid DSH skill file.")?;
-    if fs::metadata(document).map_err(|error| error.to_string())?.len() > 256 * 1024 {
+    if fs::metadata(document)
+        .map_err(|error| error.to_string())?
+        .len()
+        > 256 * 1024
+    {
         return Err("Skill document exceeds preview limits.".into());
     }
     Ok(SkillDocumentInfo {
         plugin_version: None,
         source_directory: None,
-        revision: tree_signature(Path::new(path)).map(|signature| document_diff::revision(&signature)),
+        revision: tree_signature(Path::new(path))
+            .map(|signature| document_diff::revision(&signature)),
         local_state: None,
         content: fs::read_to_string(document).map_err(|error| error.to_string())?,
         version: row["version"].as_str().map(str::to_owned),
@@ -345,15 +364,18 @@ pub async fn upstream_dsh_open_configuration(
                 .and_then(|file| file["path"].as_str())
         } else {
             snapshot["configurations"]
-            .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["key"].as_str() == key.as_deref()))
-            .and_then(|row| {
-                if profile_document == Some(true) {
-                    row["path"].as_str()
-                } else {
-                    row["openPath"].as_str().or_else(|| row["path"].as_str())
-                }
-            })
+                .as_array()
+                .and_then(|rows| {
+                    rows.iter()
+                        .find(|row| row["key"].as_str() == key.as_deref())
+                })
+                .and_then(|row| {
+                    if profile_document == Some(true) {
+                        row["path"].as_str()
+                    } else {
+                        row["openPath"].as_str().or_else(|| row["path"].as_str())
+                    }
+                })
         }
         .ok_or("DSH configuration changed. Refresh first.")?;
         app.opener()
@@ -374,7 +396,11 @@ mod discovered_document_tests {
         let skill = temp.0.join("home-skills/inherited");
         fs::create_dir_all(&skill).unwrap();
         let document = skill.join("SKILL.md");
-        fs::write(&document, "---\nname: inherited\ndescription: Fixture\n---\nInherited body\n").unwrap();
+        fs::write(
+            &document,
+            "---\nname: inherited\ndescription: Fixture\n---\nInherited body\n",
+        )
+        .unwrap();
         let path = skill.to_str().unwrap();
         let snapshot = serde_json::json!({"contextIssue":null,"skills":[{"path":path,"file":document,"reason":null,"inScope":false,"canSetInvocation":false,"canTrash":false}]});
         let read = read_discovered_document(&snapshot, path).unwrap();
@@ -401,25 +427,45 @@ mod discovered_document_tests {
         let path = temp.0.to_str().unwrap();
         let snapshot = serde_json::json!({"contextIssue":null,"skills":[{"path":path,"file":document,"reason":null}]});
         fs::write(&document, vec![b'x'; 256 * 1024]).unwrap();
-        assert_eq!(read_discovered_document(&snapshot, path).unwrap().content.len(), 256 * 1024);
+        assert_eq!(
+            read_discovered_document(&snapshot, path)
+                .unwrap()
+                .content
+                .len(),
+            256 * 1024
+        );
         fs::write(&document, vec![b'x'; 256 * 1024 + 1]).unwrap();
-        assert!(read_discovered_document(&snapshot, path).err().unwrap().contains("preview limits"));
+        assert!(read_discovered_document(&snapshot, path)
+            .err()
+            .unwrap()
+            .contains("preview limits"));
         fs::write(&document, [0xff, 0xfe]).unwrap();
         assert!(read_discovered_document(&snapshot, path).is_err());
     }
 
     #[test]
-    fn dsh_discovered_document_returns_declared_skill_version_without_plugin_version_or_file_writes() {
-        let temp=TemporaryDirectory::new().unwrap();let document=temp.0.join("SKILL.md");
+    fn dsh_discovered_document_returns_declared_skill_version_without_plugin_version_or_file_writes(
+    ) {
+        let temp = TemporaryDirectory::new().unwrap();
+        let document = temp.0.join("SKILL.md");
         let raw="---\nname: versioned\ndescription: Fixture\nmetadata:\n  version: 1.0\n---\nOriginal body\n";
-        fs::write(&document,raw).unwrap();let path=temp.0.to_str().unwrap();
-        let mut snapshot=serde_json::json!({"contextIssue":null,"skills":[{"path":path,"file":document,"reason":null,"version":"1.0","inScope":false}]});
-        let read=read_discovered_document(&snapshot,path).unwrap();
-        assert_eq!(read.version.as_deref(),Some("1.0"));assert!(read.plugin_version.is_none());assert_eq!(read.content,raw);
-        for invalid in [serde_json::Value::Null,serde_json::json!(1.0),serde_json::json!({"major":1})] {
-            snapshot["skills"][0]["version"]=invalid;
-            let read=read_discovered_document(&snapshot,path).unwrap();assert!(read.version.is_none());assert!(read.plugin_version.is_none());
+        fs::write(&document, raw).unwrap();
+        let path = temp.0.to_str().unwrap();
+        let mut snapshot = serde_json::json!({"contextIssue":null,"skills":[{"path":path,"file":document,"reason":null,"version":"1.0","inScope":false}]});
+        let read = read_discovered_document(&snapshot, path).unwrap();
+        assert_eq!(read.version.as_deref(), Some("1.0"));
+        assert!(read.plugin_version.is_none());
+        assert_eq!(read.content, raw);
+        for invalid in [
+            serde_json::Value::Null,
+            serde_json::json!(1.0),
+            serde_json::json!({"major":1}),
+        ] {
+            snapshot["skills"][0]["version"] = invalid;
+            let read = read_discovered_document(&snapshot, path).unwrap();
+            assert!(read.version.is_none());
+            assert!(read.plugin_version.is_none());
         }
-        assert_eq!(fs::read_to_string(document).unwrap(),raw);
+        assert_eq!(fs::read_to_string(document).unwrap(), raw);
     }
 }

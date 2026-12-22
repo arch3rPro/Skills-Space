@@ -65,7 +65,10 @@ fn inspected(
     let skill = inventory
         .skills
         .iter()
-        .find(|s| s.path == path && (s.cli_managed || !fresh && s.source_type.as_deref() == Some("local-sync")))
+        .find(|s| {
+            s.path == path
+                && (s.cli_managed || !fresh && s.source_type.as_deref() == Some("local-sync"))
+        })
         .ok_or("This skill has no recorded source for comparison.")?;
     let root = fs::canonicalize(&skill.path).map_err(|e| e.to_string())?;
     let local = tree_signature(&root).ok_or("Local files could not be inspected.")?;
@@ -76,7 +79,10 @@ fn inspected(
         let signature = skill_sync::comparison_source(engine, target, skill)?;
         let version = revision(&signature);
         let source = SourceSnapshot {
-            signature: Some(signature), internal: false, hashes: vec![version.clone()], commit: None,
+            signature: Some(signature),
+            internal: false,
+            hashes: vec![version.clone()],
+            commit: None,
         };
         return Ok((root, local, source, version));
     }
@@ -87,7 +93,13 @@ fn inspected(
         .find_map(|key| entry[*key].as_str())
         .ok_or("No installed source version was recorded.")?
         .to_owned();
-    let source = source_snapshot_from_entry(engine, target, &skill.name, installed_source(entry)?.as_ref(), &mut SourceCache::default())?;
+    let source = source_snapshot_from_entry(
+        engine,
+        target,
+        &skill.name,
+        installed_source(entry)?.as_ref(),
+        &mut SourceCache::default(),
+    )?;
     if !source.hashes.contains(&version) {
         return Err("The recorded source version is unavailable; the latest version cannot represent local edits.".into());
     }
@@ -172,7 +184,9 @@ pub(super) fn compare_files(
         ])
         .output()
         .map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => "Install Git and restart Skills Space to view file changes.".to_owned(),
+            std::io::ErrorKind::NotFound => {
+                "Install Git and restart Skills Space to view file changes.".to_owned()
+            }
             _ => error.to_string(),
         })?;
     if !matches!(output.status.code(), Some(0 | 1)) {
@@ -220,8 +234,13 @@ pub struct RestoreFile {
     pub version: String,
 }
 pub(super) fn restore(engine: &Engine, request: &RestoreFile) -> Result<String, String> {
-    let (root, before, source, version) =
-        inspected(engine, &request.target, &request.path, &request.revision, true)?;
+    let (root, before, source, version) = inspected(
+        engine,
+        &request.target,
+        &request.path,
+        &request.revision,
+        true,
+    )?;
     if version != request.version {
         return Err("Source version changed. Review the diff again.".into());
     }
@@ -252,10 +271,9 @@ pub(super) fn restore(engine: &Engine, request: &RestoreFile) -> Result<String, 
                     .iter()
                     .filter(|item| item.name == skill.name)
                     .all(|item| {
-                        source
-                            .signature
-                            .as_ref()
-                            .is_some_and(|signature| update_safety::content_matches(engine, item, signature))
+                        source.signature.as_ref().is_some_and(|signature| {
+                            update_safety::content_matches(engine, item, signature)
+                        })
                     })
             {
                 let _ = update_safety::remember(engine, &request.target, &skill.name, &inventory);

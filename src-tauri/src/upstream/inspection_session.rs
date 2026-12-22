@@ -58,15 +58,25 @@ pub(crate) fn cleanup() {
 pub(super) fn save_update(engine: &Engine, id: String, checkout: TemporaryDirectory) {
     start_cleanup();
     if let Ok(mut sessions) = UPDATES.lock() {
-        insert(&mut sessions, id, Session {
-            home: engine.home.clone(), source: String::new(), checkout, touched: Instant::now(),
-        });
+        insert(
+            &mut sessions,
+            id,
+            Session {
+                home: engine.home.clone(),
+                source: String::new(),
+                checkout,
+                touched: Instant::now(),
+            },
+        );
     }
 }
 pub(super) fn take_update(engine: &Engine, id: &str) -> Option<TemporaryDirectory> {
     let mut sessions = UPDATES.lock().ok()?;
     expire(&mut sessions);
-    sessions.remove(id).filter(|s| s.home == engine.home).map(|s| s.checkout)
+    sessions
+        .remove(id)
+        .filter(|s| s.home == engine.home)
+        .map(|s| s.checkout)
 }
 fn expire(sessions: &mut BTreeMap<String, Session>) {
     sessions.retain(|_, session| session.touched.elapsed() < TTL);
@@ -119,7 +129,10 @@ pub(super) fn refresh(
     // Resolve exact branch/tag names, with the same branch-before-tag preference as clone --branch.
     let reference = location.reference.as_deref();
     if let Some(commit) = reference.filter(|r| is_commit(r)) {
-        return if git(engine, checkout, &["rev-parse", "HEAD"])?.trim().eq_ignore_ascii_case(commit) {
+        return if git(engine, checkout, &["rev-parse", "HEAD"])?
+            .trim()
+            .eq_ignore_ascii_case(commit)
+        {
             Ok(())
         } else {
             Err("Checked out commit changed. Inspect the source again.".into())
@@ -261,7 +274,10 @@ fn insert(sessions: &mut BTreeMap<String, Session>, id: String, session: Session
 }
 pub(super) fn recheck(engine: &Engine, operation: &Operation) -> Result<Inspection, String> {
     let source = operation.source.as_deref().ok_or("Missing source.")?.trim();
-    let alias = operation.rename.as_deref().map(|name| (operation.skills[0].as_str(), name));
+    let alias = operation
+        .rename
+        .as_deref()
+        .map(|name| (operation.skills[0].as_str(), name));
     let Some(id) = operation.inspection_session.as_deref() else {
         return inspect_for_install(engine, source, operation.include_internal, alias);
     };
@@ -273,7 +289,14 @@ pub(super) fn recheck(engine: &Engine, operation: &Operation) -> Result<Inspecti
     let location = parsed_git_location(&parsed)?;
     refresh(engine, &session.checkout.0.join("repo"), &location)?;
     // Consumed on apply, including validation failure; Drop releases the checkout.
-    scan(engine, source, operation.include_internal, parsed, &session, alias)
+    scan(
+        engine,
+        source,
+        operation.include_internal,
+        parsed,
+        &session,
+        alias,
+    )
 }
 
 #[tauri::command]
@@ -393,22 +416,38 @@ mod tests {
         let repo = "trycua/cua";
         let name = "cua-driver";
         let preview = inspect(&e, repo, false, None).unwrap();
-        let selected = preview.skills.iter().find(|skill| skill.name == name).unwrap();
+        let selected = preview
+            .skills
+            .iter()
+            .find(|skill| skill.name == name)
+            .unwrap();
         assert!(selected.signature.is_some());
         let mut op = operation(&e, repo, &preview, false, false);
         op.skills = vec![name.into()];
         eprintln!("Verified large repository preview, installing selected skill");
         let result = apply(&e, &op).unwrap();
-        assert!(result.items.len() == 1 && result.items[0].status == "complete",
-            "{}: {}", result.logs, result.items.first().map_or("missing result", |item| item.message.as_str()));
+        assert!(
+            result.items.len() == 1 && result.items[0].status == "complete",
+            "{}: {}",
+            result.logs,
+            result
+                .items
+                .first()
+                .map_or("missing result", |item| item.message.as_str())
+        );
         let lock = e.lock(&op.target).unwrap();
         let entry = &lock["skills"][name];
         assert_eq!(entry["source"], repo);
         assert_eq!(entry["sourceType"], "github");
-        assert_eq!(entry["skillPath"], "libs/cua-driver/rust/Skills/cua-driver/SKILL.md");
+        assert_eq!(
+            entry["skillPath"],
+            "libs/cua-driver/rust/Skills/cua-driver/SKILL.md"
+        );
         let shared = home.join(".agents/skills").join(name);
-        assert_eq!(dunce::canonicalize(home.join(".claude/skills").join(name)).unwrap(),
-            dunce::canonicalize(&shared).unwrap());
+        assert_eq!(
+            dunce::canonicalize(home.join(".claude/skills").join(name)).unwrap(),
+            dunce::canonicalize(&shared).unwrap()
+        );
         eprintln!("Verified GitHub origin and shared target, checking updates");
         let checks = check_updates(&e, &op.target).unwrap();
         assert_eq!(checks.len(), 1);
@@ -418,71 +457,71 @@ mod tests {
     #[test]
     fn batch_session_installs_two_skills_with_two_clones_in_both_scopes_and_modes() {
         for (project, copy) in [(false, false), (true, true)] {
-                let (_f, mut e, url) = setup();
-                let events = std::sync::Arc::new(Mutex::new(Vec::new()));
-                let received = events.clone();
-                e.progress = Some(Channel::new(move |body| {
-                    received
-                        .lock()
-                        .unwrap()
-                        .push(body.deserialize::<InstallationProgress>()?);
-                    Ok(())
-                }));
-                let preview = inspect(&e, &url, false, None).unwrap();
-                let id = preview.session_id.clone().unwrap();
-                let checkout = SESSIONS.lock().unwrap()[&id].checkout.0.clone();
-                let repeated = inspect(&e, &url, true, Some(&id)).unwrap();
-                assert_eq!(repeated.session_id, preview.session_id);
-                assert_eq!(clones(&e), 1);
-                let op = operation(&e, &url, &preview, copy, project);
-                let result = apply(&e, &op).unwrap();
-                assert_eq!(result.items.len(), 2);
-                let progress = events.lock().unwrap();
-                assert!(progress.iter().any(|event| event.stage == "cloning"));
-                let installing = progress
+            let (_f, mut e, url) = setup();
+            let events = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let received = events.clone();
+            e.progress = Some(Channel::new(move |body| {
+                received
+                    .lock()
+                    .unwrap()
+                    .push(body.deserialize::<InstallationProgress>()?);
+                Ok(())
+            }));
+            let preview = inspect(&e, &url, false, None).unwrap();
+            let id = preview.session_id.clone().unwrap();
+            let checkout = SESSIONS.lock().unwrap()[&id].checkout.0.clone();
+            let repeated = inspect(&e, &url, true, Some(&id)).unwrap();
+            assert_eq!(repeated.session_id, preview.session_id);
+            assert_eq!(clones(&e), 1);
+            let op = operation(&e, &url, &preview, copy, project);
+            let result = apply(&e, &op).unwrap();
+            assert_eq!(result.items.len(), 2);
+            let progress = events.lock().unwrap();
+            assert!(progress.iter().any(|event| event.stage == "cloning"));
+            let installing = progress
+                .iter()
+                .position(|event| event.stage == "installing")
+                .unwrap();
+            let verifying = progress
+                .iter()
+                .position(|event| event.stage == "verifying")
+                .unwrap();
+            assert!(installing < verifying);
+            let last = progress.last().unwrap();
+            assert_eq!(
+                (last.stage.as_str(), last.completed, last.total),
+                ("verifying", 2, 2)
+            );
+            drop(progress);
+            assert!(
+                result.items.iter().all(|i| i.status == "complete"),
+                "{}\n{:?}",
+                result.logs,
+                result
+                    .items
                     .iter()
-                    .position(|event| event.stage == "installing")
-                    .unwrap();
-                let verifying = progress
-                    .iter()
-                    .position(|event| event.stage == "verifying")
-                    .unwrap();
-                assert!(installing < verifying);
-                let last = progress.last().unwrap();
-                assert_eq!(
-                    (last.stage.as_str(), last.completed, last.total),
-                    ("verifying", 2, 2)
-                );
-                drop(progress);
-                assert!(
-                    result.items.iter().all(|i| i.status == "complete"),
-                    "{}\n{:?}",
-                    result.logs,
-                    result
-                        .items
-                        .iter()
-                        .map(|i| (&i.skill, &i.status))
-                        .collect::<Vec<_>>()
-                );
-                assert_eq!(
-                    clones(&e),
-                    2,
-                    "one inspection clone and one original batch CLI clone"
-                );
-                assert!(!checkout.exists());
-                let root = op.target.directory(&e.home).unwrap();
-                for name in ["alpha", "beta"] {
-                    assert!(root
-                        .join(".agents/skills")
-                        .join(name)
-                        .join("SKILL.md")
-                        .exists());
-                    let agent = root.join(".claude/skills").join(name);
-                    assert_eq!(fs::symlink_metadata(agent).unwrap().is_symlink(), !copy);
-                    let lock = e.lock(&op.target).unwrap();
-                    assert_eq!(lock["skills"][name]["sourceUrl"], url);
-                    assert_eq!(lock["skills"][name]["sourceType"], "git");
-                }
+                    .map(|i| (&i.skill, &i.status))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                clones(&e),
+                2,
+                "one inspection clone and one original batch CLI clone"
+            );
+            assert!(!checkout.exists());
+            let root = op.target.directory(&e.home).unwrap();
+            for name in ["alpha", "beta"] {
+                assert!(root
+                    .join(".agents/skills")
+                    .join(name)
+                    .join("SKILL.md")
+                    .exists());
+                let agent = root.join(".claude/skills").join(name);
+                assert_eq!(fs::symlink_metadata(agent).unwrap().is_symlink(), !copy);
+                let lock = e.lock(&op.target).unwrap();
+                assert_eq!(lock["skills"][name]["sourceUrl"], url);
+                assert_eq!(lock["skills"][name]["sourceType"], "git");
+            }
         }
     }
     #[test]
@@ -493,7 +532,18 @@ mod tests {
         op.rename = Some("team-alpha".into());
         assert!(operation_args(&engine, &op).is_err());
         op.skills = vec!["alpha".into()];
-        for invalid in ["", "alpha", "../other", r"team\alpha", "team/alpha", "--all", "A", ".", "..", "a--b"] {
+        for invalid in [
+            "",
+            "alpha",
+            "../other",
+            r"team\alpha",
+            "team/alpha",
+            "--all",
+            "A",
+            ".",
+            "..",
+            "a--b",
+        ] {
             op.rename = Some(invalid.into());
             assert!(operation_args(&engine, &op).is_err(), "{invalid:?}");
         }
@@ -501,16 +551,35 @@ mod tests {
         let repo = fixture.0.join("repo");
         fs::write(repo.join("skills/alpha/new.txt"), "changed").unwrap();
         commit(&engine, &repo);
-        assert!(apply(&engine, &op).err().unwrap().contains("changed since preview"));
+        assert!(apply(&engine, &op)
+            .err()
+            .unwrap()
+            .contains("changed since preview"));
         assert!(!engine.home.join(".agents/skills").exists());
         let checked = inspect(&engine, &url, false, None).unwrap();
         op.inspection_session = checked.session_id;
-        op.source_hashes = Some(checked.skills.into_iter().map(|s| (s.name, s.selection_fingerprint)).collect());
+        op.source_hashes = Some(
+            checked
+                .skills
+                .into_iter()
+                .map(|s| (s.name, s.selection_fingerprint))
+                .collect(),
+        );
         let result = apply(&engine, &op).unwrap();
         assert_eq!(result.items[0].status, "complete", "{}", result.logs);
-        assert_eq!(engine.lock(&op.target).unwrap()["skills"]["team-alpha"]["skillName"], "alpha");
-        assert!(engine.home.join(".agents/skills/team-alpha/new.txt").is_file());
-        assert!(fs::symlink_metadata(engine.home.join(".claude/skills/team-alpha")).unwrap().is_symlink());
+        assert_eq!(
+            engine.lock(&op.target).unwrap()["skills"]["team-alpha"]["skillName"],
+            "alpha"
+        );
+        assert!(engine
+            .home
+            .join(".agents/skills/team-alpha/new.txt")
+            .is_file());
+        assert!(
+            fs::symlink_metadata(engine.home.join(".claude/skills/team-alpha"))
+                .unwrap()
+                .is_symlink()
+        );
         assert!(!engine.home.join(".agents/skills/alpha").exists());
         op.action = "remove".into();
         assert!(operation_args(&engine, &op).is_err());
@@ -676,7 +745,10 @@ mod tests {
                     },
                 )
                 .unwrap();
-                assert_eq!(fs::read_to_string(root.join("libs/nested/Skills/gamma/new.txt")).unwrap(), "next branch");
+                assert_eq!(
+                    fs::read_to_string(root.join("libs/nested/Skills/gamma/new.txt")).unwrap(),
+                    "next branch"
+                );
                 assert!(!root.join("unrelated.bin").exists());
             }
             drop(session);
@@ -754,9 +826,16 @@ mod tests {
             assert_eq!(clones(&e), 1);
             // The moved ref must advance even when only an excluded file changed.
             let checkout = root.join("repo");
-            assert_eq!(git(&e, &checkout, &["rev-parse", "HEAD"]).unwrap(),
-                git(&e, &repo, &["rev-parse", "HEAD"]).unwrap());
-            assert!(git(&e, &checkout, &["rev-parse", "--verify", "HEAD:unrelated.txt"]).is_ok());
+            assert_eq!(
+                git(&e, &checkout, &["rev-parse", "HEAD"]).unwrap(),
+                git(&e, &repo, &["rev-parse", "HEAD"]).unwrap()
+            );
+            assert!(git(
+                &e,
+                &checkout,
+                &["rev-parse", "--verify", "HEAD:unrelated.txt"]
+            )
+            .is_ok());
             assert!(!checkout.join("unrelated.txt").exists());
             assert_eq!(
                 preview.skills[0].selection_fingerprint,

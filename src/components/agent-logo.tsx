@@ -32,7 +32,12 @@ const TraeLogo = lazy(() => import("@lobehub/icons/es/Trae").then(({ default: Ic
 const WindsurfLogo = lazy(() => import("@lobehub/icons/es/Windsurf").then(({ default: Icon }) => ({ default: Icon.Avatar })));
 const ZencoderLogo = lazy(() => import("@lobehub/icons/es/Zencoder").then(({ default: Icon }) => ({ default: Icon.Color })));
 
-const localAgentIconUrls = import.meta.glob<string>("../assets/agent-icons/*.{png,svg}", { eager: true, import: "default", query: "?url" });
+// Vite provides `import.meta.glob` in the browser build. Keep the component
+// renderable in the Node-based contract tests, where that Vite-only helper is
+// absent and the fallback logo is sufficient.
+const localAgentIconUrls = typeof import.meta.glob === "function"
+  ? import.meta.glob<string>("../assets/agent-icons/*.{png,svg}", { eager: true, import: "default", query: "?url" })
+  : {};
 const localAgentIconFiles: Record<string, string> = {
   adal: "adal.png",
   augment: "augment.svg",

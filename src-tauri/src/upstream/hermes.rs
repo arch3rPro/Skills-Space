@@ -36,9 +36,17 @@ pub struct SkillState {
 pub(super) fn inspect(engine: &Engine, target: &Target) -> Result<serde_json::Value, String> {
     let directory = target.directory(&engine.home)?;
     let project = (target.scope == "project").then_some(directory);
-    worker::call(engine, "hermes", serde_json::json!([
-        engine.home, engine.env_home("HERMES_HOME", ".hermes"), project
-    ]), None).map_err(|_| "Cannot inspect Hermes skill settings. Check config.yaml.".into())
+    worker::call(
+        engine,
+        "hermes",
+        serde_json::json!([
+            engine.home,
+            engine.env_home("HERMES_HOME", ".hermes"),
+            project
+        ]),
+        None,
+    )
+    .map_err(|_| "Cannot inspect Hermes skill settings. Check config.yaml.".into())
 }
 pub(super) fn augment_observed(
     engine: &Engine,

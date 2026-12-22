@@ -254,7 +254,11 @@ fn load_chunk(
     *stored = Some(record.clone());
     Ok(record)
 }
-fn page_from_chunks<F>(page: usize, page_size: usize, mut load: F) -> Result<MarketplacePage, String>
+fn page_from_chunks<F>(
+    page: usize,
+    page_size: usize,
+    mut load: F,
+) -> Result<MarketplacePage, String>
 where
     F: FnMut(usize) -> Result<CachedChunk, String>,
 {
@@ -462,26 +466,75 @@ mod tests {
 
     #[test]
     fn supported_page_sizes_keep_order_across_200_item_chunks_and_bound_terminal_pages() {
-        let at=now();
-        for size in [12,24,48] {
-            let total:usize=405;let mut all=Vec::new();
+        let at = now();
+        for size in [12, 24, 48] {
+            let total: usize = 405;
+            let mut all = Vec::new();
             for page in 1..=total.div_ceil(size) {
-                let result=page_from_chunks(page,size,|index| {let start=index*200;let count=(total-start).min(200);Ok(cached(start,count,total,start+count<total,at))}).unwrap();
-                assert_eq!(result.total,total);assert_eq!(result.total_pages,total.div_ceil(size));assert_eq!(result.page,page);assert!(result.skills.len()<=size);assert!(!result.stale);
-                all.extend(result.skills.into_iter().map(|skill|skill.skill_id));
+                let result = page_from_chunks(page, size, |index| {
+                    let start = index * 200;
+                    let count = (total - start).min(200);
+                    Ok(cached(start, count, total, start + count < total, at))
+                })
+                .unwrap();
+                assert_eq!(result.total, total);
+                assert_eq!(result.total_pages, total.div_ceil(size));
+                assert_eq!(result.page, page);
+                assert!(result.skills.len() <= size);
+                assert!(!result.stale);
+                all.extend(result.skills.into_iter().map(|skill| skill.skill_id));
             }
-            assert_eq!(all,(0..total).map(|n|format!("skill-{n}")).collect::<Vec<_>>());
-            let mut requested=Vec::new();let crossing=200/size+1;
-            let result=page_from_chunks(crossing,size,|index|{requested.push(index);Ok(cached(index*200,200,total,true,at))}).unwrap();
-            assert_eq!(requested,vec![0,1]);assert_eq!(result.skills.len(),size);assert_eq!(result.skills[0].skill_id,format!("skill-{}",(crossing-1)*size));
-            let empty=page_from_chunks(99,size,|_|Ok(cached(0,0,0,false,at))).unwrap();assert_eq!(empty.page,1);assert_eq!(empty.total_pages,1);assert!(empty.skills.is_empty());
-            let first=page_from_chunks(0,size,|_|Ok(cached(0,200,405,true,at))).unwrap();assert_eq!(first.page,1);assert_eq!(first.skills[0].skill_id,"skill-0");
-            let mut requested=Vec::new();
-            let shrunk=page_from_chunks(99,size,|index|{requested.push(index);Ok(if index==0{cached(0,25,25,false,at)}else{cached(index*200,0,25,false,at)})}).unwrap();assert_eq!(shrunk.page,25usize.div_ceil(size));assert_eq!(shrunk.total_pages,25usize.div_ceil(size));assert_eq!(shrunk.skills.len(),25-(shrunk.page-1)*size);assert_eq!(shrunk.skills.last().unwrap().skill_id,"skill-24");
-            assert_eq!(requested,vec![((99-1)*size)/CHUNK_SIZE,0]);
+            assert_eq!(
+                all,
+                (0..total).map(|n| format!("skill-{n}")).collect::<Vec<_>>()
+            );
+            let mut requested = Vec::new();
+            let crossing = 200 / size + 1;
+            let result = page_from_chunks(crossing, size, |index| {
+                requested.push(index);
+                Ok(cached(index * 200, 200, total, true, at))
+            })
+            .unwrap();
+            assert_eq!(requested, vec![0, 1]);
+            assert_eq!(result.skills.len(), size);
+            assert_eq!(
+                result.skills[0].skill_id,
+                format!("skill-{}", (crossing - 1) * size)
+            );
+            let empty = page_from_chunks(99, size, |_| Ok(cached(0, 0, 0, false, at))).unwrap();
+            assert_eq!(empty.page, 1);
+            assert_eq!(empty.total_pages, 1);
+            assert!(empty.skills.is_empty());
+            let first = page_from_chunks(0, size, |_| Ok(cached(0, 200, 405, true, at))).unwrap();
+            assert_eq!(first.page, 1);
+            assert_eq!(first.skills[0].skill_id, "skill-0");
+            let mut requested = Vec::new();
+            let shrunk = page_from_chunks(99, size, |index| {
+                requested.push(index);
+                Ok(if index == 0 {
+                    cached(0, 25, 25, false, at)
+                } else {
+                    cached(index * 200, 0, 25, false, at)
+                })
+            })
+            .unwrap();
+            assert_eq!(shrunk.page, 25usize.div_ceil(size));
+            assert_eq!(shrunk.total_pages, 25usize.div_ceil(size));
+            assert_eq!(shrunk.skills.len(), 25 - (shrunk.page - 1) * size);
+            assert_eq!(shrunk.skills.last().unwrap().skill_id, "skill-24");
+            assert_eq!(requested, vec![((99 - 1) * size) / CHUNK_SIZE, 0]);
         }
-        for size in [0,1,13,23,25,49,100,usize::MAX] {assert!(page_from_chunks(1,size,|_|unreachable!("invalid size must not fetch")).is_err());}
-        for size in [12,24,48] {assert!(page_from_chunks(usize::MAX,size,|_|unreachable!("invalid offset must not fetch")).is_err());}
+        for size in [0, 1, 13, 23, 25, 49, 100, usize::MAX] {
+            assert!(
+                page_from_chunks(1, size, |_| unreachable!("invalid size must not fetch")).is_err()
+            );
+        }
+        for size in [12, 24, 48] {
+            assert!(page_from_chunks(usize::MAX, size, |_| unreachable!(
+                "invalid offset must not fetch"
+            ))
+            .is_err());
+        }
     }
 
     #[test]
@@ -1035,14 +1088,29 @@ mod tests {
         cache.lock().unwrap().insert(id.into(), old);
         let raw=format!("<head><link rel=\"canonical\" href=\"{url}\"></head><script type=\"application/ld+json\">{}</script>",json!({"@type":"SoftwareApplication","url":url.as_str(),"description":"Current authored description"}));
         let result = load_listing_requirements(id, None, false, true, |_| Ok(raw.clone()));
-        assert!(result.is_err(),"an unparseable empty response is not confirmed absent metadata");
+        assert!(
+            result.is_err(),
+            "an unparseable empty response is not confirmed absent metadata"
+        );
         let saved = cache.lock().unwrap().get(id).unwrap().html.clone();
         assert_eq!(saved.as_deref(), Some("<p>Existing complete preview</p>"));
-        let payload=format!("0:{}\n",json!({"label":"Installation","command":"npx skills add fixture/repo","prompt":"Install the chosen skill."}));
-        let partial=raw+&format!("<script>self.__next_f.push({})</script>",json!([1,payload]));
-        let record=load_listing_requirements(id,None,false,true,|_|Ok(partial)).unwrap();
-        assert_eq!(record.html.as_deref(),Some("<p>Existing complete preview</p>"));assert!(record.metadata.unwrap().installation.is_some());
-        let saved = cache.lock().unwrap().get(id).unwrap().html.clone();assert_eq!(saved.as_deref(),Some("<p>Existing complete preview</p>"));
+        let payload = format!(
+            "0:{}\n",
+            json!({"label":"Installation","command":"npx skills add fixture/repo","prompt":"Install the chosen skill."})
+        );
+        let partial = raw
+            + &format!(
+                "<script>self.__next_f.push({})</script>",
+                json!([1, payload])
+            );
+        let record = load_listing_requirements(id, None, false, true, |_| Ok(partial)).unwrap();
+        assert_eq!(
+            record.html.as_deref(),
+            Some("<p>Existing complete preview</p>")
+        );
+        assert!(record.metadata.unwrap().installation.is_some());
+        let saved = cache.lock().unwrap().get(id).unwrap().html.clone();
+        assert_eq!(saved.as_deref(), Some("<p>Existing complete preview</p>"));
         cache.lock().unwrap().clear();
     }
 

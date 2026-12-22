@@ -296,7 +296,11 @@ mod tests {
         .unwrap();
         fs::write(market.join(".agents/plugins/marketplace.json"),r#"{"name":"scope-fixture","plugins":[{"name":"sample","source":{"source":"local","path":"./plugins/sample"},"policy":{"installation":"AVAILABLE"}}]}"#).unwrap();
         fs::create_dir_all(package.join("skills/writing")).unwrap();
-        fs::write(package.join("skills/writing/SKILL.md"), "---\nname: writing\ndescription: Isolated plugin skill\n---\nWriting fixture\n").unwrap();
+        fs::write(
+            package.join("skills/writing/SKILL.md"),
+            "---\nname: writing\ndescription: Isolated plugin skill\n---\nWriting fixture\n",
+        )
+        .unwrap();
         let a = home.join("project-a");
         let b = home.join("project-b");
         let untrusted = home.join("untrusted");
@@ -304,11 +308,19 @@ mod tests {
             fs::create_dir_all(root.join(".git")).unwrap();
         }
         fs::create_dir_all(a.join(".agents/skills/project-only")).unwrap();
-        fs::write(a.join(".agents/skills/project-only/SKILL.md"), "---\nname: project-only\ndescription: Isolated project skill\n---\nProject fixture\n").unwrap();
+        fs::write(
+            a.join(".agents/skills/project-only/SKILL.md"),
+            "---\nname: project-only\ndescription: Isolated project skill\n---\nProject fixture\n",
+        )
+        .unwrap();
         #[cfg(unix)]
         {
             fs::create_dir_all(b.join(".agents/skills")).unwrap();
-            std::os::unix::fs::symlink(a.join(".agents/skills/project-only"), b.join(".agents/skills/shared-project-skill")).unwrap();
+            std::os::unix::fs::symlink(
+                a.join(".agents/skills/project-only"),
+                b.join(".agents/skills/shared-project-skill"),
+            )
+            .unwrap();
         }
         let user = home.join(".codex/config.toml");
         fs::write(&user,format!("# user comment\nmodel = \"fixture-model\"\n[projects.{}]\ntrust_level = \"trusted\"\n[projects.{}]\ntrust_level = \"trusted\"\n",json!(identity(&a)),json!(identity(&b)))).unwrap();
@@ -368,12 +380,30 @@ mod tests {
         // User-default single-skill toggles remain functional.
         for enabled in [false, true] {
             let snapshot = inspect(&e, &global()).unwrap();
-            let skill = snapshot.skills.iter().find(|skill| skill.state.plugin_id.as_deref() == Some("sample@scope-fixture")).unwrap();
+            let skill = snapshot
+                .skills
+                .iter()
+                .find(|skill| skill.state.plugin_id.as_deref() == Some("sample@scope-fixture"))
+                .unwrap();
             assert!(skill.state.can_toggle);
             let document = skill.state.document_path.clone();
             let content = fs::read(&document).unwrap();
-            let saved = toggle(&e, ToggleRequest { target:global(), revision:snapshot.revision.clone(), base_rules:Some(snapshot.rules.clone()), documents:vec![document.clone()], enabled }).unwrap();
-            assert!(saved.skills.iter().any(|skill| skill.state.document_path == document && skill.state.enabled == Some(enabled)));
+            let saved = toggle(
+                &e,
+                ToggleRequest {
+                    target: global(),
+                    revision: snapshot.revision.clone(),
+                    base_rules: Some(snapshot.rules.clone()),
+                    documents: vec![document.clone()],
+                    enabled,
+                },
+            )
+            .unwrap();
+            assert!(saved
+                .skills
+                .iter()
+                .any(|skill| skill.state.document_path == document
+                    && skill.state.enabled == Some(enabled)));
             assert_eq!(fs::read(&document).unwrap(), content);
         }
         assert!(read(&global()).enabled);
@@ -382,14 +412,28 @@ mod tests {
         // Match the official card's RPC selectors. Project context does not
         // make these skill preferences independent project overrides.
         let snapshot = inspect(&e, &project).unwrap();
-        let plugin_skill = snapshot.skills.iter().find(|skill| skill.state.plugin_id.as_deref() == Some("sample@scope-fixture")).unwrap();
-        let project_skill = snapshot.skills.iter().find(|skill| skill.name == "project-only").unwrap();
+        let plugin_skill = snapshot
+            .skills
+            .iter()
+            .find(|skill| skill.state.plugin_id.as_deref() == Some("sample@scope-fixture"))
+            .unwrap();
+        let project_skill = snapshot
+            .skills
+            .iter()
+            .find(|skill| skill.name == "project-only")
+            .unwrap();
         assert!(!plugin_skill.state.in_scope);
         assert!(project_skill.state.in_scope);
-        let selected = [plugin_skill.state.document_path.clone(), project_skill.state.document_path.clone()];
+        let selected = [
+            plugin_skill.state.document_path.clone(),
+            project_skill.state.document_path.clone(),
+        ];
         let plugin_name = plugin_skill.name.clone();
         let before_non_skill = {
-            let mut document = fs::read_to_string(&user).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
+            let mut document = fs::read_to_string(&user)
+                .unwrap()
+                .parse::<toml_edit::DocumentMut>()
+                .unwrap();
             document.remove("skills");
             document.to_string()
         };
@@ -397,26 +441,63 @@ mod tests {
             let source_bytes = fs::read(document).unwrap();
             for enabled in [false, true] {
                 let current = inspect(&e, &project).unwrap();
-                assert!(current.skills.iter().any(|skill| skill.state.document_path == *document && skill.state.can_toggle));
-                let saved = toggle(&e, ToggleRequest { target:project.clone(), revision:current.revision.clone(), base_rules:Some(current.rules.clone()), documents:vec![document.clone()], enabled }).unwrap();
-                assert!(saved.skills.iter().any(|skill| skill.state.document_path == *document && skill.state.enabled == Some(enabled)));
+                assert!(current
+                    .skills
+                    .iter()
+                    .any(|skill| skill.state.document_path == *document && skill.state.can_toggle));
+                let saved = toggle(
+                    &e,
+                    ToggleRequest {
+                        target: project.clone(),
+                        revision: current.revision.clone(),
+                        base_rules: Some(current.rules.clone()),
+                        documents: vec![document.clone()],
+                        enabled,
+                    },
+                )
+                .unwrap();
+                assert!(saved
+                    .skills
+                    .iter()
+                    .any(|skill| skill.state.document_path == *document
+                        && skill.state.enabled == Some(enabled)));
                 let reread = inspect(&e, &project).unwrap();
-                assert!(reread.skills.iter().any(|skill| skill.state.document_path == *document && skill.state.enabled == Some(enabled)));
+                assert!(reread
+                    .skills
+                    .iter()
+                    .any(|skill| skill.state.document_path == *document
+                        && skill.state.enabled == Some(enabled)));
                 let rule = if document == &selected[0] {
-                    reread.rules.iter().find(|rule| rule["name"].as_str() == Some(&plugin_name))
+                    reread
+                        .rules
+                        .iter()
+                        .find(|rule| rule["name"].as_str() == Some(&plugin_name))
                 } else {
-                    reread.rules.iter().find(|rule| rule["path"].as_str() == Some(document))
+                    reread
+                        .rules
+                        .iter()
+                        .find(|rule| rule["path"].as_str() == Some(document))
                 };
                 if enabled {
-                    assert!(rule.is_none(), "the original RPC restores the default by removing its disabled rule");
+                    assert!(
+                        rule.is_none(),
+                        "the original RPC restores the default by removing its disabled rule"
+                    );
                 } else {
-                    assert_eq!(rule.expect("the original RPC must save the name/path selector")["enabled"], false);
+                    assert_eq!(
+                        rule.expect("the original RPC must save the name/path selector")["enabled"],
+                        false
+                    );
                 }
                 if document == &selected[0] {
                     // The shared plugin skill changes in other project/global
                     // views too, rather than pretending to be project-local.
                     for other in [&global(), &target(&b)] {
-                        assert!(inspect(&e, other).unwrap().skills.iter().any(|skill| skill.state.document_path == *document && skill.state.enabled == Some(enabled)));
+                        assert!(inspect(&e, other).unwrap().skills.iter().any(|skill| skill
+                            .state
+                            .document_path
+                            == *document
+                            && skill.state.enabled == Some(enabled)));
                     }
                 }
                 #[cfg(unix)]
@@ -425,11 +506,14 @@ mod tests {
                     assert!(shared.skills.iter().any(|skill| skill.state.document_path == *document && skill.state.enabled == Some(enabled)), "a project referencing the same canonical skill receives the original path rule");
                 }
                 assert!(!a.join(".codex/config.toml").exists());
-                let mut document = fs::read_to_string(&user).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
+                let mut document = fs::read_to_string(&user)
+                    .unwrap()
+                    .parse::<toml_edit::DocumentMut>()
+                    .unwrap();
                 document.remove("skills");
-                assert_eq!(document.to_string(),before_non_skill);
+                assert_eq!(document.to_string(), before_non_skill);
             }
-            assert_eq!(fs::read(document).unwrap(),source_bytes);
+            assert_eq!(fs::read(document).unwrap(), source_bytes);
         }
         let before = fs::read(&user).unwrap();
 

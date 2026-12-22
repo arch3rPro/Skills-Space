@@ -14,7 +14,11 @@ fn performance_benchmark() {
             })
             .collect();
         samples.sort_by(f64::total_cmp);
-        println!("PERF {label} p50={:.3}ms p95={:.3}ms n={iterations}", samples[(iterations - 1) / 2], samples[(iterations * 95).div_ceil(100) - 1]);
+        println!(
+            "PERF {label} p50={:.3}ms p95={:.3}ms n={iterations}",
+            samples[(iterations - 1) / 2],
+            samples[(iterations * 95).div_ceil(100) - 1]
+        );
     }
 
     let fixture = TemporaryDirectory::new().unwrap();
@@ -25,7 +29,11 @@ fn performance_benchmark() {
     let names: Vec<_> = (0..60).map(|index| format!("bench-{index:02}")).collect();
     for name in &names {
         source(&root.join(name), name);
-        fs::write(root.join(name).join("reference.txt"), "Benchmark reference\n".repeat(256)).unwrap();
+        fs::write(
+            root.join(name).join("reference.txt"),
+            "Benchmark reference\n".repeat(256),
+        )
+        .unwrap();
     }
     let mut install = addition(&root, global(), true);
     install.agents = vec!["claude-code".into()];
@@ -37,7 +45,13 @@ fn performance_benchmark() {
         let result = cold.cli(&args, &install.target).unwrap();
         assert!(result.success, "{}", result.stderr);
         sample("inventory-cold", 1, || {
-            assert_eq!(cold.inventory_context(&global(), None).unwrap().skills.len(), 60);
+            assert_eq!(
+                cold.inventory_context(&global(), None)
+                    .unwrap()
+                    .skills
+                    .len(),
+                60
+            );
         });
     }
     let args = operation_args(&e, &install).unwrap();
@@ -50,24 +64,65 @@ fn performance_benchmark() {
     remove.source = None;
     remove.skills = vec![names[0].clone()];
     let path = inventory.skills[0].path.clone();
-    let paths: Vec<_> = inventory.skills.iter().map(|skill| skill.path.clone()).collect();
-    sample("inventory-warm", 15, || assert_eq!(e.inventory_context(&global(), None).unwrap().skills.len(), 60));
-    sample("document", 15, || assert!(!read_inventory_document(&e, &global(), path.clone(), None, None, None).unwrap().content.is_empty()));
-    sample("local-states", 15, || assert_eq!(update_local_states(&e, &global(), &names).unwrap().len(), 60));
-    sample("removal-plan", 15, || assert_eq!(plan_removal(&e, &remove).unwrap().len(), 1));
-    sample("documents-60", 15, || assert_eq!(e.documents(&paths).unwrap().len(), 60));
+    let paths: Vec<_> = inventory
+        .skills
+        .iter()
+        .map(|skill| skill.path.clone())
+        .collect();
+    sample("inventory-warm", 15, || {
+        assert_eq!(
+            e.inventory_context(&global(), None).unwrap().skills.len(),
+            60
+        )
+    });
+    sample("document", 15, || {
+        assert!(
+            !read_inventory_document(&e, &global(), path.clone(), None, None, None)
+                .unwrap()
+                .content
+                .is_empty()
+        )
+    });
+    sample("local-states", 15, || {
+        assert_eq!(
+            update_local_states(&e, &global(), &names).unwrap().len(),
+            60
+        )
+    });
+    sample("removal-plan", 15, || {
+        assert_eq!(plan_removal(&e, &remove).unwrap().len(), 1)
+    });
+    sample("documents-60", 15, || {
+        assert_eq!(e.documents(&paths).unwrap().len(), 60)
+    });
     remove.removals = Some(plan_removal(&e, &remove).unwrap());
     sample("apply-remove", 1, || {
         let result = apply(&e, &remove).unwrap();
         assert!(result.items.iter().all(|item| item.status == "complete"));
     });
-    assert_eq!(e.inventory_context(&global(), None).unwrap().skills.len(), 59);
+    assert_eq!(
+        e.inventory_context(&global(), None).unwrap().skills.len(),
+        59
+    );
     let changed = Path::new(&paths[1]).join("SKILL.md");
-    fs::write(&changed, "---\nname: bench-renamed\ndescription: Updated benchmark skill\n---\n").unwrap();
-    assert!(e.inventory_context(&global(), None).unwrap().skills.iter().any(|skill| skill.name == "bench-renamed"));
+    fs::write(
+        &changed,
+        "---\nname: bench-renamed\ndescription: Updated benchmark skill\n---\n",
+    )
+    .unwrap();
+    assert!(e
+        .inventory_context(&global(), None)
+        .unwrap()
+        .skills
+        .iter()
+        .any(|skill| skill.name == "bench-renamed"));
     let other = TemporaryDirectory::new().unwrap();
     let isolated = engine(&other.0);
-    assert!(isolated.inventory_context(&global(), None).unwrap().skills.is_empty());
+    assert!(isolated
+        .inventory_context(&global(), None)
+        .unwrap()
+        .skills
+        .is_empty());
 }
 pub(super) fn file_url(path: &Path) -> String {
     reqwest::Url::from_file_path(path).unwrap().to_string()
@@ -362,7 +417,11 @@ fn pinned172_shared_paths_bom_metadata_and_local_source_lock() {
     let docs = e.documents(std::slice::from_ref(&path)).unwrap();
     let legacy = docs[&path].legacy_hash.as_ref().unwrap();
     lock["skills"]["constructor"]["skillFolderHash"] = serde_json::json!(legacy);
-    fs::write(e.home.join(".agents/.skill-lock.json"), serde_json::to_vec(&lock).unwrap()).unwrap();
+    fs::write(
+        e.home.join(".agents/.skill-lock.json"),
+        serde_json::to_vec(&lock).unwrap(),
+    )
+    .unwrap();
     let installed = e.home.join(".agents/skills/constructor");
     fs::write(installed.join("notes.md"), "local edit").unwrap();
     let checked = check_updates(&e, &global()).unwrap();
@@ -383,18 +442,14 @@ fn shared_skills_do_not_detect_uninstalled_agents() {
     let engine = engine(&home.0);
     let agents = engine.agents(&global()).unwrap();
     for id in ["gemini-cli", "opencode", "github-copilot"] {
-        let agent = agents.iter()
-            .find(|agent| agent.id == id)
-            .unwrap();
+        let agent = agents.iter().find(|agent| agent.id == id).unwrap();
         assert!(
             agent.directory_exists,
             "{id} shares the existing skills directory"
         );
         assert!(!agent.detected, "shared skills alone must not detect {id}");
     }
-    let cursor = agents.iter()
-        .find(|agent| agent.id == "cursor")
-        .unwrap();
+    let cursor = agents.iter().find(|agent| agent.id == "cursor").unwrap();
     assert!(!cursor.detected);
     fs::create_dir_all(home.0.join(".cursor")).unwrap();
     let cursor = engine
@@ -699,7 +754,14 @@ fn pinned_source_parser_resolves_prefixes_aliases_filters_and_custom_host() {
         assert_eq!(p.url, url);
         assert_eq!(p.reference.as_deref(), reference);
         assert_eq!(p.skill_filter.as_deref(), filter);
-        assert_eq!(p.source_type, if input.starts_with("gitlab:") { "gitlab" } else { "github" });
+        assert_eq!(
+            p.source_type,
+            if input.starts_with("gitlab:") {
+                "gitlab"
+            } else {
+                "github"
+            }
+        );
         parsed_git_location(&p).unwrap();
     }
     let output = run_process(
@@ -1527,10 +1589,17 @@ fn dsh_original_cli_lifecycle_and_shared_removal_in_both_scopes() {
         assert!(shared.agents.iter().any(|id| id == "codex"));
         if project_scope {
             let reopened = engine(&home).inventory(&target).unwrap();
-            let restored = reopened.skills.iter().find(|skill|skill.name == "fixture-skill").unwrap();
-            assert!(restored.agents.iter().any(|id|id == dsh::ID));
-            assert!(restored.agents.iter().any(|id|id == "codex"));
-            assert_eq!(fs::read_to_string(source_dir.join("version.txt")).unwrap(), "one");
+            let restored = reopened
+                .skills
+                .iter()
+                .find(|skill| skill.name == "fixture-skill")
+                .unwrap();
+            assert!(restored.agents.iter().any(|id| id == dsh::ID));
+            assert!(restored.agents.iter().any(|id| id == "codex"));
+            assert_eq!(
+                fs::read_to_string(source_dir.join("version.txt")).unwrap(),
+                "one"
+            );
             continue;
         }
         let lock = e.lock(&target).unwrap();
@@ -1879,8 +1948,12 @@ fn real_upstream_git_lifecycle_checks_updates_and_removes_in_both_scopes() {
         git_commit(&engine, &repository, "update content");
         // The branch has moved, but Diff still compares against the installed commit.
         assert!(before_lock["skills"]["fixture-skill"]["commit"].is_string());
-        assert!(document_diff::compare(&engine, &target, root, &local_revision())
-            .unwrap().files.is_empty());
+        assert!(
+            document_diff::compare(&engine, &target, root, &local_revision())
+                .unwrap()
+                .files
+                .is_empty()
+        );
         let check = check_updates(&engine, &target).unwrap();
         assert_eq!(check[0].status, "available", "{}", check[0].message);
         assert!(check[0].latest_revision.is_some());
@@ -2152,15 +2225,21 @@ fn unavailable_source_is_retried_only_on_a_new_check() {
     .is_ok());
 }
 
-pub(super) fn reviewed_update(status: &UpdateStatus, paths: Vec<String>) -> BTreeMap<String, update_scope::Selection> {
+pub(super) fn reviewed_update(
+    status: &UpdateStatus,
+    paths: Vec<String>,
+) -> BTreeMap<String, update_scope::Selection> {
     assert_eq!(status.status, "available", "{}", status.message);
-    BTreeMap::from([(status.skill.clone(), update_scope::Selection {
-        installation: status.installation.clone().unwrap(),
-        targets: status.targets.clone().unwrap(),
-        paths,
-        latest_revision: status.latest_revision.clone().unwrap(),
-        latest_commit: status.latest_commit.clone(),
-    })])
+    BTreeMap::from([(
+        status.skill.clone(),
+        update_scope::Selection {
+            installation: status.installation.clone().unwrap(),
+            targets: status.targets.clone().unwrap(),
+            paths,
+            latest_revision: status.latest_revision.clone().unwrap(),
+            latest_commit: status.latest_commit.clone(),
+        },
+    )])
 }
 
 #[test]
@@ -2220,9 +2299,17 @@ fn independent_sources_keep_update_results_ordered_and_read_only() {
     engine.test_trace = Some(trace.clone());
     let scope = global();
     let inventory = engine.inventory(&scope).unwrap();
-    let skill = inventory.skills.iter().find(|s| s.name == "z-updated").unwrap();
+    let skill = inventory
+        .skills
+        .iter()
+        .find(|s| s.name == "z-updated")
+        .unwrap();
     let ids = BTreeSet::from([skill.update_origin.as_ref().unwrap().id.clone()]);
-    assert!(check_selected_updates(&engine, &scope, Some(&BTreeSet::new())).unwrap().is_empty());
+    assert!(
+        check_selected_updates(&engine, &scope, Some(&BTreeSet::new()))
+            .unwrap()
+            .is_empty()
+    );
     let checked = check_selected_updates(&engine, &scope, Some(&ids)).unwrap();
     assert_eq!(checked.len(), 1);
     assert_eq!(checked[0].skill, skill.name);
@@ -2273,14 +2360,25 @@ fn independent_sources_keep_update_results_ordered_and_read_only() {
     {
         let log = fs::read_to_string(&trace).unwrap();
         assert!(log.contains("ls-remote"));
-        assert!(!log.lines().any(|l| l.contains("built-in: git") && l.contains(" clone ")),
-            "A reviewed update must not clone again");
+        assert!(
+            !log.lines()
+                .any(|l| l.contains("built-in: git") && l.contains(" clone ")),
+            "A reviewed update must not clone again"
+        );
     }
-    assert_eq!(fs::read_to_string(path.join("version.txt")).unwrap(), "newer");
+    assert_eq!(
+        fs::read_to_string(path.join("version.txt")).unwrap(),
+        "newer"
+    );
     assert_eq!(tree_digest(&copy), independent);
     assert_eq!(tree_digest(&home.join(".agents/skills/a-current")), other);
-    assert_eq!(engine.lock(&scope).unwrap()["skills"]["a-current"], before_lock["skills"]["a-current"]);
-    assert!(!fs::read_to_string(trace).unwrap().contains("a-current.invalid/team/repo.git"));
+    assert_eq!(
+        engine.lock(&scope).unwrap()["skills"]["a-current"],
+        before_lock["skills"]["a-current"]
+    );
+    assert!(!fs::read_to_string(trace)
+        .unwrap()
+        .contains("a-current.invalid/team/repo.git"));
 }
 
 #[test]
@@ -2414,69 +2512,68 @@ fn confirmed_agent_skill_associations_follow_real_copy_link_and_scope_targets() 
     source(&source_path, "association-example");
     // All four installation combinations are covered by basic lifecycle tests.
     for (project_scope, copy) in [(false, false), (true, true)] {
-            let project = fixture.0.join(format!("project-{project_scope}-{copy}"));
-            fs::create_dir_all(project.join(".claude")).unwrap();
-            let target = if project_scope {
-                Target {
-                    scope: "project".into(),
-                    project_path: Some(project.to_string_lossy().into_owned()),
-                    ..global()
-                }
-            } else {
-                global()
-            };
-            let mut op = addition(&source_path, target.clone(), copy);
-            op.skills = vec!["association-example".into()];
-            op.agents = vec!["codex".into(), "claude-code".into()];
-            let result = apply(&e, &op).unwrap();
-            assert_eq!(result.items[0].status, "complete", "{}", result.logs);
-            let root = target.directory(&home).unwrap();
-            let dedicated = root.join(".claude/skills/association-example");
-            assert_eq!(dedicated.is_symlink(), !copy);
-            let inv = e.inventory(&target).unwrap();
-            let associations: Vec<_> = inv
-                .skills
-                .iter()
-                .filter(|s| s.name == "association-example")
-                .flat_map(|s| &s.agents)
-                .collect();
-            for id in ["codex", "pi", "claude-code"] {
-                assert!(
-                    associations.iter().any(|agent| agent.as_str() == id),
-                    "{id} has a real target"
-                );
-                assert_eq!(
-                    inv.agents
-                        .iter()
-                        .find(|a| a.id == id)
-                        .unwrap()
-                        .installation_status,
-                    InstallationStatus::Confirmed
-                );
+        let project = fixture.0.join(format!("project-{project_scope}-{copy}"));
+        fs::create_dir_all(project.join(".claude")).unwrap();
+        let target = if project_scope {
+            Target {
+                scope: "project".into(),
+                project_path: Some(project.to_string_lossy().into_owned()),
+                ..global()
             }
+        } else {
+            global()
+        };
+        let mut op = addition(&source_path, target.clone(), copy);
+        op.skills = vec!["association-example".into()];
+        op.agents = vec!["codex".into(), "claude-code".into()];
+        let result = apply(&e, &op).unwrap();
+        assert_eq!(result.items[0].status, "complete", "{}", result.logs);
+        let root = target.directory(&home).unwrap();
+        let dedicated = root.join(".claude/skills/association-example");
+        assert_eq!(dedicated.is_symlink(), !copy);
+        let inv = e.inventory(&target).unwrap();
+        let associations: Vec<_> = inv
+            .skills
+            .iter()
+            .filter(|s| s.name == "association-example")
+            .flat_map(|s| &s.agents)
+            .collect();
+        for id in ["codex", "pi", "claude-code"] {
             assert!(
-                !associations
-                    .iter()
-                    .any(|agent| agent.as_str() == "windsurf"),
-                "an installed Agent without a skill target has no association"
+                associations.iter().any(|agent| agent.as_str() == id),
+                "{id} has a real target"
             );
-            fs::remove_dir_all(root.join(".claude/skills")).unwrap();
-            fs::create_dir_all(root.join(".claude/skills")).unwrap();
-            symlink(root.join("missing-target"), &dedicated).unwrap();
-            let broken = e.inventory(&target).unwrap();
-            assert!(!broken
-                .skills
+            assert_eq!(
+                inv.agents
+                    .iter()
+                    .find(|a| a.id == id)
+                    .unwrap()
+                    .installation_status,
+                InstallationStatus::Confirmed
+            );
+        }
+        assert!(
+            !associations
                 .iter()
-                .filter(|s| s.name == "association-example")
-                .any(|s| s.agents.iter().any(|a| a == "claude-code")));
-            assert!(broken.warnings.iter().any(|w| w.contains("Broken link")));
+                .any(|agent| agent.as_str() == "windsurf"),
+            "an installed Agent without a skill target has no association"
+        );
+        fs::remove_dir_all(root.join(".claude/skills")).unwrap();
+        fs::create_dir_all(root.join(".claude/skills")).unwrap();
+        symlink(root.join("missing-target"), &dedicated).unwrap();
+        let broken = e.inventory(&target).unwrap();
+        assert!(!broken
+            .skills
+            .iter()
+            .filter(|s| s.name == "association-example")
+            .any(|s| s.agents.iter().any(|a| a == "claude-code")));
+        assert!(broken.warnings.iter().any(|w| w.contains("Broken link")));
     }
 }
 
 #[test]
 fn original_discovery_priority_matches_installed_bytes_in_both_scopes() {
-    for (project_scope, git_source) in [(false, false), (true, true)]
-    {
+    for (project_scope, git_source) in [(false, false), (true, true)] {
         let f = TemporaryDirectory::new().unwrap();
         let home = f.0.join("home");
         let repo = f.0.join("repo");
@@ -2748,11 +2845,18 @@ fn confirmed_batch_updates_submit_once_including_modified_peers_in_both_scopes()
         fs::write(path("batch-protected"), "local only").unwrap();
         update.skills = names[..3].iter().map(|s| s.to_string()).collect();
         let scoped = apply(&engine, &update).unwrap();
-        assert!(scoped.items.iter().all(|i| i.status == "complete"), "{}", scoped.logs);
+        assert!(
+            scoped.items.iter().all(|i| i.status == "complete"),
+            "{}",
+            scoped.logs
+        );
         for name in &names[..2] {
             assert_eq!(fs::read_to_string(path(name)).unwrap(), "three");
         }
-        assert_eq!(fs::read_to_string(path("batch-protected")).unwrap(), "local only");
+        assert_eq!(
+            fs::read_to_string(path("batch-protected")).unwrap(),
+            "local only"
+        );
         assert!(!root.join(".claude/skills").exists());
 
         // All four skills now have updates in the selected repository. Confirm only two.
@@ -2761,17 +2865,42 @@ fn confirmed_batch_updates_submit_once_including_modified_peers_in_both_scopes()
         }
         git_commit(&engine, &repo, "all changed");
         let installed = engine.inventory(&target).unwrap();
-        let ids = installed.skills.iter().map(|s| s.update_origin.as_ref().unwrap().id.clone()).collect();
+        let ids = installed
+            .skills
+            .iter()
+            .map(|s| s.update_origin.as_ref().unwrap().id.clone())
+            .collect();
         let checked = check_selected_updates(&engine, &target, Some(&ids)).unwrap();
-        assert_eq!(checked.iter().filter(|s| s.status == "available").count(), 4);
+        assert_eq!(
+            checked.iter().filter(|s| s.status == "available").count(),
+            4
+        );
         let before = engine.lock(&target).unwrap();
         update.skills = vec!["batch-a".into(), "batch-b".into()];
-        update.update_selection = Some(checked.iter().filter(|s| update.skills.contains(&s.skill))
-            .flat_map(|s| reviewed_update(s, vec![path(&s.skill).parent().unwrap().to_string_lossy().into_owned()])).collect());
+        update.update_selection = Some(
+            checked
+                .iter()
+                .filter(|s| update.skills.contains(&s.skill))
+                .flat_map(|s| {
+                    reviewed_update(
+                        s,
+                        vec![path(&s.skill)
+                            .parent()
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned()],
+                    )
+                })
+                .collect(),
+        );
         let result = apply(&engine, &update).unwrap();
         assert_eq!(result.items.len(), 2);
-        assert!(result.items.iter().all(|i| i.status == "complete"), "{} {:?}", result.logs,
-            result.items.iter().map(|i| &i.message).collect::<Vec<_>>());
+        assert!(
+            result.items.iter().all(|i| i.status == "complete"),
+            "{} {:?}",
+            result.logs,
+            result.items.iter().map(|i| &i.message).collect::<Vec<_>>()
+        );
         let after = engine.lock(&target).unwrap();
         for name in &names[..2] {
             assert_eq!(fs::read_to_string(path(name)).unwrap(), "four");
@@ -2779,7 +2908,10 @@ fn confirmed_batch_updates_submit_once_including_modified_peers_in_both_scopes()
         for name in &names[2..] {
             assert_eq!(before["skills"][*name], after["skills"][*name]);
         }
-        assert_eq!(fs::read_to_string(path("batch-protected")).unwrap(), "local only");
+        assert_eq!(
+            fs::read_to_string(path("batch-protected")).unwrap(),
+            "local only"
+        );
         assert_eq!(fs::read_to_string(path("untouched")).unwrap(), "one");
         assert!(!root.join(".claude/skills").exists());
     }
@@ -3274,7 +3406,9 @@ fn agent_metadata_matches_inventory_agents_with_counted_original_runtime_baselin
 
 #[test]
 fn shared_install_single_dedicated_target_uses_one_entity_and_preserves_local_edits() {
-    let _serial = TEST_SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let _serial = TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let fixture = TemporaryDirectory::new().unwrap();
     let home = fixture.0.join("home");
     fs::create_dir_all(home.join(".codex")).unwrap();
@@ -3288,11 +3422,21 @@ fn shared_install_single_dedicated_target_uses_one_entity_and_preserves_local_ed
     let shared = home.join(".agents/skills/fixture-skill");
     let link = home.join(".claude/skills/fixture-skill");
     assert!(link.is_symlink());
-    assert_eq!(fs::canonicalize(&link).unwrap(), fs::canonicalize(&shared).unwrap());
+    assert_eq!(
+        fs::canonicalize(&link).unwrap(),
+        fs::canonicalize(&shared).unwrap()
+    );
     fs::write(shared.join("local.md"), "my changes").unwrap();
     assert!(matches!(apply(&engine, &add), Err(reason) if reason == "shared-install-conflict"));
-    assert_eq!(fs::read_to_string(link.join("local.md")).unwrap(), "my changes");
-    let mut remove = Operation { action: "remove".into(), agents: vec!["claude-code".into()], ..add };
+    assert_eq!(
+        fs::read_to_string(link.join("local.md")).unwrap(),
+        "my changes"
+    );
+    let mut remove = Operation {
+        action: "remove".into(),
+        agents: vec!["claude-code".into()],
+        ..add
+    };
     remove.removals = Some(plan_removal(&engine, &remove).unwrap());
     let plan = &remove.removals.as_ref().unwrap()[0];
     assert!(plan.paths.iter().any(|p| p.kind == "link" && p.selected));
@@ -3325,9 +3469,14 @@ fn large_git_reviewed_update_reuses_checked_objects() {
         "skillFolderHash":"0".repeat(40),"commit":"1".repeat(40),
         "installedAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"
     });
-    fs::write(e.lock_path(&scope).unwrap(), serde_json::to_vec(&serde_json::json!({
-        "version":3,"skills":{(name):entry}
-    })).unwrap()).unwrap();
+    fs::write(
+        e.lock_path(&scope).unwrap(),
+        serde_json::to_vec(&serde_json::json!({
+            "version":3,"skills":{(name):entry}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     let start = Instant::now();
     let checks = check_updates(&e, &scope).unwrap();
     let check_time = start.elapsed();
@@ -3337,22 +3486,44 @@ fn large_git_reviewed_update_reuses_checked_objects() {
     op.source = None;
     op.skills = vec![name.into()];
     op.agents.clear();
-    op.update_selection = Some(reviewed_update(&checks[0], vec![path.to_string_lossy().into_owned()]));
+    op.update_selection = Some(reviewed_update(
+        &checks[0],
+        vec![path.to_string_lossy().into_owned()],
+    ));
     let start = Instant::now();
     let result = apply(&e, &op).unwrap();
-    eprintln!("check={check_time:?}, confirmed update={:?}", start.elapsed());
-    assert_eq!(result.items[0].status, "complete", "{}: {}", result.logs, result.items[0].message);
+    eprintln!(
+        "check={check_time:?}, confirmed update={:?}",
+        start.elapsed()
+    );
+    assert_eq!(
+        result.items[0].status, "complete",
+        "{}: {}",
+        result.logs, result.items[0].message
+    );
     let lock = e.lock(&scope).unwrap();
     let updated = &lock["skills"][name];
     assert_eq!(updated["sourceUrl"], url);
     assert_eq!(updated["skillPath"], document);
-    assert_eq!(updated["commit"], checks[0].latest_commit.as_deref().unwrap());
+    assert_eq!(
+        updated["commit"],
+        checks[0].latest_commit.as_deref().unwrap()
+    );
     let log = fs::read_to_string(&trace).unwrap();
-    assert_eq!(log.lines().filter(|s| s.contains("built-in: git") && s.contains(" clone ")).count(), 1);
+    assert_eq!(
+        log.lines()
+            .filter(|s| s.contains("built-in: git") && s.contains(" clone "))
+            .count(),
+        1
+    );
     fs::write(&trace, "").unwrap();
     let start = Instant::now();
     let current = check_updates(&e, &scope).unwrap();
-    eprintln!("recheck={:?}, hash length={}", start.elapsed(), updated["skillFolderHash"].as_str().unwrap().len());
+    eprintln!(
+        "recheck={:?}, hash length={}",
+        start.elapsed(),
+        updated["skillFolderHash"].as_str().unwrap().len()
+    );
     assert_eq!(current[0].status, "current", "{}", current[0].message);
     let log = fs::read_to_string(trace).unwrap();
     assert!(log.contains("ls-tree"));
@@ -3375,8 +3546,17 @@ fn unchanged_github_folders_skip_files_after_unrelated_commit() {
     inspection_session::git(&e, &repo, &["init", "-q", "-b", "main"]).unwrap();
     git_commit(&e, &repo, "installed");
     let url = "https://github.com/skills-space-fixture/two-folders.git";
-    fs::write(home.join(".gitconfig"), format!("[url \"{}\"]\n    insteadOf = {url}\n", file_url(&repo))).unwrap();
-    let git = |object: &str| inspection_session::git(&e, &repo, &["rev-parse", object]).unwrap().trim().to_owned();
+    fs::write(
+        home.join(".gitconfig"),
+        format!("[url \"{}\"]\n    insteadOf = {url}\n", file_url(&repo)),
+    )
+    .unwrap();
+    let git = |object: &str| {
+        inspection_session::git(&e, &repo, &["rev-parse", object])
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
     let mut lock = serde_json::json!({"version":3,"skills":{}});
     for name in names {
         lock["skills"][name] = serde_json::json!({
@@ -3385,7 +3565,11 @@ fn unchanged_github_folders_skip_files_after_unrelated_commit() {
             "commit":git("HEAD"), "installedAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"
         });
     }
-    fs::write(e.lock_path(&scope).unwrap(), serde_json::to_vec(&lock).unwrap()).unwrap();
+    fs::write(
+        e.lock_path(&scope).unwrap(),
+        serde_json::to_vec(&lock).unwrap(),
+    )
+    .unwrap();
     let inventory = e.inventory(&scope).unwrap();
     for name in names {
         update_safety::remember(&e, &scope, name, &inventory).unwrap();
@@ -3399,10 +3583,22 @@ fn unchanged_github_folders_skip_files_after_unrelated_commit() {
     assert_eq!(statuses.len(), 2);
     for result in statuses {
         assert_eq!(result.status, "current", "{}", result.message);
-        assert_eq!(result.local_state, if result.skill == "one" { "clean" } else { "modified" });
+        assert_eq!(
+            result.local_state,
+            if result.skill == "one" {
+                "clean"
+            } else {
+                "modified"
+            }
+        );
         assert_eq!(result.latest_revision, result.current_revision);
     }
     let log = fs::read_to_string(trace).unwrap();
-    assert_eq!(log.lines().filter(|s| s.contains("built-in: git") && s.contains(" clone ")).count(), 1);
+    assert_eq!(
+        log.lines()
+            .filter(|s| s.contains("built-in: git") && s.contains(" clone "))
+            .count(),
+        1
+    );
     assert!(!log.contains("sparse-checkout set"));
 }

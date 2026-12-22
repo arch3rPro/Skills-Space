@@ -559,15 +559,36 @@ mod tests {
         };
         let after = native::change_batch_for_test(&e, batch(before, "manual")).unwrap();
         for name in names {
-            assert!(after.skills.iter().find(|item| item.name == name).unwrap().manual_only);
+            assert!(
+                after
+                    .skills
+                    .iter()
+                    .find(|item| item.name == name)
+                    .unwrap()
+                    .manual_only
+            );
         }
         let restarted = inspect(&engine(&e.home), &global()).unwrap();
         for name in names {
-            assert!(restarted.skills.iter().find(|item| item.name == name).unwrap().manual_only);
+            assert!(
+                restarted
+                    .skills
+                    .iter()
+                    .find(|item| item.name == name)
+                    .unwrap()
+                    .manual_only
+            );
         }
         let restored = native::change_batch_for_test(&e, batch(restarted, "auto")).unwrap();
         for name in names {
-            assert!(!restored.skills.iter().find(|item| item.name == name).unwrap().manual_only);
+            assert!(
+                !restored
+                    .skills
+                    .iter()
+                    .find(|item| item.name == name)
+                    .unwrap()
+                    .manual_only
+            );
         }
         for (path, original) in paths.iter().zip(originals) {
             if path

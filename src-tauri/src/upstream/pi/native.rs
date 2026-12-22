@@ -318,7 +318,10 @@ pub struct InvocationBatch {
     mode: String,
 }
 #[cfg(test)]
-pub(super) fn change_batch_for_test(engine: &Engine, request: InvocationBatch) -> Result<Snapshot, String> {
+pub(super) fn change_batch_for_test(
+    engine: &Engine,
+    request: InvocationBatch,
+) -> Result<Snapshot, String> {
     change_batch(engine, request)
 }
 fn change_batch(engine: &Engine, request: InvocationBatch) -> Result<Snapshot, String> {
@@ -491,7 +494,8 @@ fn change_batch(engine: &Engine, request: InvocationBatch) -> Result<Snapshot, S
             entries.retain(|entry| {
                 !native.iter().any(|item| {
                     entry["file"].as_str().is_some_and(|file| {
-                        dunce::canonicalize(file).is_ok_and(|file| file.to_string_lossy() == item.file)
+                        dunce::canonicalize(file)
+                            .is_ok_and(|file| file.to_string_lossy() == item.file)
                     })
                 })
             });
@@ -841,8 +845,10 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
         assert_eq!(
-            value["records"][dunce::canonicalize(&file).unwrap().to_string_lossy().as_ref()]
-                ["sourceDefaultKnown"],
+            value["records"][dunce::canonicalize(&file)
+                .unwrap()
+                .to_string_lossy()
+                .as_ref()]["sourceDefaultKnown"],
             false
         );
         let bytes = fs::read(&file).unwrap();

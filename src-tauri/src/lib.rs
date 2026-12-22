@@ -1,5 +1,6 @@
 mod marketplace;
 mod preferences;
+mod translation;
 mod upstream;
 mod versions;
 mod window_controls;
@@ -109,6 +110,9 @@ pub fn run() {
             preferences::upstream_window_appearance,
             window_controls::upstream_window_controls,
             preferences::upstream_save_preferences,
+            translation::translation_save_credential,
+            translation::translation_has_credential,
+            translation::translate_skill_segments,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Skills Space")

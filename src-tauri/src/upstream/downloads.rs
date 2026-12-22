@@ -37,7 +37,10 @@ pub(super) fn inspect_with_alias(
     for skill in &mut inspection.skills {
         if let Some((_, name)) = alias {
             let (signature, hash) = renamed_document(
-                engine, &root.join(&skill.path), name, skill.signature.as_deref(),
+                engine,
+                &root.join(&skill.path),
+                name,
+                skill.signature.as_deref(),
             )?;
             skill.signature = Some(signature);
             skill.fingerprint = Some(hash);

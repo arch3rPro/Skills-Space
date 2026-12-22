@@ -167,10 +167,23 @@ fn run(engine: &Engine, request: Request) -> Result<serde_json::Value, String> {
     let actual = helper(engine, target, serde_json::json!({"action":"list"}))?;
     if request.action == "packages" {
         for id in request.ids.as_deref().unwrap_or_default() {
-            let package = actual["snapshot"]["packages"].as_array().and_then(|items| items.iter().find(|item| item["id"].as_str() == Some(id.as_str()))).ok_or("Pi package was not found after saving.")?;
+            let package = actual["snapshot"]["packages"]
+                .as_array()
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .find(|item| item["id"].as_str() == Some(id.as_str()))
+                })
+                .ok_or("Pi package was not found after saving.")?;
             for resource in package["resources"].as_array().into_iter().flatten() {
-                let retained = if target.scope == "project" { resource["override"].as_str() == request.state.as_deref() } else { resource["enabled"].as_bool() == Some(request.state.as_deref() == Some("load")) };
-                if !retained { return Err("Pi did not retain package loading settings.".into()); }
+                let retained = if target.scope == "project" {
+                    resource["override"].as_str() == request.state.as_deref()
+                } else {
+                    resource["enabled"].as_bool() == Some(request.state.as_deref() == Some("load"))
+                };
+                if !retained {
+                    return Err("Pi did not retain package loading settings.".into());
+                }
             }
         }
     }
@@ -331,12 +344,22 @@ mod tests {
         for folder in ["skills/demo", "prompts", "themes"] {
             fs::create_dir_all(source.join(folder)).unwrap();
         }
-        fs::write(source.join("skills/demo/SKILL.md"), "---\nname: demo\ndescription: Native fixture\n---\nFixture").unwrap();
+        fs::write(
+            source.join("skills/demo/SKILL.md"),
+            "---\nname: demo\ndescription: Native fixture\n---\nFixture",
+        )
+        .unwrap();
         fs::write(source.join("prompts/demo.md"), "Fixture prompt").unwrap();
         fs::write(source.join("themes/demo.json"), "{}").unwrap();
         fs::write(source.join("package.json"), r#"{"name":"native-fixture","version":"1.0.0","pi":{"extensions":["extensions"],"skills":["skills"],"prompts":["prompts"],"themes":["themes"]}}"#).unwrap();
-        let all = execute(&global, "packages", serde_json::json!({"ids":[id],"state":"unload"}));
-        let resources = all["snapshot"]["packages"][0]["resources"].as_array().unwrap();
+        let all = execute(
+            &global,
+            "packages",
+            serde_json::json!({"ids":[id],"state":"unload"}),
+        );
+        let resources = all["snapshot"]["packages"][0]["resources"]
+            .as_array()
+            .unwrap();
         assert_eq!(resources.len(), 4);
         assert!(resources.iter().all(|item| item["enabled"] == false));
         let global_bytes = fs::read(agent.join("settings.json")).unwrap();
@@ -346,13 +369,32 @@ mod tests {
             let invalid = run(&e, serde_json::from_value(serde_json::json!({"target":target,"action":"packages","revision":current["snapshot"]["revision"],"ids":[id,"missing"],"state":"load"})).unwrap());
             assert!(invalid.is_err());
             assert_eq!(fs::read(agent.join("settings.json")).unwrap(), global_bytes);
-            assert_eq!(fs::read(project_dir.join(".pi/settings.json")).unwrap(), local_bytes);
+            assert_eq!(
+                fs::read(project_dir.join(".pi/settings.json")).unwrap(),
+                local_bytes
+            );
         }
-        let loaded = execute(&project, "packages", serde_json::json!({"ids":[id],"state":"load"}));
-        assert!(loaded["snapshot"]["packages"][0]["resources"].as_array().unwrap().iter().all(|item| item["enabled"] == true && item["override"] == "load"));
+        let loaded = execute(
+            &project,
+            "packages",
+            serde_json::json!({"ids":[id],"state":"load"}),
+        );
+        assert!(loaded["snapshot"]["packages"][0]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["enabled"] == true && item["override"] == "load"));
         assert_eq!(fs::read(agent.join("settings.json")).unwrap(), global_bytes);
-        let inherited = execute(&project, "packages", serde_json::json!({"ids":[id],"state":"inherit"}));
-        assert!(inherited["snapshot"]["packages"][0]["resources"].as_array().unwrap().iter().all(|item| item["enabled"] == false && item["override"] == "inherit"));
+        let inherited = execute(
+            &project,
+            "packages",
+            serde_json::json!({"ids":[id],"state":"inherit"}),
+        );
+        assert!(inherited["snapshot"]["packages"][0]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["enabled"] == false && item["override"] == "inherit"));
         assert_eq!(fs::read(agent.join("settings.json")).unwrap(), global_bytes);
         let removed = execute(&global, "remove", serde_json::json!({"id":id}));
         assert!(removed["snapshot"]["packages"]

@@ -347,9 +347,15 @@ fn display_source(value: &str) -> String {
     }
 }
 pub(super) fn local_snapshot(
-    engine: &Engine, target: &Target, name: &str, entry: &serde_json::Value,
+    engine: &Engine,
+    target: &Target,
+    name: &str,
+    entry: &serde_json::Value,
 ) -> Result<SourceSnapshot, String> {
-    let source = entry["sourceUrl"].as_str().or_else(|| entry["source"].as_str()).ok_or("Unknown local source.")?;
+    let source = entry["sourceUrl"]
+        .as_str()
+        .or_else(|| entry["source"].as_str())
+        .ok_or("Unknown local source.")?;
     if entry["ref"].as_str().is_some() {
         return Err("A local source with a Git ref cannot be reliably restored.".into());
     }
@@ -381,10 +387,22 @@ pub(super) fn local_snapshot(
         .find(|s| s.name == original)
         .ok_or("Recorded local skill is missing, hidden or renamed.")?;
     if original != name {
-        let (signature, hash) = renamed_document(engine, &path.join(&skill.path), name, skill.signature.as_deref())?;
-        return Ok(SourceSnapshot { commit: None, internal: false, signature: Some(signature), hashes: vec![hash] });
+        let (signature, hash) = renamed_document(
+            engine,
+            &path.join(&skill.path),
+            name,
+            skill.signature.as_deref(),
+        )?;
+        return Ok(SourceSnapshot {
+            commit: None,
+            internal: false,
+            signature: Some(signature),
+            hashes: vec![hash],
+        });
     }
-    let mut hashes = vec![skill.fingerprint.ok_or("Local source exceeds verification limits.")?];
+    let mut hashes = vec![skill
+        .fingerprint
+        .ok_or("Local source exceeds verification limits.")?];
     // Global installs made by older CLI versions used the legacy folder hash.
     if entry[revision_key(target, entry)].as_str() != Some(&hashes[0]) {
         let directory = path.join(&skill.path).to_string_lossy().into_owned();
@@ -396,7 +414,11 @@ pub(super) fn local_snapshot(
     Ok(SourceSnapshot {
         commit: None,
         internal: false,
-        signature: Some(skill.signature.ok_or("Local source exceeds verification limits.")?),
+        signature: Some(
+            skill
+                .signature
+                .ok_or("Local source exceeds verification limits.")?,
+        ),
         hashes,
     })
 }
@@ -446,7 +468,13 @@ fn entry_snapshot(
                 .into(),
         );
     }
-    source_snapshot_from_entry(engine, target, name, installed_source(entry)?.as_ref(), cache)
+    source_snapshot_from_entry(
+        engine,
+        target,
+        name,
+        installed_source(entry)?.as_ref(),
+        cache,
+    )
 }
 #[cfg(test)]
 fn prepare(engine: &Engine, target: &Target) -> Result<Prepared, String> {
@@ -585,7 +613,9 @@ fn prepare_cached(
             }
         }
         items.push(RestoreItem {
-            commit: expected.get(name).and_then(|snapshot| snapshot.commit.clone()),
+            commit: expected
+                .get(name)
+                .and_then(|snapshot| snapshot.commit.clone()),
             skill: name.into(),
             source: display_source(entry["source"].as_str().unwrap_or("unknown")),
             source_type: entry["sourceType"].as_str().unwrap_or("unknown").into(),
@@ -794,15 +824,31 @@ fn restore_file_commits(
     let project = plan.target.directory(&engine.home)?;
     for item in &plan.items {
         let entry = &lock["skills"][&item.skill];
-        let Some(commit) = entry["commit"].as_str() else { continue };
-        let Some(url) = entry["sourceUrl"].as_str().or_else(|| entry["source"].as_str()) else { continue };
-        if item.source_type != "git" || !url.starts_with("file://") { continue; }
-        let expected = item.source_hash.as_deref().ok_or("Missing locked file source hash.")?;
+        let Some(commit) = entry["commit"].as_str() else {
+            continue;
+        };
+        let Some(url) = entry["sourceUrl"]
+            .as_str()
+            .or_else(|| entry["source"].as_str())
+        else {
+            continue;
+        };
+        if item.source_type != "git" || !url.starts_with("file://") {
+            continue;
+        }
+        let expected = item
+            .source_hash
+            .as_deref()
+            .ok_or("Missing locked file source hash.")?;
         if entry["computedHash"] != expected || !is_commit(commit) {
             return Err("Locked Git content differs from the recorded commit.".into());
         }
-        if engine.documents(std::slice::from_ref(&item.path))?.get(&item.path)
-            .and_then(|d| d.hash.as_deref()) == Some(expected) {
+        if engine
+            .documents(std::slice::from_ref(&item.path))?
+            .get(&item.path)
+            .and_then(|d| d.hash.as_deref())
+            == Some(expected)
+        {
             continue;
         }
         let original = entry["skillName"].as_str().unwrap_or(&item.skill);
@@ -813,10 +859,18 @@ fn restore_file_commits(
         if original != item.skill {
             request["rename"] = serde_json::json!({(original): item.skill});
         }
-        let result = run_git_transfer(engine.command(&engine.node, &project)
-            .arg(engine.resources.join("install-reviewed-git.mjs")).arg(request.to_string()), engine.progress.clone())?;
+        let result = run_git_transfer(
+            engine
+                .command(&engine.node, &project)
+                .arg(engine.resources.join("install-reviewed-git.mjs"))
+                .arg(request.to_string()),
+            engine.progress.clone(),
+        )?;
         if !result.success {
-            return Err(format!("Could not restore {} at its installed commit: {}", item.skill, result.stderr));
+            return Err(format!(
+                "Could not restore {} at its installed commit: {}",
+                item.skill, result.stderr
+            ));
         }
     }
     Ok(())
@@ -864,7 +918,11 @@ fn restore(engine: &Engine, confirmed: &RestorePlan) -> Result<RestoreResult, St
         warnings
             .push("Inventory refresh failed. Inspect actual directories before retrying.".into());
     }
-    let target_paths: BTreeSet<PathBuf> = confirmed.items.iter().map(|i| PathBuf::from(&i.path)).collect();
+    let target_paths: BTreeSet<PathBuf> = confirmed
+        .items
+        .iter()
+        .map(|i| PathBuf::from(&i.path))
+        .collect();
     let mut affected_paths = target_paths.clone();
     for path in &confirmed.observed {
         if target_paths.contains(Path::new(&path.path)) {
@@ -888,7 +946,10 @@ fn restore(engine: &Engine, confirmed: &RestorePlan) -> Result<RestoreResult, St
     }
     if let Some(after) = &inventory {
         for skill in &after.skills {
-            if !confirmed.observed.iter().any(|p| Path::new(&p.path) == Path::new(&skill.path))
+            if !confirmed
+                .observed
+                .iter()
+                .any(|p| Path::new(&p.path) == Path::new(&skill.path))
                 && !affected_paths.contains(Path::new(&skill.path))
             {
                 warnings.push(format!(
@@ -1393,11 +1454,24 @@ mod tests {
         op.action = "update".into();
         op.skills = vec![skill.name.clone()];
         op.agents.clear();
-        op.update_selection = Some(crate::upstream::tests::reviewed_update(&change[0], vec![skill.path.clone()]));
+        op.update_selection = Some(crate::upstream::tests::reviewed_update(
+            &change[0],
+            vec![skill.path.clone()],
+        ));
         let result = apply(&engine, &op).unwrap();
-        assert_eq!(result.items[0].status, "complete", "{} {}", result.items[0].message, result.logs);
-        assert_eq!(fs::read_to_string(project.join(".agents/skills/local-skill/version.txt")).unwrap(), "second");
-        assert_eq!(engine.lock(&t).unwrap()["skills"]["local-skill"]["source"], portable);
+        assert_eq!(
+            result.items[0].status, "complete",
+            "{} {}",
+            result.items[0].message, result.logs
+        );
+        assert_eq!(
+            fs::read_to_string(project.join(".agents/skills/local-skill/version.txt")).unwrap(),
+            "second"
+        );
+        assert_eq!(
+            engine.lock(&t).unwrap()["skills"]["local-skill"]["source"],
+            portable
+        );
     }
     #[test]
     fn real_restore_preserves_eve_content_without_standard_name_metadata() {
@@ -1465,19 +1539,32 @@ mod tests {
         let repo = fixture.0.join("source.git");
         let folder = repo.join("catalog/team/deep/extra/paths/tracked");
         source(&folder, "tracked", "Version A");
-        fs::write(repo.join("skills.sh.json"), r#"{"paths":["./catalog/team/deep/extra/paths"]}"#).unwrap();
+        fs::write(
+            repo.join("skills.sh.json"),
+            r#"{"paths":["./catalog/team/deep/extra/paths"]}"#,
+        )
+        .unwrap();
         git(&engine, &repo, &["init", "-q", "-b", "main"]);
         commit(&engine, &repo);
         let url = "https://skills-fixture.invalid/team/source.git";
         let local = crate::upstream::tests::file_url(&repo);
-        fs::write(home.join(".gitconfig"), format!("[url \"{local}\"]\n    insteadOf = {url}\n")).unwrap();
+        fs::write(
+            home.join(".gitconfig"),
+            format!("[url \"{local}\"]\n    insteadOf = {url}\n"),
+        )
+        .unwrap();
         let source_url = format!("{url}#main");
         let inspection = inspect(&engine, &source_url).unwrap();
         let mut op = crate::upstream::tests::addition(Path::new(&source_url), target.clone(), true);
         op.agents = vec!["universal".into()];
         op.skills = vec!["tracked".into()];
-        op.source_hashes = Some(inspection.skills.into_iter()
-            .map(|s| (s.name, s.selection_fingerprint)).collect());
+        op.source_hashes = Some(
+            inspection
+                .skills
+                .into_iter()
+                .map(|s| (s.name, s.selection_fingerprint))
+                .collect(),
+        );
         let installed = apply(&engine, &op).unwrap();
         assert_eq!(installed.items[0].status, "complete", "{}", installed.logs);
         let path = project.join(".agents/skills/tracked");
@@ -1530,8 +1617,14 @@ mod tests {
             "#, &module, url, &local,
         ])).unwrap();
         assert!(checked.success, "{}", checked.stderr);
-        assert_eq!(fs::read(path.join("SKILL.md")).unwrap(), fs::read(folder.join("SKILL.md")).unwrap());
-        assert_eq!(check_updates(&engine, &target).unwrap()[0].status, "current");
+        assert_eq!(
+            fs::read(path.join("SKILL.md")).unwrap(),
+            fs::read(folder.join("SKILL.md")).unwrap()
+        );
+        assert_eq!(
+            check_updates(&engine, &target).unwrap()[0].status,
+            "current"
+        );
         assert!(!project.join(".claude/skills/tracked").exists());
         let other = project.join(".hermes/skills/tracked");
         source(&other, "tracked", "Independent");
@@ -1592,15 +1685,25 @@ mod tests {
         let url = "https://skills-fixture.invalid/owner/renamed.git";
         fs::write(
             home.join(".gitconfig"),
-            format!("[url \"{}\"]\n    insteadOf = {url}\n", crate::upstream::tests::file_url(&repo)),
-        ).unwrap();
+            format!(
+                "[url \"{}\"]\n    insteadOf = {url}\n",
+                crate::upstream::tests::file_url(&repo)
+            ),
+        )
+        .unwrap();
         let source_url = format!("{url}#main");
         let preview = inspection_session::inspect(&engine, &source_url, false, None).unwrap();
         let mut install = crate::upstream::tests::addition(Path::new(&source_url), t.clone(), true);
         install.agents = vec!["universal".into()];
         install.skills = vec!["original".into()];
         install.inspection_session = preview.session_id;
-        install.source_hashes = Some(preview.skills.into_iter().map(|s| (s.name, s.selection_fingerprint)).collect());
+        install.source_hashes = Some(
+            preview
+                .skills
+                .into_iter()
+                .map(|s| (s.name, s.selection_fingerprint))
+                .collect(),
+        );
         install.rename = Some("alternate".into());
         let result = apply(&engine, &install).unwrap();
         assert_eq!(result.items[0].skill, "alternate");
@@ -1615,7 +1718,10 @@ mod tests {
         commit(&engine, &repo);
         let plan = prepare(&engine, &t).unwrap().plan;
         assert_eq!(plan.items[0].issue, None);
-        assert_eq!(plan.items[0].commit.as_deref(), locked["skills"]["alternate"]["commit"].as_str());
+        assert_eq!(
+            plan.items[0].commit.as_deref(),
+            locked["skills"]["alternate"]["commit"].as_str()
+        );
         let restored = restore(&engine, &plan).unwrap();
         assert_eq!(restored.items[0].status, "complete", "{}", restored.logs);
         assert_eq!(read(), original);
@@ -1626,7 +1732,10 @@ mod tests {
         fs::create_dir_all(home.join(".claude")).unwrap();
         let mut op = crate::upstream::tests::addition(Path::new(url), t.clone(), false);
         op.skills = vec!["alternate".into()];
-        op.update_selection = Some(crate::upstream::tests::reviewed_update(&checks[0], vec![plan.items[0].path.clone()]));
+        op.update_selection = Some(crate::upstream::tests::reviewed_update(
+            &checks[0],
+            vec![plan.items[0].path.clone()],
+        ));
         op.source = None;
         op.agents.clear();
         op.action = "update".into();
@@ -1666,14 +1775,23 @@ mod tests {
             git(&engine, &repo, &["init", "-q", "-b", "main"]);
             commit(&engine, &repo);
             let url = format!("https://skills-fixture.invalid/{team}/skills.git");
-            config.push_str(&format!("[url \"{}\"]\n    insteadOf = {url}\n", crate::upstream::tests::file_url(&repo)));
+            config.push_str(&format!(
+                "[url \"{}\"]\n    insteadOf = {url}\n",
+                crate::upstream::tests::file_url(&repo)
+            ));
             fs::write(home.join(".gitconfig"), &config).unwrap();
             let preview = inspection_session::inspect(&engine, &url, false, None).unwrap();
             let mut op = crate::upstream::tests::addition(Path::new(&url), t.clone(), true);
             op.skills = vec!["shared".into()];
             op.agents = vec!["codex".into()];
             op.inspection_session = preview.session_id;
-            op.source_hashes = Some(preview.skills.into_iter().map(|s| (s.name, s.selection_fingerprint)).collect());
+            op.source_hashes = Some(
+                preview
+                    .skills
+                    .into_iter()
+                    .map(|s| (s.name, s.selection_fingerprint))
+                    .collect(),
+            );
             if team == "second" {
                 let first = engine.lock(&t).unwrap();
                 assert_eq!(apply(&engine, &op).err().unwrap(), "install-name-occupied");
@@ -1686,10 +1804,16 @@ mod tests {
             let result = apply(&engine, &op).unwrap();
             assert_eq!(result.items[0].status, "complete", "{}", result.logs);
         }
-        let read = |name: &str| fs::read_to_string(project.join(".agents/skills").join(name).join("SKILL.md")).unwrap();
+        let read = |name: &str| {
+            fs::read_to_string(project.join(".agents/skills").join(name).join("SKILL.md")).unwrap()
+        };
         let first = read("shared");
         let second = read("shared-second");
-        assert!(first.contains("first") && second.contains("second") && second.contains("name: shared-second"));
+        assert!(
+            first.contains("first")
+                && second.contains("second")
+                && second.contains("name: shared-second")
+        );
         let lock = engine.lock(&t).unwrap();
         assert_eq!(lock["skills"]["shared-second"]["skillName"], "shared");
         for name in ["shared", "shared-second"] {
@@ -1698,7 +1822,11 @@ mod tests {
         let plan = prepare(&engine, &t).unwrap().plan;
         let result = restore(&engine, &plan).unwrap();
         assert_eq!(result.items.len(), 2);
-        assert!(result.items.iter().all(|item| item.status == "complete"), "{}", result.logs);
+        assert!(
+            result.items.iter().all(|item| item.status == "complete"),
+            "{}",
+            result.logs
+        );
         assert_eq!(read("shared"), first);
         assert_eq!(read("shared-second"), second);
         assert_eq!(engine.lock(&t).unwrap(), lock);
@@ -1706,8 +1834,13 @@ mod tests {
         source(&repo.join("skills/shared"), "shared", "revision two");
         commit(&engine, &repo);
         let checks = check_updates(&engine, &t).unwrap();
-        assert!(checks.iter().any(|item| item.skill == "shared" && item.status == "current"));
-        let checked = checks.iter().find(|item| item.skill == "shared-second").unwrap();
+        assert!(checks
+            .iter()
+            .any(|item| item.skill == "shared" && item.status == "current"));
+        let checked = checks
+            .iter()
+            .find(|item| item.skill == "shared-second")
+            .unwrap();
         assert_eq!(checked.status, "available");
         let mut op = crate::upstream::tests::addition(&repo, t.clone(), true);
         op.skills = vec!["shared-second".into()];
@@ -1715,7 +1848,10 @@ mod tests {
         op.source = None;
         op.agents.clear();
         let path = project.join(".agents/skills/shared-second");
-        op.update_selection = Some(crate::upstream::tests::reviewed_update(checked, vec![path.to_string_lossy().into_owned()]));
+        op.update_selection = Some(crate::upstream::tests::reviewed_update(
+            checked,
+            vec![path.to_string_lossy().into_owned()],
+        ));
         let updated = apply(&engine, &op).unwrap();
         assert_eq!(updated.items[0].status, "complete", "{}", updated.logs);
         assert!(read("shared-second").contains("revision two"));
@@ -1727,7 +1863,10 @@ mod tests {
         assert_eq!(removed.items[0].status, "complete", "{}", removed.logs);
         assert!(!path.exists());
         assert_eq!(read("shared"), first);
-        assert_eq!(engine.lock(&t).unwrap()["skills"]["shared"], lock["skills"]["shared"]);
+        assert_eq!(
+            engine.lock(&t).unwrap()["skills"]["shared"],
+            lock["skills"]["shared"]
+        );
     }
 
     #[test]
@@ -1805,7 +1944,11 @@ mod tests {
                 &t,
             )
             .unwrap();
-        assert!(sync.success, "stdout: {}; stderr: {}", sync.stdout, sync.stderr);
+        assert!(
+            sync.success,
+            "stdout: {}; stderr: {}",
+            sync.stdout, sync.stderr
+        );
         fs::remove_dir_all(project.join(".agents/skills/locked-dependency")).unwrap();
         source(
             &project.join("node_modules/@scope/extra/skills/extra"),
@@ -1900,7 +2043,11 @@ mod tests {
                 &t,
             )
             .unwrap();
-        assert!(output.success, "stdout: {}; stderr: {}", output.stdout, output.stderr);
+        assert!(
+            output.success,
+            "stdout: {}; stderr: {}",
+            output.stdout, output.stderr
+        );
         let plan = prepare(&engine, &t).unwrap().plan;
         let path = project.join("skills-lock.json");
         let original = fs::read(&path).unwrap();
@@ -2005,9 +2152,14 @@ mod tests {
         engine.node = crate::upstream::tests::engine(&home).node;
         let current = prepare(&engine, &t).unwrap().plan;
         let retried = restore(&engine, &current).unwrap();
-        assert!(retried.items.iter().all(|i| i.status == "complete" && i.content_state == "matching"));
-        assert_eq!(fs::read(project.join(".agents/skills/first/SKILL.md")).unwrap(), first);
-
+        assert!(retried
+            .items
+            .iter()
+            .all(|i| i.status == "complete" && i.content_state == "matching"));
+        assert_eq!(
+            fs::read(project.join(".agents/skills/first/SKILL.md")).unwrap(),
+            first
+        );
     }
 
     #[cfg(unix)]

@@ -14,7 +14,11 @@ pub(super) fn app_binary(engine: &Engine) -> Option<PathBuf> {
                 let Some(metadata) = super::super::detection::bundle_metadata(&app) else {
                     continue;
                 };
-                if metadata.get("CFBundleIdentifier").and_then(plist::Value::as_string) != Some("com.openai.codex") {
+                if metadata
+                    .get("CFBundleIdentifier")
+                    .and_then(plist::Value::as_string)
+                    != Some("com.openai.codex")
+                {
                     continue;
                 }
                 // Only traverse this identified application's resources, with bounded work.
@@ -34,13 +38,21 @@ pub(super) fn app_binary(engine: &Engine) -> Option<PathBuf> {
                             continue;
                         }
                         if path.extension().is_some_and(|ext| ext == "app") {
-                            let Some(metadata) = super::super::detection::bundle_metadata(&path) else {
+                            let Some(metadata) = super::super::detection::bundle_metadata(&path)
+                            else {
                                 continue;
                             };
-                            if metadata.get("CFBundleIdentifier").and_then(plist::Value::as_string) != Some("com.openai.codex.cli") {
+                            if metadata
+                                .get("CFBundleIdentifier")
+                                .and_then(plist::Value::as_string)
+                                != Some("com.openai.codex.cli")
+                            {
                                 continue;
                             }
-                            let Some(name) = metadata.get("CFBundleExecutable").and_then(plist::Value::as_string) else {
+                            let Some(name) = metadata
+                                .get("CFBundleExecutable")
+                                .and_then(plist::Value::as_string)
+                            else {
                                 continue;
                             };
                             if Path::new(name).file_name().and_then(|part| part.to_str())
