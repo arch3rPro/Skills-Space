@@ -1,6 +1,6 @@
 # 0013 创意工坊：功能、页面与开发方案
 
-日期：2026-11-04。状态：用户已确认当前设计，正式接入进行中。本文件不表示产品后端、评估技能或跨平台启动已经开发；独立前端原型的当前范围见第 11 节。用户已确认的方向、现有实现和本次建议分别标明；历史验证记录保留原日期。
+日期：2026-11-04。状态：正式工坊已接入；独立前端原型已退役。本文件不表示所有产品后端、评估技能或跨平台启动均已完成；第 11 节保留原型的历史决策与验证记录。用户已确认的方向、现有实现和本次建议分别标明；历史验证记录保留原日期。
 
 依据：[选型研究](../research/skill-workshop-creator-evaluation-2026-11-04.md)、[Codex 实测](../research/skill-workshop-feasibility/RESULTS.md)、[Pi 实测及同一产物跨 Agent 试用](../research/skill-workshop-feasibility/PI-RESULTS.md)、[设计基线](../design/ui-system.md)、[原版 CLI 决策](../adr/0005-use-unmodified-upstream-cli.md)、[现有临时使用实现](../adr/0006-temporary-use-sessions.md)。
 
@@ -315,7 +315,7 @@ React 只负责页面和用户状态；路径、读写、进程与原生打开�
 
 ## 11. 交互原型（2026-11-04）
 
-用户已授权先做独立 demo，并要求模块使用新分支；当前分支为 `codex/skill-workshop`。[原型说明](../design/skill-workshop-preview.md)记录入口、示例数据和验证范围。此授权覆盖前端演示，不表示已经接入真实 Agent、安装或完成 A—D 的产品后端。
+用户曾授权先做独立 demo，并要求模块使用新分支；当时分支为 `codex/skill-workshop`。[历史原型记录](../design/skill-workshop-preview.md)保留当时的示例数据和验证范围。独立 Demo 的 HTML 入口和页面源码已从项目移除，正式工坊入口与实现以当前应用代码为准。
 
 当前原型以左侧连续对话和右侧文件工作区为主体。方案修改与确认都保留为对话消息；PLAN.md 和构建后的技能／资源通过目录树浏览，无预览／源码标签。之前的执行标签、方案弹窗和双栏详情为已替换的历史设计，验证记录保留在原型说明中。
 

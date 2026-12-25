@@ -15,7 +15,6 @@
 | [UI 设计基线](design/ui-system.md) | UI 实现／审查前必读；tweakcn 主题、shadcn 组件清单、简约设计语言、信息层级与一致性验收的权威入口 |
 | [Codex 设计基线推广](specs/0011-codex-inspired-design-baseline.md) | 已确认样板的全项目推广范围、实现归属及实际验证状态 |
 | [完整组件目录](design/component-catalog.md) | 官方 Radix registry 全量组件、用途、安装状态和参考入口；已安装可复用，未安装可按需添加，空条目单独标明 |
-| [创意工坊交互原型](design/skill-workshop-preview.md) | 新分支中的独立前端演示、打开方式、数据边界和本轮验证范围；不代表产品后端交付 |
 | [领域文档约定](agents/domain.md) | 何时更新术语和 ADR；不维护第二套术语表 |
 | [技能使用约定](agents/skill-usage.md) | UI 技能按任务触发必读；其他方法按需选择，不自动调用 TDD、多 Agent 或整套插件流程 |
 | [本地任务记录](agents/issue-tracker.md) | 多任务交接需要时使用本地工单；简单修改不强制工单与状态模板 |
