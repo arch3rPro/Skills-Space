@@ -5,6 +5,22 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {packageOperation} from '../src-tauri/resources/upstream/pi-packages.mjs';
 const original=process.env.SKILLS_SPACE_PI_TEST_INSTALL;
+test('listing without managed Pi distinguishes an absent marker from a broken release',async()=>{
+ const home=mkdtempSync(join(tmpdir(),'ss-no-pi-')),agent=join(home,'.pi/agent'),project=join(home,'project');
+ try {
+  mkdirSync(project);
+  for(const scope of ['',project]){
+   const {snapshot}=await packageOperation(home,agent,scope,{action:'list'});
+   assert.equal(snapshot.unavailable,true);
+   assert.deepEqual(snapshot.packages,[]);
+  }
+  assert.equal(existsSync(agent),false);
+  await assert.rejects(packageOperation(home,agent,'',{action:'install'}));
+  mkdirSync(join(agent,'install'),{recursive:true});
+  writeFileSync(join(agent,'install/current-version'),'1.3.0');
+  await assert.rejects(packageOperation(home,agent,'',{action:'list'}),{code:'ENOENT'});
+ } finally {rmSync(home,{recursive:true,force:true});}
+});
 function fixture() {
  const root=realpathSync(mkdtempSync(join(tmpdir(),'ss-pi-packages-'))),home=join(root,'home'),agent=join(home,'.pi/agent'),project=join(root,'project'),source=join(root,'package');
  for(const path of [agent,join(project,'.pi'),join(source,'extensions'),join(source,'skills/demo')])mkdirSync(path,{recursive:true});

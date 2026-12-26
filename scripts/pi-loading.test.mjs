@@ -50,6 +50,30 @@ test('Pi real component requests across remounts, scope changes, refresh and mut
  const selectedCase=process.env.SKILLS_SPACE_PI_LOADING_CASE;
  const scenario=(name,run)=>t.test(name,{skip:!!selectedCase&&!name.includes(selectedCase)},run);
  try {
+ await scenario('leaving project Pi during loading keeps a late unavailable result scoped to that project',async()=>{
+  calls=[];globalThis.piLoadingErrors=[];
+  let finish;
+  globalThis.piLoadingInvoke=async(command,args)=>{calls.push(args.request);return new Promise(resolve=>{finish=resolve;});};
+  await mount({target:project,active:false});
+  assert.equal(count(),1);assert.equal(lastSummary.loading,true);
+  await update({away:true});
+  await act(async()=>{finish({snapshot:{unavailable:true,packages:[],builtins:[],projectTrusted:false}});await tick();});
+  assert.deepEqual(globalThis.piLoadingErrors,[]);assert.equal(cache.peek(target),null);
+  await update({target:project,active:false});
+  assert.equal(count(),1);assert.equal(lastSummary.loading,false);assert.equal(lastSummary.count,null);
+  assert.deepEqual(globalThis.piLoadingErrors,[]);await unmount();
+  delete globalThis.piLoadingErrors;
+ });
+ await scenario('missing managed Pi keeps skill browsing quiet and supports retry',async()=>{
+  calls=[];globalThis.piLoadingErrors=[];
+  globalThis.piLoadingInvoke=async(command,args)=>{calls.push(args.request);return {snapshot:{unavailable:true,packages:[],builtins:[],projectTrusted:false}};};
+  await mount({active:false,target:project});assert.equal(lastSummary.count,null);
+  await update({target:project});assert.deepEqual(globalThis.piLoadingErrors,[]);
+  assert(JSON.stringify(renderer.toJSON()).includes('未检测到受管的 Pi 安装'));
+  globalThis.piLoadingInvoke=normal;
+  await act(async()=>{await find('Button','刷新扩展包').props.onClick();await tick();});
+  assert.equal(lastSummary.count,1);await unmount();
+ });
  await scenario('menu remount and skill-detail back reuse one native read; locale and filters do not rescan',async()=>{
   calls=[];globalThis.piLoadingInvoke=normal;await mount();assert.equal(count(),1);
   await update({away:true});await update({});assert.equal(count(),1,'menu return');

@@ -68,6 +68,10 @@ export async function packageContext(home,agent,project='') {
   return {home,agent,project,cwd,runtime,settings,manager,selector,all,texts,rawTexts,globalPath,projectPath,snapshot:{version:runtime.version,revision,projectTrusted:trust.trusted,packages,builtins:builtinResources}};
 }
 export async function packageOperation(home,agent,project,request) {
+  // A fresh profile can use skills without a managed Pi runtime.
+  if(request.action==='list'&&!lstatSync(join(agent,'install/current-version'),{throwIfNoEntry:false})){
+    return {snapshot:{unavailable:true,projectTrusted:false,packages:[],builtins:[]}};
+  }
   const ctx=await packageContext(home,agent,project);
   if(request.action==='list')return {snapshot:ctx.snapshot};
   if(request.revision!==ctx.snapshot.revision)throw Error('Pi packages or settings changed. Refresh the package list.');

@@ -4,7 +4,9 @@ import type { PiPackageResult } from './pi';
 export type PiResourceType = 'extensions' | 'skills' | 'prompts' | 'themes';
 export type PiResource = {id:string;path:string;name:string;type:PiResourceType;enabled:boolean;override:'inherit'|'load'|'unload'|null};
 export type PiExtensionPackage = {id:string;source:string;scope:'user'|'project';kind:'npm'|'git'|'local';path:string|null;name:string;description:string;version:string|null;inherited:boolean;delta:boolean;canRemove:boolean;canUpdate:boolean;resources:PiResource[]};
-export type PiPackageInventory = {version:string;revision:string;projectTrusted:boolean;packages:PiExtensionPackage[];builtins:PiResource[]};
+export type PiPackageInventory =
+  | {unavailable:true;version?:never;revision?:never;projectTrusted:false;packages:[];builtins:[]}
+  | {unavailable?:false;version:string;revision:string;projectTrusted:boolean;packages:PiExtensionPackage[];builtins:PiResource[]};
 export type PiInventoryResult = {snapshot:PiPackageInventory;update?:PiPackageResult};
 export function piResourceTypeLabel(type:PiResourceType,zh:boolean) {
  const labels={extensions:['扩展','Extensions'],skills:['技能','Skills'],prompts:['提示词模板','Prompt templates'],themes:['主题','Themes']};

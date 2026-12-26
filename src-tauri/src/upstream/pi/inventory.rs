@@ -79,6 +79,9 @@ fn run(engine: &Engine, request: Request) -> Result<serde_json::Value, String> {
         return Ok(listed);
     }
     let snapshot = &listed["snapshot"];
+    if snapshot["unavailable"] == true {
+        return Err("Package operations require a qualified managed Pi installation.".into());
+    }
     if request.revision.as_deref() != snapshot["revision"].as_str() {
         return Err("Pi packages or settings changed. Refresh the package list.".into());
     }
