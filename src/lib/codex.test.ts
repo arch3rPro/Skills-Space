@@ -164,8 +164,8 @@ import {codexCheckLabel,type CodexPluginCheck} from './codex.ts';
 test('local plugin checks distinguish equality, version identifiers, content changes and failure',()=>{
  const checked:CodexPluginCheck={unmappedRules:[],affectedRules:[],installedPath:null,pluginId:'p@m',revision:'r',candidateComponents:['skills'],candidateSkillCount:2,installedVersion:'local',candidateVersion:'other',currentContentFingerprint:'a',candidateContentFingerprint:'b',baselineContentFingerprint:null,sourcePath:'/source',status:'versionChanged',reason:null,localState:'unknown',canUpdate:true,recovery:false};
  assert.equal(codexCheckLabel(undefined,true),'尚未检查');
- assert.equal(codexCheckLabel(checked,true),'来源版本不同');
- assert.equal(codexCheckLabel({...checked,status:'contentChanged'},true),'内容变化，版本未变');
+ assert.equal(codexCheckLabel(checked,true),'与来源版本不一致');
+ assert.equal(codexCheckLabel({...checked,status:'contentChanged'},true),'内容有变化，版本号未变');
  assert.equal(codexCheckLabel({...checked,status:'current'},true),'已是最新内容');
  for(const status of ['removed','unavailable','recovery','failed'])assert.doesNotMatch(codexCheckLabel({...checked,status},true),/最新|一致/);
 });

@@ -1,6 +1,6 @@
 # Release workflow
 
-Latest stable release: [v0.1.0](https://github.com/arch3rPro/Skills-Space/releases/tag/v0.1.0), published with explicit user approval on 2026-11-03. All five installers and both metadata assets are attached; publication reused the verified draft without rebuilding. Historical preparation records below retain their original status.
+Latest stable release: [v0.2.0](https://github.com/arch3rPro/Skills-Space/releases/tag/v0.2.0), published on 2026-11-13 with five installers and both metadata assets. Use [the 0.3.0 release notes](../releases/0.3.0.md) for the next release. Historical preparation records below retain their original status.
 
 ## Authorization and triggers
 
