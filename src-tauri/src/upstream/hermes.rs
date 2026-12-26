@@ -345,7 +345,7 @@ pub(super) fn paths(root: &Path, warnings: &mut Vec<String>) -> Vec<PathBuf> {
             if entry.path().is_dir() {
                 visit(&entry.path(), depth + 1, seen, count, result, warnings);
             } else if entry.path().is_symlink() && !entry.path().exists() {
-                warnings.push(format!("Broken link: {}", entry.path().display()));
+                warnings.push(super::link_warning(&entry.path()));
             }
         }
     }

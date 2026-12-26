@@ -1,7 +1,8 @@
+import { ApplicationUpdate } from "@/components/application-update";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { BookOpenIcon, BugIcon, ChevronDownIcon, DownloadIcon, RefreshCwIcon, ScrollTextIcon } from "lucide-react";
+import { BookOpenIcon, BugIcon, ChevronDownIcon, RefreshCwIcon, ScrollTextIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -23,10 +24,11 @@ type Release = {version:string;title:string;url:string;updatedAt:string;html:str
 type ReleaseNotes = {latest:string|null;releases:Release[]};
 const repository = "https://github.com/arch3rPro/Skills-Space";
 
-export function VersionSettings({zh,disabled}:{zh:boolean;disabled:boolean}) {
+export function VersionSettings({zh,disabled,onBusy}:{onBusy:(value:boolean)=>void;zh:boolean;disabled:boolean}) {
   const t=(cn:string,en:string)=>zh?cn:en;
   const language=useRef(zh);
   useEffect(()=>{language.current=zh;},[zh]);
+  const [canUpdate,setCanUpdate]=useState(false);
   const [versions,setVersions]=useState<Versions|null>(null);
   const [loading,setLoading]=useState(true);
   const [readFailed,setReadFailed]=useState(false);
@@ -42,6 +44,7 @@ export function VersionSettings({zh,disabled}:{zh:boolean;disabled:boolean}) {
   const notesOpen=useRef(false);
   useEffect(()=>{
     let active=true;
+    invoke<boolean>("application_can_update").then(value=>{if(active)setCanUpdate(value);}).catch(()=>setCanUpdate(false));
     invoke<Versions>("application_versions").then(value=>{if(active)setVersions(value);})
       .catch(()=>{if(active)setReadFailed(true);}).finally(()=>{if(active)setLoading(false);});
     return()=>{active=false;notesRequest.current++;};
@@ -96,7 +99,7 @@ export function VersionSettings({zh,disabled}:{zh:boolean;disabled:boolean}) {
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" disabled={disabled||loading||checking} aria-busy={checking} onClick={()=>void check()}><RefreshCwIcon data-icon="inline-start" aria-hidden="true" className={checking?"animate-spin motion-reduce:animate-none":undefined}/>{t("检查更新","Check updates")}</Button>
-          {app?.state==="available"&&app.url&&<Button size="sm" disabled={disabled} onClick={()=>{if(app.url)void openExternal(app.url);}}><DownloadIcon data-icon="inline-start" aria-hidden="true"/>{t("下载新版本","Download update")}</Button>}
+          {app?.state==="available"&&app.url&&app.latest&&<ApplicationUpdate key={app.latest} version={app.latest} disabled={disabled||checking} zh={zh} canUpdate={canUpdate} onBusy={onBusy} manual={()=>void openExternal(app.url!)} openExternal={openExternal} notes={notesLoading?undefined:notes?.releases.find(r=>r.version===app.latest)?.html??null} loadNotes={()=>{if(!notes)void loadNotes();}}/>}
           <Button variant="outline" size="sm" disabled={disabled} onClick={()=>setShowHelp(true)}><BookOpenIcon data-icon="inline-start" aria-hidden="true"/>{t("帮助","Help")}</Button>
           <Button variant="outline" size="sm" disabled={disabled} onClick={()=>void openExternal(`${repository}/issues/new`)}><BugIcon data-icon="inline-start" aria-hidden="true"/>{t("报告问题","Report issue")}</Button>
           <Button variant="outline" size="sm" disabled={disabled} onClick={openNotes}><ScrollTextIcon data-icon="inline-start" aria-hidden="true"/>{t("版本说明","Release notes")}</Button>

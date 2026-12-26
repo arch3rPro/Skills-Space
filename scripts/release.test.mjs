@@ -1,3 +1,4 @@
+import {createHash,generateKeyPairSync,sign} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, cpSync, rmSync, existsSync} from 'node:fs';
@@ -143,4 +144,37 @@ test('explicit per-platform sources preserve provenance and still reject mismatc
   assert.match(readFileSync(join(f.root,'release-output/RELEASE_NOTES.md'),'utf8'),/actions\/runs\/124/);
   mutateManifest(f,'windows-x64',value=>value.runId='125');
   assert.throws(()=>prepare(f.downloaded,f.releases,f.root,selected),/same selected build/);
+});
+
+test('signed builds publish only matching updater targets and reject a substituted package',t=>{
+  const f=fixture(t);
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+  const header=Buffer.from('ED12345678');
+  const packet=bytes=>Buffer.concat([header,bytes]).toString('base64');
+  const encode=text=>Buffer.from(text).toString('base64');
+  const key=encode('untrusted comment: fixture\n'+packet(publicKey.export({format:'der',type:'spki'}).subarray(-32)));
+  const signed={...env,SKILLS_SPACE_UPDATER_PUBLIC_KEY:key};
+  for (const p of platforms) {
+    const bundle=join(f.root,'src-tauri/target',p.target,'release/bundle');
+    mkdirSync(bundle,{recursive:true});
+    const ext=p.id.startsWith('macos')?'.app.tar.gz':p.extensions[0];
+    for (const suffix of new Set([...p.extensions,ext])) writeFileSync(join(bundle,'app'+suffix),p.id);
+    const sig=sign(null,createHash('blake2b512').update(p.id).digest(),privateKey);
+    const comment=sign(null,Buffer.concat([sig,Buffer.from('fixture')]),privateKey);
+    writeFileSync(join(bundle,'app'+ext+'.sig'),encode('untrusted comment: fixture\n'+packet(sig)+'\ntrusted comment: fixture\n'+comment.toString('base64')));
+    collect(p.id,f.root,signed);
+    cpSync(join(f.root,'release-artifacts',p.id),join(f.downloaded,'installers-'+p.id),{recursive:true});
+  }
+  prepare(f.downloaded,f.releases,f.root,signed);
+  const manifest=JSON.parse(readFileSync(join(f.root,'release-output/assets/latest.json'),'utf8'));
+  assert.deepEqual(Object.keys(manifest.platforms).sort(),['darwin-aarch64','darwin-x86_64','linux-x86_64','windows-x86_64']);
+  assert.match(manifest.platforms['linux-x86_64'].url,/linux-x64\.AppImage$/);
+  assert.match(manifest.platforms['darwin-aarch64'].url,/macos-arm64\.app\.tar\.gz$/);
+  assert.throws(()=>prepare(f.downloaded,f.releases,f.root,env),/public key mismatch/);
+  mutateManifest(f,'windows-x64',record=>{
+    const file=record.files.find(item=>item.name.endsWith('.exe'));
+    writeFileSync(join(f.downloaded,'installers-windows-x64',file.name),'different');
+    file.sha256=createHash('sha256').update('different').digest('hex');
+  });
+  assert.throws(()=>prepare(f.downloaded,f.releases,f.root,signed),/Invalid updater signature/);
 });

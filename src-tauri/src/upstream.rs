@@ -73,6 +73,10 @@ impl Drop for MutationGuard<'_> {
         inventory_cache::mutation_finished();
     }
 }
+pub(crate) fn install_update(install: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let _guard = MUTATION.try_lock()?;
+    install()
+}
 static MUTATION: MutationLock = MutationLock(Mutex::new(()));
 pub(super) fn bundled_version(app: &AppHandle) -> Result<String, String> {
     let value: serde_json::Value = serde_json::from_slice(
@@ -883,7 +887,7 @@ impl Engine {
                 {
                     if !path.is_dir() {
                         if path.is_symlink() {
-                            warnings.push(format!("Broken link: {}", path.display()));
+                            warnings.push(link_warning(path));
                         }
                         continue;
                     }
@@ -4654,6 +4658,14 @@ pub async fn upstream_local_directories(paths: Vec<String>) -> Result<Vec<LocalD
     tauri::async_runtime::spawn_blocking(move || local_directories(paths))
         .await
         .map_err(|error| error.to_string())
+}
+
+fn link_warning(path: &Path) -> String {
+    match fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("Broken link: {}", path.display()),
+        Err(_) => format!("Cannot inspect link: {}", path.display()),
+        Ok(_) => format!("Link is not a directory: {}", path.display()),
+    }
 }
 
 // Opening a user-selected local folder must not rediscover every Agent or

@@ -50,7 +50,7 @@ fn absent(path: &Path) -> bool {
 
 // Follow the selected scope root once (e.g. /var -> /private/var), but reject
 // redirected installation roots, link chains and non-directory ancestors.
-fn safe_parent(root: &Path, path: &Path) -> bool {
+pub(super) fn safe_parent(root: &Path, path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };

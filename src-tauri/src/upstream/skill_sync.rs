@@ -1,5 +1,6 @@
 //! Local distribution. Original lifecycle locks are read-only here.
 use super::*;
+pub mod diagnostics;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2006,6 +2007,52 @@ mod tests {
             .unwrap()
             .iter()
             .all(|i| i.status == "complete"));
+    }
+    #[test]
+    fn diagnostics_standalone_link_requires_same_missing_destination() {
+        let (_temp, e, _o) = fixture();
+        let path = e.home.join(".claude/skills/stale");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let source = e.home.join("missing");
+        shared_installs::link_directory(&source, &path).unwrap();
+        let report = diagnostics::report(&e, &global()).unwrap();
+        let repair = &report.repairs[0];
+        fs::create_dir(&source).unwrap();
+        assert!(diagnostics::apply_repair(&e, &global(), repair).is_err());
+        assert!(path.is_symlink());
+        fs::remove_dir(&source).unwrap();
+        diagnostics::apply_repair(&e, &global(), repair).unwrap();
+        assert!(absent(&path));
+    }
+    #[test]
+    fn diagnostics_restore_missing_targets_and_reject_replacements() {
+        for copy in [true, false] {
+            let (_temp, e, o) = fixture();
+            apply(&e, &operation(&e, &o, copy, vec!["claude-code".into()])).unwrap();
+            let path = e.home.join(".claude/skills/fixture-skill");
+            remove_destination(&path).unwrap();
+            let report = diagnostics::report(&e, &global()).unwrap();
+            let repair = &report.repairs[0];
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("keep"), "local").unwrap();
+            assert!(diagnostics::apply_repair(&e, &global(), repair).is_err());
+            assert!(path.join("keep").exists());
+            fs::remove_dir_all(&path).unwrap();
+            diagnostics::apply_repair(&e, &global(), repair).unwrap();
+            assert!(path.join("SKILL.md").is_file());
+            assert_eq!(path.is_symlink(), !copy);
+            assert!(diagnostics::report(&e, &global())
+                .unwrap()
+                .repairs
+                .is_empty());
+            if !copy {
+                fs::remove_dir_all(&o.path).unwrap();
+                let report = diagnostics::report(&e, &global()).unwrap();
+                diagnostics::apply_repair(&e, &global(), &report.repairs[0]).unwrap();
+                assert!(absent(&path));
+                assert!(read(&e).unwrap().records.is_empty());
+            }
+        }
     }
     #[test]
     fn broken_link_cleanup_uses_existing_removal_review_and_never_deletes_replacements() {

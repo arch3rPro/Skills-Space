@@ -27,6 +27,9 @@ export function groupDirectoryDiagnostics(results: DiagnosticResult[]) {
 export function directoryDiagnosticMessage(message: string, zh: boolean): string {
   if (!zh) return message;
   if (message === "DSH configuration reader is unavailable for this installation") return "无法读取 DSH 配置：当前安装未提供兼容的配置读取模块。";
+  if (message.startsWith("Cannot inspect link: ")) return message.replace("Cannot inspect link: ", "无法访问链接，请检查权限：");
+  if (message.startsWith("Link is not a directory: ")) return message.replace("Link is not a directory: ", "链接目标不是目录：");
+  if (message.startsWith("Check sync source: ")) return message.replace("Check sync source: ", "同步目标缺失，请核对原技能并重新同步：");
   if (message.startsWith("Broken link: ")) return `失效链接：${message.slice(13)}`;
   const bundle = /^DSH (.+): bundle (.+) (could not be resolved|configuration could not be read|is incompatible with runtime (.+))$/.exec(message);
   if (bundle) {

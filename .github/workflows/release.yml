@@ -27,6 +27,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      SKILLS_SPACE_UPDATER_PUBLIC_KEY: ${{ vars.SKILLS_SPACE_UPDATER_PUBLIC_KEY }}
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       PLATFORM_RUNS: ${{ inputs.platform_runs }}
       BUILD_SHA: ${{ github.sha }}

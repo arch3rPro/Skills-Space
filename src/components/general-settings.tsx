@@ -2,7 +2,7 @@ import { WorkshopDirectorySettings } from '@/components/workshop-directory-setti
 import { VersionSettings } from "@/components/version-settings";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { DirectoryDiagnostics } from "@/components/directory-diagnostics";
+import { DirectoryDiagnostics, type DiagnosticActions } from "@/components/directory-diagnostics";
 import { InstallModeField } from "@/components/install-mode-field";
 import { NodeRuntimeSettings } from "@/components/node-runtime-settings";
 import type { Preferences } from "@/lib/upstream";
@@ -16,7 +16,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { notifyError } from "@/lib/notifications";
 import { HelpPopover } from "@/components/help-popover";
 
-export function GeneralSettings({ preferences, disabled, home, onChange }: { preferences: Preferences; disabled: boolean; home: string; onChange: (change: Partial<Preferences>) => void }) {
+export function GeneralSettings({ preferences, disabled, home, onChange, actions }: { actions: DiagnosticActions; preferences: Preferences; disabled: boolean; home: string; onChange: (change: Partial<Preferences>) => void }) {
   const zh = preferences.language === "zh-CN";
   const translation = preferences.translation ?? { enabled: false, provider: "google" as const, targetLanguage: "zh-CN" as const, aiBaseUrl: "", aiModel: "", microsoftRegion: "" };
   const [credential, setCredential] = useState("");
@@ -85,7 +85,7 @@ export function GeneralSettings({ preferences, disabled, home, onChange }: { pre
     </Card>
     <WorkshopDirectorySettings preferences={preferences} disabled={disabled} home={home} onChange={onChange} />
     <NodeRuntimeSettings zh={zh} disabled={disabled} home={home} />
-    <DirectoryDiagnostics projects={preferences.projects} home={home} zh={zh} disabled={disabled} />
-    <VersionSettings zh={zh} disabled={disabled} />
+    <DirectoryDiagnostics actions={actions} key={JSON.stringify(preferences.projects)} projects={preferences.projects} home={home} zh={zh} disabled={disabled} />
+    <VersionSettings onBusy={actions.busy} zh={zh} disabled={disabled} />
   </div>;
 }

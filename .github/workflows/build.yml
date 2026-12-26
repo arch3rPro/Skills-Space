@@ -90,8 +90,15 @@ jobs:
       - name: Build installers (includes resource staging and frontend compilation)
         env:
           APPLE_SIGNING_IDENTITY: '-'
-        run: pnpm tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" -- --locked
+          SKILLS_SPACE_UPDATER_PUBLIC_KEY: ${{ vars.SKILLS_SPACE_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node scripts/release.mjs updater-config
+          pnpm tauri build --config updater-build.json --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" -- --locked
       - name: Collect installers and provenance
+        env:
+          SKILLS_SPACE_UPDATER_PUBLIC_KEY: ${{ vars.SKILLS_SPACE_UPDATER_PUBLIC_KEY }}
         run: node scripts/release.mjs collect "${{ matrix.id }}"
       - uses: actions/upload-artifact@v4
         with:

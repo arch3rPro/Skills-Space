@@ -849,9 +849,9 @@ function App() {
     if (target.projectPath === project.path) { setTarget(globalTarget); setSelectedAgent(""); }
     void save({ ...preferences, projects: preferences.projects.filter(item => item.path !== project.path), collapsedSections: preferences.collapsedSections.filter(key => key !== project.path) });
   }
-  function startInstall(prefill = "", agents: string[] = [], skills: string[] = []) {
+  function startInstall(prefill = "", agents: string[] = [], skills: string[] = [], scope:Target = target) {
     setResult(null); setWizardError("");
-    setWizard({ eveSubagents: ["root"], includeInternal: false, step: 0, source: prefill, inspection: null, skills, agents, target: { ...target }, catalog, copy: preferences.installMode === "copy" });
+    setWizard({ eveSubagents: ["root"], includeInternal: false, step: 0, source: prefill, inspection: null, skills, agents, target: { ...scope }, catalog, copy: preferences.installMode === "copy" });
   }
   function startSkillSync(skill: InstalledSkill) {
     const origin = skill.path;
@@ -899,9 +899,8 @@ function App() {
     } catch (reason) { setDependencyError(String(reason),t("依赖技能安装未完成，请重新检查技能。","Dependency installation did not finish. Inspect skills again.")); setDependencyFlow((current) => current ? { ...current, step:1, plan: null } : null); await refresh(dependencyFlow.target); }
     finally { setBusy(false); }
   }
-  function startRestore() {
+  function startRestore(scope:Target = {...target}) {
     setRestoreError(""); setResult(null);
-    const scope = {...target};
     setRestoration({ target: scope, records:null, plan: null, result: null });
     void readRestoreRecords(scope);
   }
@@ -1540,7 +1539,7 @@ function App() {
             <ActionMenu fitContent={page === "installed" || target.scope === "project"} label={t("更多技能操作", "More skill actions")} disabled={busy || loading} groups={[
               page === "installed" && ambiguous.size > 0 && (duplicateReview.failed || [...reviewGroups.values()].some(needsReview)) ? [duplicateAction(null)] : [],
               showSkillAuthoringActions ? [{label:t("技能测试", "Test skill"),run:() => startUse(),disabled:!inventory,icon:<TerminalIcon aria-hidden="true" />}] : [],
-              [...(showSkillAuthoringActions && page === "installed" ? [{label:t("创建技能", "Create skill"),run:startCreation,icon:<FilePlusIcon aria-hidden="true" />}] : []),...(target.scope === "project" ? [{label:t("从项目导入", "Project import"),run:startDependencies,icon:<PackagePlusIcon aria-hidden="true" />},{label:t("重新安装", "Reinstall"),run:startRestore,icon:<RotateCcwIcon aria-hidden="true" />}] : [])],
+              [...(showSkillAuthoringActions && page === "installed" ? [{label:t("创建技能", "Create skill"),run:startCreation,icon:<FilePlusIcon aria-hidden="true" />}] : []),...(target.scope === "project" ? [{label:t("从项目导入", "Project import"),run:startDependencies,icon:<PackagePlusIcon aria-hidden="true" />},{label:t("重新安装", "Reinstall"),run:()=>startRestore(),icon:<RotateCcwIcon aria-hidden="true" />}] : [])],
             ]} />
             <Hint text={t("安装技能", "Add skill")} disabled={busy || loading || !inventory || page === "agents" && !currentAgent}><Button disabled={busy || loading || !inventory || page === "agents" && !currentAgent} aria-label={t("安装技能", "Add skill")} onClick={() => startInstall("", page === "agents" && selectedAgent ? [selectedAgent] : [])}><PackagePlusIcon data-icon="inline-start" aria-hidden="true" /><span>{t("安装技能", "Add skill")}</span></Button></Hint>
           </div>
@@ -1572,7 +1571,11 @@ function App() {
         <header className="page-heading mb-6"><h1 className="text-2xl font-medium tracking-tight">{labels.settings}</h1></header>
         <Tabs activationMode="manual" value={settingsSection} className="gap-6" onValueChange={section => { if (section === "global" || section === "agents" || section === "appearance") guardPi(()=>setSettingsSection(section)); }}><TabsList variant="quiet" className="page-tabs settings-tabs" aria-label={labels.settings}>{[{id:"global",label:t("全局设置", "General"),icon:Settings2Icon},{id:"agents",label:t("智能体", "Agents"),icon:LayoutDashboardIcon},{id:"appearance",label:t("外观主题", "Appearance"),icon:PaletteIcon}].map(({id,label,icon:Icon}) => <TabsTrigger key={id} value={id}><Icon aria-hidden="true" />{label}</TabsTrigger>)}</TabsList><TabsContent value={settingsSection} className="w-full">
 
-        {settingsSection === "global" && <GeneralSettings preferences={preferences} disabled={saving || busy} home={home} onChange={change => void save({ ...preferences, ...change })} />}
+        {settingsSection === "global" && <GeneralSettings actions={{
+          busy:setBusy, refresh:()=>void refresh(), edit:setProjectEditor, forget:forgetProject,
+          restore:startRestore, install:(scope,name,source)=>startInstall(source,[],[name],scope),
+          dsh:scope=>{setTarget(scope);setSettingsCodex(false);setSettingsPi(false);setSettingsHermes(false);setSettingsDsh(true);setSettingsSection("agents");}
+        }} preferences={preferences} disabled={saving || busy} home={home} onChange={change => void save({ ...preferences, ...change })} />}
         {settingsSection === "appearance" && <AppearanceSettings preferences={preferences} disabled={saving || busy} onChange={change => void save({ ...preferences, ...change })} />}
         {settingsSection === "agents" && <><div hidden={settingsCodex || settingsPi || settingsDsh || settingsHermes}><AgentManagement status={settingsFilters.status} onStatus={setSettingsAgentStatus} agents={catalog} order={preferences.agentOrder} counts={skillCountByAgent} zh={zh} home={home} disabled={saving || busy} loading={loading} query={settingsAgentQuery} onQuery={setSettingsAgentQuery} onRefresh={() => void refresh()} isVisible={isVisible} onVisible={setVisible} onOrder={agentOrder => save({...preferences, agentOrder})} onOpen={id => {if(id === "codex")setSettingsCodex(true);else if(id === "pi")setSettingsPi(true); else if(id === "deepseek-harness"){setSettingsDsh(true);}else if(id === "hermes-agent")setSettingsHermes(true);}} /></div> {settingsCodex && <CodexSettings ref={codexEditor} zh={zh} home={home} disabled={saving || busy} onBack={() => setSettingsCodex(false)} onBusy={setBusy} onSaved={() => void refresh()} />} {settingsPi && <PiManagement ref={piEditor} zh={zh} home={home} projects={preferences.projects} initialTarget={target} disabled={saving || busy} onBack={() => setSettingsPi(false)} onBusy={setBusy} onSaved={() => {piPackageCache.invalidate();void refresh();}} />}{settingsHermes&&<HermesManagement ref={hermesEditor} home={home} projects={preferences.projects} initialTarget={target} zh={zh} disabled={saving||busy} onBusy={setBusy} onSaved={()=>void refresh()} onBack={()=>setSettingsHermes(false)}/>}{settingsDsh && <DshManagement ref={dshEditor} home={home} projects={preferences.projects} initialTarget={target} zh={zh} disabled={busy} onBusy={setBusy} onSaved={()=>void refresh()} contexts={dshContexts}
           policyInventory={inventory?.dsh?.policy} onContext={(_scope,key,path)=>setDshContext(target,key,'settings',path)} onBack={() => setSettingsDsh(false)} />}</>}

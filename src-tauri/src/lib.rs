@@ -1,3 +1,4 @@
+mod app_update;
 mod marketplace;
 mod preferences;
 mod translation;
@@ -9,6 +10,9 @@ mod window_controls;
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            if app_update::application_can_update(app.handle().clone()) {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let preferences = preferences::read(app.handle()).map_err(std::io::Error::other)?;
             preferences::theme(app.handle(), &preferences.theme);
             Ok(())
@@ -19,6 +23,11 @@ pub fn run() {
             upstream::node_runtime::application_node_status,
             upstream::node_runtime::application_node_detect,
             upstream::node_runtime::application_node_select,
+            upstream::skill_sync::diagnostics::directory_report,
+            upstream::skill_sync::diagnostics::directory_repair,
+            app_update::application_can_update,
+            app_update::application_install_update,
+            app_update::application_restart,
             versions::application_versions,
             versions::application_check_versions,
             versions::application_release_notes,
