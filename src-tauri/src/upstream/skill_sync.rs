@@ -253,15 +253,10 @@ fn fingerprint_files(path: &Path, ignore_cache: bool) -> Result<String, String> 
             if kind.is_dir() {
                 visit(hash, root, &entry.path(), ignore_cache)?;
             } else if kind.is_file() {
-                file(
-                    hash,
-                    &entry.path(),
-                    &entry
-                        .path()
-                        .strip_prefix(root)
-                        .map_err(|e| e.to_string())?
-                        .to_string_lossy(),
-                )?;
+                // Match tree_signature's member names even on Windows.
+                let path = entry.path();
+                let relative = path.strip_prefix(root).map_err(|e| e.to_string())?;
+                file(hash, &path, &relative_path_text(relative))?;
             } else {
                 return Err("Skill contains unsupported links or special files.".into());
             }
@@ -1148,7 +1143,10 @@ pub(super) fn comparison_source(
         .records
         .iter()
         .find(|r| {
-            r.copy && &r.target == target && r.name == skill.name && r.destination == skill.path
+            r.copy
+                && &r.target == target
+                && r.name == skill.name
+                && Path::new(&r.destination) == Path::new(&skill.path)
         })
         .ok_or("This skill has no recorded source for comparison.")?;
     destination(engine, relation)?;

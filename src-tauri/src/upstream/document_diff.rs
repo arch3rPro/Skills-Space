@@ -66,8 +66,10 @@ fn inspected(
         .skills
         .iter()
         .find(|s| {
-            s.path == path
-                && (s.cli_managed || !fresh && s.source_type.as_deref() == Some("local-sync"))
+            (s.cli_managed && s.path == path)
+                || (!fresh
+                    && s.source_type.as_deref() == Some("local-sync")
+                    && Path::new(&s.path) == Path::new(path))
         })
         .ok_or("This skill has no recorded source for comparison.")?;
     let root = fs::canonicalize(&skill.path).map_err(|e| e.to_string())?;
