@@ -489,10 +489,10 @@ test('store installation counts are compact while exact and view-specific metric
  assert.equal(compactInstalls(123456,true),'123.5K');assert.equal(compactInstalls(123456,false),'123.5K');
  assert.equal(compactInstalls(123456789,true),'123.5M');
  assert.equal(marketplaceMetric(storeSkill,'alltime',true),'安装量：123,456');
- assert.match(marketplaceMetric(storeSkill,'trending',true),/24h安装量/);
- assert.equal(marketplaceMetric(storeSkill,'hot',true),'1h安装量：123,456');
- assert.equal(marketplaceMetric({...storeSkill,change:-3},'hot',true),'1h安装量：123,456');
- assert.equal(marketplaceChange(-3,true)?.description,'较昨日同时段减少 3');
+ assert.match(marketplaceMetric(storeSkill,'trending',true),/周安装量/);
+ assert.equal(marketplaceMetric(storeSkill,'hot',true),'周安装量：123,456');
+ assert.equal(marketplaceMetric({...storeSkill,change:-3},'hot',true),'周安装量：123,456');
+ assert.equal(marketplaceChange(-3,true)?.description,'较上周减少 3');
  assert.doesNotMatch(marketplaceMetric({...storeSkill,change:null},'hot',true),/昨日/);
 });
 test('store website source identity is separate from repository installation eligibility',()=>{
@@ -619,26 +619,26 @@ test('metadata-required resource reads migrate old cache without losing it on fa
  assert.deepEqual(result.metadata,{topics:[]});assert.equal(await load('id'),result);assert.equal(calls,2);
 });
 
-test('period metrics retain the selected board unit and separate the exact count from hot growth',()=>{
+test('period metrics retain the selected board unit and separate the exact count from weekly growth',()=>{
  const skill={...storeSkill,installs:291,change:219};
- assert.deepEqual(marketplaceMetricParts(skill,'trending',true),{label:'24h安装量',value:'291'});
- assert.deepEqual(marketplaceMetricParts(skill,'hot',true),{label:'1h安装量',value:'291'});
- assert.deepEqual(marketplaceMetricParts(skill,'hot',false),{label:'1h Installs',value:'291'});
- assert.deepEqual(marketplaceMetricParts(skill,'trending',false),{label:'24h Installs',value:'291'});
- assert.equal(marketplaceMetric(skill,'hot',true),'1h安装量：291');
+ assert.deepEqual(marketplaceMetricParts(skill,'trending',true),{label:'周安装量',value:'291'});
+ assert.deepEqual(marketplaceMetricParts(skill,'hot',true),{label:'周安装量',value:'291'});
+ assert.deepEqual(marketplaceMetricParts(skill,'hot',false),{label:'Weekly installs',value:'291'});
+ assert.deepEqual(marketplaceMetricParts(skill,'trending',false),{label:'Weekly installs',value:'291'});
+ assert.equal(marketplaceMetric(skill,'hot',true),'周安装量：291');
  for(const board of ['alltime','search'] as const){assert.equal(marketplaceMetric(skill,board,true),'安装量：291');assert.equal(marketplaceMetric(skill,board,false),'Installs: 291');}
- assert.equal(marketplaceMetric(skill,'trending',true),'24h安装量：291');
+ assert.equal(marketplaceMetric(skill,'trending',true),'周安装量：291');
 });
 test('hourly change uses absolute magnitude with explicit up down flat and absent semantics',()=>{
- assert.deepEqual(marketplaceChange(219,true),{direction:'up',amount:219,description:'较昨日同时段增加 219'});
- assert.deepEqual(marketplaceChange(-12345,true),{direction:'down',amount:12345,description:'较昨日同时段减少 12,345'});
- assert.deepEqual(marketplaceChange(0,true),{direction:'flat',amount:0,description:'与昨日同时段持平'});
+ assert.deepEqual(marketplaceChange(219,true),{direction:'up',amount:219,description:'较上周增加 219'});
+ assert.deepEqual(marketplaceChange(-12345,true),{direction:'down',amount:12345,description:'较上周减少 12,345'});
+ assert.deepEqual(marketplaceChange(0,true),{direction:'flat',amount:0,description:'与上周持平'});
  assert.equal(marketplaceChange(null,true),null);
- assert.equal(marketplaceChange(-3,false)?.description,'Decreased by 3 compared with the same hour yesterday');
- assert.equal(marketplaceChange(0,false)?.description,'Unchanged from the same hour yesterday');
- assert.equal(marketplaceChange(3,false)?.description,'Increased by 3 compared with the same hour yesterday');
- assert.equal(marketplaceMetric({...storeSkill,installs:291,change:null},'hot',true),'1h安装量：291');
- assert.equal(marketplaceMetric({...storeSkill,installs:291,change:0},'hot',true),'1h安装量：291');
+ assert.equal(marketplaceChange(-3,false)?.description,'Decreased by 3 compared with last week');
+ assert.equal(marketplaceChange(0,false)?.description,'Unchanged from last week');
+ assert.equal(marketplaceChange(3,false)?.description,'Increased by 3 compared with last week');
+ assert.equal(marketplaceMetric({...storeSkill,installs:291,change:null},'hot',true),'周安装量：291');
+ assert.equal(marketplaceMetric({...storeSkill,installs:291,change:0},'hot',true),'周安装量：291');
 });
 
 test('search uses the selected 12 24 or 48 page size without reordering or dropping the capped 100 results',()=>{

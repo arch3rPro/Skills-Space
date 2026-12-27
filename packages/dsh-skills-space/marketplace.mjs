@@ -1,5 +1,5 @@
 const origin = 'https://www.skills.sh';
-const boardNames = { alltime: 'all-time', trending: 'trending', hot: 'hot' };
+const boards = ['alltime', 'trending', 'hot'];
 const pageSizes = [12, 24, 36, 48];
 const chunkSize = 200;
 const bodyLimit = 16 * 1024 * 1024;
@@ -211,16 +211,28 @@ export async function marketplace(params, signal) {
     const items = data.skills.slice(0, 100).map(marketplaceSkill).filter(item => !owner || item.source.split('/')[0].toLowerCase() === owner);
     return Response.json([...new Map(items.map(item => [item.id, item])).values()]);
   }
-  const board = Object.hasOwn(boardNames, view) ? boardNames[view] : undefined;
+
   const page = Number(params.get('page'));
   const pageSize = Number(params.get('size'));
-  if (!board || !Number.isSafeInteger(page) || page < 1 || page > 10000 || !pageSizes.includes(pageSize)) return Response.json({ error: 'board' }, { status: 400 });
+  if (!boards.includes(view) || !Number.isSafeInteger(page) || page < 1 || page > 10000 || !pageSizes.includes(pageSize)) return Response.json({ error: 'board' }, { status: 400 });
   const offset = (page - 1) * pageSize;
-  const first = Math.floor(offset / chunkSize) + 1;
+  const first = Math.floor(offset / chunkSize);
   const localOffset = offset % chunkSize;
-  const readChunk = index => json(`${origin}/api/skills/${board}/${index}`, signal);
-  const data = await readChunk(first);
+  const readChunk = index => json(`${origin}/api/skills/all-time/${index}`, signal);
+  const data = await readChunk(view === "alltime" ? first : 0);
   if (!Array.isArray(data.skills) || data.skills.length > chunkSize || !Number.isSafeInteger(data.total) || data.total < 0) throw new Error('Invalid leaderboard');
+  if (view !== 'alltime') {
+    const ranked = data.skills.flatMap(item => {
+      const weeks = item.weeklyInstalls;
+      if (!Array.isArray(weeks) || weeks.length < 2 || !weeks.every(n => Number.isSafeInteger(n) && n >= 0)) return [];
+      return [marketplaceSkill({ ...item, installs: weeks.at(-1), change: weeks.at(-1) - weeks.at(-2) })];
+    });
+    if (!ranked.length) throw new Error('Weekly installation data unavailable');
+    ranked.sort((a, b) => (view === 'trending' ? b.change - a.change : 0) || b.installs - a.installs);
+    const totalPages = Math.ceil(ranked.length / pageSize);
+    const current = Math.min(page, totalPages);
+    return Response.json({ skills: ranked.slice((current - 1) * pageSize, current * pageSize), page: current, total: ranked.length, totalPages, stale: false, fetchedAt: Math.floor(Date.now() / 1000) });
+  }
   let rows = data.skills.slice(localOffset, localOffset + pageSize);
   if (rows.length < pageSize && data.hasMore) rows = rows.concat((await readChunk(first + 1)).skills.slice(0, pageSize - rows.length));
   return Response.json({ skills: rows.map(marketplaceSkill), page, total: data.total, totalPages: Math.max(1, Math.ceil(data.total / pageSize)), stale: false, fetchedAt: Math.floor(Date.now() / 1000) });

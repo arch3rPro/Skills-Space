@@ -27,6 +27,8 @@ pub struct MarketplaceSkill {
     pub name: String,
     pub source: String,
     pub installs: u64,
+    #[serde(default)]
+    weekly_installs: Vec<u64>,
     pub previewable: bool,
     pub description: Option<String>,
     pub change: Option<i64>,
@@ -117,6 +119,10 @@ fn skill(value: &serde_json::Value) -> Result<MarketplaceSkill, String> {
             .as_str()
             .filter(|s| !s.trim().is_empty())
             .map(|s| s.chars().take(2000).collect()),
+        weekly_installs: value["weeklyInstalls"]
+            .as_array()
+            .and_then(|weeks| weeks.iter().map(|v| v.as_u64()).collect())
+            .unwrap_or_default(),
         change: value["change"].as_i64(),
         is_official: value["isOfficial"].as_bool().unwrap_or(false),
     })
@@ -148,13 +154,10 @@ fn response(url: reqwest::Url) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Discovery response is not UTF-8.".into())
 }
 fn board_url(board: &str, page: usize) -> Result<reqwest::Url, String> {
-    let view = match board {
-        "alltime" => "all-time",
-        "trending" => "trending",
-        "hot" => "hot",
-        _ => return Err("Unknown leaderboard.".into()),
-    };
-    reqwest::Url::parse(&format!("https://www.skills.sh/api/skills/{view}/{page}"))
+    if board != "alltime" {
+        return Err("Unknown leaderboard.".into());
+    }
+    reqwest::Url::parse(&format!("https://www.skills.sh/api/skills/all-time/{page}"))
         .map_err(|e| e.to_string())
 }
 fn parse_chunk(body: &str) -> Result<Chunk, String> {
@@ -219,12 +222,56 @@ fn chunk_slot(board: &str, page: usize) -> Result<ChunkSlot, String> {
         .or_insert_with(|| Arc::new(Mutex::new(None)))
         .clone())
 }
+// skills.sh now publishes weekly samples on the all-time board only.
+fn weekly_board(mut record: CachedChunk, board: &str) -> Result<CachedChunk, String> {
+    let rows = &mut record.chunk.skills;
+    rows.retain_mut(|row| {
+        let [.., previous, latest] = row.weekly_installs.as_slice() else {
+            return false;
+        };
+        let Ok(delta) = i64::try_from(i128::from(*latest) - i128::from(*previous)) else {
+            return false;
+        };
+        row.installs = *latest;
+        row.change = Some(delta);
+        true
+    });
+    if rows.is_empty() {
+        return Err("Weekly installation data unavailable.".into());
+    }
+    rows.sort_by_key(|row| {
+        std::cmp::Reverse((
+            if board == "trending" {
+                row.change
+            } else {
+                None
+            },
+            row.installs,
+        ))
+    });
+    record.chunk.total = rows.len();
+    record.chunk.has_more = false;
+    Ok(record)
+}
 fn load_chunk(
     board: &str,
     page: usize,
     refresh: bool,
     directory: Option<&Path>,
 ) -> Result<CachedChunk, String> {
+    if matches!(board, "trending" | "hot") {
+        let mut source = load_chunk("alltime", 0, refresh, directory)?;
+        if !refresh
+            && source
+                .chunk
+                .skills
+                .iter()
+                .all(|s| s.weekly_installs.is_empty())
+        {
+            source = load_chunk("alltime", 0, true, directory)?;
+        }
+        return weekly_board(source, board);
+    }
     let url = board_url(board, page)?;
     let slot = chunk_slot(board, page)?;
     // A per-page slot coalesces simultaneous reads without blocking other boards.
@@ -417,7 +464,27 @@ mod tests {
         }
     }
     #[test]
-    fn public_board_contract_preserves_hot_order_and_metrics() {
+    fn weekly_rankings_use_latest_two_samples_and_preserve_totals() {
+        let body = json!({"skills":[
+            {"source":"o/r","skillId":"a","name":"A","installs":100,"weeklyInstalls":[5,34,30]},
+            {"source":"o/r","skillId":"b","name":"B","installs":80,"weeklyInstalls":[2,12]},
+            {"source":"o/r","skillId":"c","name":"C","installs":3}
+        ],"total":3,"hasMore":false});
+        let source = CachedChunk {
+            fetched_at: 1,
+            chunk: parse_chunk(&body.to_string()).unwrap(),
+        };
+        let hot = weekly_board(source.clone(), "hot").unwrap();
+        let trend = weekly_board(source.clone(), "trending").unwrap();
+        assert_eq!(hot.chunk.total, 2);
+        assert_eq!(hot.chunk.skills[0].installs, 30);
+        assert_eq!(hot.chunk.skills[0].change, Some(-4));
+        assert_eq!(trend.chunk.skills[0].skill_id, "b");
+        assert_eq!(trend.chunk.skills[0].change, Some(10));
+        assert_eq!(source.chunk.skills[0].installs, 100);
+    }
+    #[test]
+    fn public_board_contract_preserves_source_order_and_metrics() {
         let body = json!({"skills":[
             {"source":"owner/repo","skillId":"low-count","name":"Low count","installs":3,"change":3,"isOfficial":true},
             {"source":"owner/repo","skillId":"high-count","name":"High count","installs":100,"change":1}
@@ -434,16 +501,10 @@ mod tests {
         assert!(page.skills[0].is_official);
         assert!(page.skills[0].description.is_none());
         assert!(!page.skills[1].is_official);
-        for (board, view) in [
-            ("alltime", "all-time"),
-            ("trending", "trending"),
-            ("hot", "hot"),
-        ] {
-            assert_eq!(
-                board_url(board, 2).unwrap().as_str(),
-                format!("https://www.skills.sh/api/skills/{view}/2")
-            );
-        }
+        assert_eq!(
+            board_url("alltime", 2).unwrap().as_str(),
+            "https://www.skills.sh/api/skills/all-time/2"
+        );
         assert!(board_url("../hot", 0).is_err());
         for body in [
             "{}",

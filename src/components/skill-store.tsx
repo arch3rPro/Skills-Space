@@ -83,7 +83,7 @@ function StoreDescription({ skill, cache, load, zh, getScrollContainer }: { skil
   return <div ref={ref} className="min-h-10">
     {state === 'loading' ? <div className="flex flex-col gap-2" role="status" aria-label={zh ? '正在读取简介…' : 'Loading description…'}><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-2/3" /></div>
       : description ? <OverflowText text={description} className="line-clamp-2 leading-5" />
-      : state === 'failed' ? <span>{zh ? '简介暂不可用' : 'Description unavailable'}</span>
+      : state === 'failed' ? <span>{zh ? '简介暂不可用' : 'Description unavailable'} <Button type="button" size="xs" variant="link" onClick={read}>{zh ? '重试' : 'Retry'}</Button></span>
       : <span>{zh ? '暂无简介' : 'No description'}</span>}
   </div>;
 }
@@ -108,7 +108,7 @@ function StoreCards({ skills, metric, descriptions, loadDescription, disabled, i
         description={<StoreDescription skill={skill} cache={descriptions} load={loadDescription} zh={zh} getScrollContainer={getScrollContainer} />} />
       <InventoryCardFooter metadata={<Hint text={skill.source} focusable><span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"><SourceIcon className="size-3.5 shrink-0" aria-hidden="true" /><OverflowText text={skill.source} className="truncate" /></span></Hint>}>
         <Hint text={marketplaceMetric(skill, metric, zh)} focusable><span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs tabular-nums text-muted-foreground"><DownloadIcon className="size-3.5" aria-hidden="true" />{compactInstalls(skill.installs, zh)}</span></Hint>
-        {metric === 'hot' && <InstallationChange change={skill.change} zh={zh} compact />}
+        {(metric === 'hot' || metric === 'trending') && <InstallationChange change={skill.change} zh={zh} compact />}
         <span className="@[22rem]:hidden"><Hint text={!skill.previewable ? zh ? '该来源暂不支持安装预览，可打开详情查看来源。' : 'Install preview is unavailable for this source. Open details for its source.' : zh ? '安装' : 'Install'} disabled={disabled || !skill.previewable}>
           <Button variant="ghost" size="icon-sm" disabled={disabled || !skill.previewable} aria-busy={installingSource === skill.id} onClick={() => onInstall(skill)} aria-label={`${zh ? '安装' : 'Install'} ${skill.name}`}>{installingSource === skill.id ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <PackagePlusIcon aria-hidden="true" />}</Button>
         </Hint></span>
@@ -323,7 +323,7 @@ export function SkillStore({ zh, translationEnabled = false, translationProvider
       {detailMetric && <SkillMetadataField label={detailMetric.label} icon={<DownloadIcon className="size-4" aria-hidden="true" />}>
         <span className="tabular-nums">{detailMetric.value}</span>{(detail.metric === 'hot' || detail.metric === 'trending') && <span className="ms-2 text-xs text-muted-foreground">{detailMetric.label}</span>}
       </SkillMetadataField>}
-      {detail.metric === 'hot' && detail.skill.change !== null && <SkillMetadataField label={t('活跃度', 'Activity')} icon={<ActivityIcon className="size-4" aria-hidden="true" />}><InstallationChange change={detail.skill.change} zh={zh} /></SkillMetadataField>}
+      {(detail.metric === 'hot' || detail.metric === 'trending') && detail.skill.change !== null && <SkillMetadataField label={t('活跃度', 'Activity')} icon={<ActivityIcon className="size-4" aria-hidden="true" />}><InstallationChange change={detail.skill.change} zh={zh} /></SkillMetadataField>}
       {!!detailMetadata?.topics.length && <SkillMetadataField label={t('主题', 'Topics')} icon={<TagsIcon className="size-4" aria-hidden="true" />}>
         <div className="flex min-w-0 flex-wrap gap-2">{detailMetadata.topics.map(topic => <Badge key={topic.url} variant="secondary" className="max-w-full" asChild><a href={topic.url} onClick={event => { event.preventDefault(); external(topic.url); }}><OverflowText text={topic.label} className="min-w-0 truncate" /></a></Badge>)}</div>
       </SkillMetadataField>}
@@ -346,6 +346,11 @@ export function SkillStore({ zh, translationEnabled = false, translationProvider
       <Button variant="ghost" disabled={loading} aria-busy={loading} onClick={refresh}><RefreshCwIcon aria-hidden="true" className={cn(loading && 'animate-spin motion-reduce:animate-none')} />{t('刷新', 'Refresh')}</Button>
       <Button disabled={installDisabled} onClick={() => onInstall()}><PackagePlusIcon aria-hidden="true" />{t('安装技能', 'Install skills')}</Button>
     </div>
+    {!searching && board !== 'alltime' && <p className="text-xs text-muted-foreground">
+      {board === 'trending'
+        ? t('总榜前 200 名 · 按每周安装量的增长数排序', 'Top 200 all-time skills ranked by week-over-week install growth.')
+        : t('总榜前 200 名 · 按最近一周的安装量排序', 'Top 200 all-time skills ranked by latest weekly installs.')}
+    </p>}
     {(searching || draft.trim().length === 1 || error) && <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
       <span role="status">{draft.trim().length === 1 ? t('至少输入 2 个字符进行搜索', 'Enter at least 2 characters to search') : previousSearch ? t(`“${query}”${error ? '未加载' : '正在搜索'}；下方为上次“${previousSearch.query}”${previousSearch.owner ? `（${previousSearch.owner}）` : ''}的结果`, `“${query}” ${error ? 'could not be loaded' : 'is loading'}; showing previous results for “${previousSearch.query}”${previousSearch.owner ? ` (${previousSearch.owner})` : ''}`) : loading ? t('正在搜索…', 'Searching…') : searching && searchData ? t(`“${query}” · ${searchData.length} 项${searchData.length === 100 ? '（最多显示 100 项）' : ''}`, `“${query}” · ${searchData.length} results${searchData.length === 100 ? ' (up to 100)' : ''}`) : null}</span>
       <div className="flex items-center gap-2">{error && (!embedded || Boolean(items?.length)) && <Button size="sm" variant="outline" onClick={refresh}>{t('重试', 'Retry')}</Button>}{searching && <Popover open={ownerOpen} onOpenChange={setOwnerOpen}><PopoverTrigger asChild><Button size="sm" variant="ghost">{owner || t('来源', 'Source')}</Button></PopoverTrigger><PopoverContent><form className="flex flex-col gap-3" onSubmit={event => { event.preventDefault(); setOwner(ownerDraft.trim()); setOwnerOpen(false); }}><Field><FieldLabel htmlFor="store-owner">{t('GitHub 用户或组织', 'GitHub user or organization')}</FieldLabel><Input id="store-owner" value={ownerDraft} maxLength={39} onChange={event => setOwnerDraft(event.target.value)} /></Field><div className="flex justify-end gap-2">{owner && <Button variant="ghost" onClick={() => { setOwner(''); setOwnerDraft(''); setOwnerOpen(false); }}>{t('清除', 'Clear')}</Button>}<Button type="submit">{t('应用', 'Apply')}</Button></div></form></PopoverContent></Popover>}</div>

@@ -28,11 +28,11 @@ export function marketplaceChange(change: number | null, zh: boolean): { directi
   const amount = Math.abs(change);
   const count = amount.toLocaleString(zh ? 'zh-CN' : 'en-US');
   return { direction: change > 0 ? 'up' : change < 0 ? 'down' : 'flat', amount,
-    description: change === 0 ? zh ? '与昨日同时段持平' : 'Unchanged from the same hour yesterday' : zh ? `较昨日同时段${change > 0 ? '增加' : '减少'} ${count}` : `${change > 0 ? 'Increased' : 'Decreased'} by ${count} compared with the same hour yesterday` };
+    description: change === 0 ? zh ? '与上周持平' : 'Unchanged from last week' : zh ? `较上周${change > 0 ? '增加' : '减少'} ${count}` : `${change > 0 ? 'Increased' : 'Decreased'} by ${count} compared with last week` };
 }
 export function marketplaceMetricParts(skill: MarketplaceSkill, board: MarketplaceBoard | 'search', zh: boolean): { label: string; value: string } {
   const value = skill.installs.toLocaleString(zh ? 'zh-CN' : 'en-US');
-  return { label: board === 'trending' ? zh ? '24h安装量' : '24h Installs' : board === 'hot' ? zh ? '1h安装量' : '1h Installs' : zh ? '安装量' : 'Installs', value };
+  return { label: board === 'trending' || board === 'hot' ? zh ? '周安装量' : 'Weekly installs' : zh ? '安装量' : 'Installs', value };
 }
 export function marketplaceMetric(skill: MarketplaceSkill, board: MarketplaceBoard | 'search', zh: boolean): string {
   const { label, value } = marketplaceMetricParts(skill, board, zh);

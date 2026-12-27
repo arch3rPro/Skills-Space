@@ -424,18 +424,31 @@ test("a store page spanning two upstream chunks preserves its requested rank win
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url) => {
     requests.push(url);
-    if (url.endsWith("/1")) return Response.json({ skills: Array.from({ length: 200 }, (_, index) => makeSkill(index + 1)), total: 205, hasMore: true });
-    assert.ok(url.endsWith("/2"));
+    if (url.endsWith("/0")) return Response.json({ skills: Array.from({ length: 200 }, (_, index) => makeSkill(index + 1)), total: 205, hasMore: true });
+    assert.ok(url.endsWith("/1"));
     return Response.json({ skills: Array.from({ length: 5 }, (_, index) => makeSkill(index + 201)), total: 205, hasMore: false });
   });
 
-  const response = await marketplace(new URLSearchParams({ store: "trending", page: "17", size: "12" }), new AbortController().signal);
+  const response = await marketplace(new URLSearchParams({ store: "alltime", page: "17", size: "12" }), new AbortController().signal);
   assert.equal(response.status, 200);
   const page = await response.json();
   assert.deepEqual(page.skills.map((skill) => skill.skillId), Array.from({ length: 12 }, (_, index) => `skill-${index + 193}`));
   assert.equal(page.total, 205);
   assert.equal(page.totalPages, 18);
-  assert.deepEqual(requests, ["https://www.skills.sh/api/skills/trending/1", "https://www.skills.sh/api/skills/trending/2"]);
+  assert.deepEqual(requests, ["https://www.skills.sh/api/skills/all-time/0", "https://www.skills.sh/api/skills/all-time/1"]);
+});
+
+test("store ranks weekly growth separately from weekly installs", async t => {
+  t.mock.method(globalThis, "fetch", async url => {
+    assert.equal(url, "https://www.skills.sh/api/skills/all-time/0");
+    return Response.json({ skills: [[20, 18], [1, 10]].map((weeklyInstalls, i) => ({
+      source: "owner/repo", name: "Example", skillId: String(i), installs: 100, weeklyInstalls
+    })), total: 2 });
+  });
+  for (const [store, expected] of [["trending", 10], ["hot", 18]]) {
+    const response = await marketplace(new URLSearchParams({ store, page: "1", size: "12" }), new AbortController().signal);
+    assert.equal((await response.json()).skills[0].installs, expected);
+  }
 });
 
 test("store separates skill prose and published metadata, and rejects a different listing", () => {
