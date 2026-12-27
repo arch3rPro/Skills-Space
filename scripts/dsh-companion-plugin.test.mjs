@@ -637,7 +637,7 @@ test("installation follows source, skills, target and review steps and recovers 
   const destination = { preset: "fixture", workspace: "project-a" };
   const state = {}, setters = Object.fromEntries(["Busy", "Message", "Uncertain", "Plan", "Result", "Selected", "Requested", "Step", "PlanDestination"].map(key => [`set${key}`, value => { state[key] = value; }]));
   const environment = {
-    ...setters, step: 0, includeInternal: true, busy: false, eligible: true, destination, source: " /fixture/source ", selected: ["done", "unfinished"],
+    ...setters, policy:undefined, disabled:false, installName:undefined, setDraft:()=>{}, step: 0, includeInternal: true, busy: false, eligible: true, destination, source: " /fixture/source ", selected: ["done", "unfinished"],
     requested: ["unfinished"], plan: undefined, t: zh => zh,
     notifySuccess: () => assert.fail("Recovery must not announce an unverified installation"),
     preview: async (source, target, internal) => { assert.equal(source, "/fixture/source"); assert.deepEqual(target, destination); assert.equal(internal, true); return { token: "retry", skills: [{ name: "done" }, { name: "unfinished" }] }; },
