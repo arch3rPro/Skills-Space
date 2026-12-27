@@ -176,7 +176,15 @@ export async function apply(ctx) {
   // Inventory reads are Host file management, independent of a conversation
   // filesystem and its session/permission lifecycle. Keep the original parser
   // and root discovery, using its supported native-filesystem fallback.
-  const inventoryContext = { logger: ctx.logger, get: name => name === 'fs' ? undefined : ctx.get(name) };
+  const inventoryContext = {
+    logger: ctx.logger,
+    get: name => name === 'fs' ? undefined : ctx.get(name),
+    // DSH 0.3 registers optional execHosts at construction. These short-lived
+    // providers only receive local paths; never attach a session service.
+    inject(services) {
+      if (services.length !== 1 || services[0] !== 'execHosts') throw new Error('Unsupported inventory service');
+    },
+  };
   const managed = managedLifecycle(withFileLock);
   const observations = new Map();
   const policyHashes = new Map();

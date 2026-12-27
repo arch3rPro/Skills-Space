@@ -113,7 +113,10 @@ function officialHostFixture(t, source) {
   }
   const desktop = process.env.SKILLS_SPACE_DSH_TEST_DESKTOP;
   const resources = join(dirname(desktop), "../Resources");
-  const anchor = ["app.asar", "app"].map(base => join(resources, base, "dsh/package.json")).find(existsSync);
+  // Node sees the ASAR file. Only the selected Electron runtime can inspect its contents.
+  const anchor = existsSync(join(resources, "app.asar"))
+    ? join(resources, "app.asar/dsh/package.json")
+    : [join(resources, "app/dsh/package.json")].find(existsSync);
   assert.ok(anchor, "The selected DSH Desktop must supply its original packages");
   const fixtureSource = source.replaceAll('"/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/package.json"', JSON.stringify(anchor));
   const output = execFileSync(desktop, ["--input-type=module", "--eval", fixtureSource,
@@ -182,7 +185,7 @@ test("companion performance benchmark", {
   assert.ok(installAnchor);
   let route;
   await apply({
-    profileContext: { home, dir, profileDir: dir, patchPath, installAnchor, startedBundles: [], overlays: [] },
+    profileContext: { home, dir, profileDir: dir, patchPath, installAnchor, startedBundles: [], overlays: [], overlayPaths: [] },
     connection: { fetch: { register: value => { route = value; return () => {}; } } },
     loader: { entries: () => [] }, configEditor: { entries: () => [], configuration: () => [] },
     workspaceRegistry: { list: () => [] }, effect: setup => setup(), on: () => () => {}, get: () => undefined, logger: { warn() {} },
@@ -267,7 +270,7 @@ test("the final archive matches current Host, Client and freshly derived helper 
   const sourceManifest = JSON.parse(readFileSync(new URL("../packages/dsh-skills-space/package.json", import.meta.url)));
   assert.deepEqual({ ...manifest, scripts: { ...manifest.scripts, prepack: sourceManifest.scripts.prepack } }, sourceManifest);
   assert.equal(manifest.dependencies.skills, "1.10.1");
-  assert.equal(manifest.engines.dsh, ">=0.2.2-rc.1 <0.2.3-0");
+  assert.equal(manifest.engines.dsh, ">=0.2.2-rc.1 <0.2.3-0 || 0.3.0-rc.5");
   assert.equal(manifest.scripts.postinstall, undefined);
 });
 
@@ -1040,6 +1043,23 @@ test("website index and direct skill download preview through the pinned provide
   `, Boolean(archive), true);
 });
 
+test("runtime compatibility keeps the previous line and accepts the verified DSH release candidate", {
+  skip: !process.env.SKILLS_SPACE_DSH_TEST_DESKTOP && "Select the official Electron runtime explicitly",
+}, t => officialHostFixture(t, `
+  import assert from "node:assert/strict";
+  import { createRequire } from "node:module";
+  import { pathToFileURL } from "node:url";
+  const runtime = createRequire("/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/package.json");
+  const boot = await import(pathToFileURL(runtime.resolve("@deepseek-ai/dsh-app-boot")).href);
+  const manifest = createRequire(process.argv[2])("./package.json");
+  for (const version of ["0.2.2-rc.1", "0.2.2", "0.3.0-rc.5"]) {
+    assert.equal(boot.evaluatePluginCompatibility(manifest, {}, version), undefined);
+  }
+  for (const version of ["0.2.3-rc.1", "0.3.0-rc.6"]) {
+    assert.ok(boot.evaluatePluginCompatibility(manifest, {}, version));
+  }
+`));
+
 test("directory save and restore change only four fields using the real inherited callback contract", {
   skip: !process.env.SKILLS_SPACE_DSH_TEST_DESKTOP && "Select the official Electron runtime explicitly",
 }, t => officialHostFixture(t, `
@@ -1060,7 +1080,7 @@ test("directory save and restore change only four fields using the real inherite
   const persist = () => writeFile(patchPath, JSON.stringify([{ insert: [{ ...entry.options, config: current }] }]));
   const ctx = {
     profileContext: { home: dshHome, dir: profileDir, profileDir, patchPath,
-      installAnchor: "/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/package.json", startedBundles: [], overlays: [] },
+      installAnchor: "/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/package.json", startedBundles: [], overlays: [], overlayPaths: [] },
     connection: { fetch: { register: value => { route = value; return () => {}; } } }, loader: { entries: () => [] },
     configEditor: {
       entries: () => [entry], configuration: () => [{ entry, inherited, override: overridden ? current : {} }],
@@ -1190,7 +1210,7 @@ test("official provider keeps undiscovered managed skills scoped and protects sh
     const sessionFs = { resolve: () => new Promise(() => {}) };
     const ctx = {
       profileContext: { home: dshHome, dir: profileDir, profileDir, patchPath,
-        installAnchor: "/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/package.json", startedBundles: [], overlays: [] },
+        installAnchor: "/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/package.json", startedBundles: [], overlays: [], overlayPaths: [] },
       connection: { fetch: { register: value => { route = value; return () => {}; } } },
       loader: { entries: () => [] }, configEditor: { entries: () => [], configuration: () => [] },
       workspaceRegistry: { list: () => [{ id: "a", title: "A", path: project }, { id: "b", title: "B", path: other }, { id: "nested", title: "Nested", path: join(other, "nested") }] },
