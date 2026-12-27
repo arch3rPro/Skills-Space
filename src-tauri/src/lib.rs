@@ -100,6 +100,8 @@ pub fn run() {
             upstream::pi::inventory::upstream_pi_packages,
             upstream::pi_removal::upstream_pi_removal_plan,
             upstream::pi_removal::upstream_pi_trash,
+            upstream::install_config::upstream_install_config,
+            upstream::install_config::upstream_edit_install_config,
             upstream::upstream_inspect,
             upstream::shared_installs::upstream_shared_review,
             upstream::shared_installs::upstream_consolidate_skills,

@@ -27,7 +27,9 @@ pub(super) fn selected_paths(
             .arg(root)
             .arg(search)
             .arg(include_internal.to_string())
-            .arg(filter.unwrap_or("")),
+            .arg(filter.unwrap_or(""))
+            .arg("")
+            .arg(engine.full_depth.to_string()),
     )?;
     if !output.success {
         return Err(format!(

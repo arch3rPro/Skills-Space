@@ -243,6 +243,8 @@ pub(super) fn engine(home: &Path) -> Engine {
     let node = node_runtime::test_node();
     Engine {
         test_trace: None,
+        full_depth: true,
+        config_version: None,
         node,
         resources: base.join("resources/upstream"),
         home: home.into(),
@@ -313,7 +315,7 @@ fn runtime_child_npm_uses_the_selected_installation_without_user_npm_configurati
     assert!(result.success, "{}", result.stderr);
     assert!(result.stdout.trim().split('.').count() >= 3);
 }
-fn source(path: &Path, name: &str) {
+pub(super) fn source(path: &Path, name: &str) {
     fs::create_dir_all(path).unwrap();
     fs::write(path.join("SKILL.md"), format!("---\nname: {name}\ndescription: Fixture skill for isolated lifecycle verification\n---\n# Fixture\n")).unwrap();
 }
