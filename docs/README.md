@@ -78,7 +78,7 @@
 | [Pi Codemode 与内置扩展设置设计](research/pi-codemode-builtins-design-2026-10-29.md) | 2026-10-29 官方文档与 Pi 1.4.0 核对；撤去内置扩展管理，代码模式为技能加载下方同级卡片；不管理 MCP，不含沙箱；已按确认方案实施，启动模式为带图标的默认开启／默认关闭二选一；验证见设计文档 |
 | [CC Switch Agent 管理参考](research/cc-switch-agent-management-reference.md) | 保留固定源码参考；扩展综合 Agent 管理的建议已停止推进，未运行参考项目 |
 | [安装来源复用](research/installation-source-reuse.md) | 2026-10-16 同源批量调用、临时检查会话、安装前复核和逐项结果验证；不修改原版 CLI |
-| [上游命令映射](research/upstream-command-map.md) | 当前固定 `skills@1.10.1` 的集成参考；统一维护命令/参数与接入边界，不能解释为全部已交付 |
+| [上游命令映射](research/upstream-command-map.md) | 当前固定 `skills@1.12.2` 的集成参考和[分阶段计划](specs/0004-upstream-capability-completion-plan.md#skills-cli-1122)；统一维护命令/参数与接入边界，不能解释为全部已交付 |
 | [1.8.1 → 1.10.1 升级审计](research/upstream-1.10.1-upgrade-audit.md) | 2026-12-13 发布包与源码对比、自定义目录实测、两端兼容性和扩展建议。首批适配结果见计划 0004 |
 | [脱离 Fork 网络研究](research/leave-fork-network-upstream-sync.md) | 参考研究；本轮未重新联网核验，不自动执行其中 Git 命令 |
 
