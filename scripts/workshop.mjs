@@ -1063,15 +1063,31 @@ export async function command(request) {
   if(request.action==='builtin-check')return builtinCheck(request);
   if(request.action==='builtin-update')return builtinUpdate(request,request.skill,request.candidate);
   const bases=[],seenBases=new Set();
-  for(const path of [request.base,...(request.bases||[])]){const normalized=resolve(path);const key=await exists(normalized)?await realpath(normalized):normalized;if(!seenBases.has(key)){seenBases.add(key);bases.push(key);}}
+  const unavailable=error=>['EACCES','EPERM','ENOTDIR','ENODEV','EIO'].includes(error.code);
+  for(const path of [request.base,...(request.bases||[])]){
+    const normalized=resolve(path);
+    try {
+      const key=await exists(normalized)?await realpath(normalized):normalized;
+      if(!seenBases.has(key)){seenBases.add(key);bases.push(key);}
+    } catch(error) {
+      if(!bases.length || !unavailable(error))throw error;
+    }
+  }
   request={...request,base:bases[0]};
   if(request.action==='installed-review')return openInstalledReview(request);
   if(request.id){
     const matches=[];
     for(const root of bases){
-      if(await exists(join(root,'drafts',request.id)))matches.push(root);
       const reviews=join(root,'installed-reviews');
-      if(await exists(join(reviews,'drafts',request.id))){
+      let reviewFound;
+      try {
+        if(await exists(join(root,'drafts',request.id)))matches.push(root);
+        reviewFound=await exists(join(reviews,'drafts',request.id));
+      } catch(error){
+        if(root!==request.base&&unavailable(error))continue;
+        throw error;
+      }
+      if(reviewFound){
         if(!['read','detail','document','stop','fail','validate','run'].includes(request.action) ||
             ['validate','run'].includes(request.action) && (request.skill!=='evaluator'||request.kind!=='chat'||request.creationTrial||request.retryExample||request.compareExample||request.baselineOutput!==undefined))
           throw new Error('Installed skills support read-only evaluation.');
@@ -1269,8 +1285,13 @@ export async function command(request) {
   if(request.action==='list') {
     const drafts=[],ids=new Set();
     for(const base of bases){
-      if(!await exists(join(base,'drafts')))continue;
-      for(const entry of await readdir(join(base,'drafts'),{withFileTypes:true})){
+      let entries;
+      try {entries=await readdir(join(base,'drafts'),{withFileTypes:true});}
+      catch(error){
+        if(error.code==='ENOENT'||(base!==request.base&&unavailable(error)))continue;
+        throw error;
+      }
+      for(const entry of entries){
         if(!entry.isDirectory()||entry.isSymbolicLink())continue;
         if(ids.has(entry.name))throw new Error('This creation identity exists in more than one workshop directory.');
         const draft=await readDraft(base,entry.name,request.activeId);ids.add(entry.name);drafts.push(draft);

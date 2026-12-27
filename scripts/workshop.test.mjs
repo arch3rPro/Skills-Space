@@ -225,6 +225,10 @@ test('draft records reread real files, preserve external edits and reject outsid
   assert.equal(await readFile(join(root,'.stop'),'utf8'),'stop');
   await assert.rejects(stat(join(newBase,'drafts',draft.id)),{code:'ENOENT'});
   const beforeRestore=await command({...request,action:'list'});assert.equal(beforeRestore.length,2);
+  const unavailable=join(context.root,'unavailable');await writeFile(unavailable,'not a directory');
+  const degraded={...request,bases:[unavailable,...request.bases]};
+  assert.equal((await command({...degraded,action:'list'})).length,2);
+  assert.equal((await command({...degraded,action:'detail',id:draft.id})).id,draft.id);
   await assert.rejects(stat(defaultBase),{code:'ENOENT'});
   const restored=await command({base:defaultBase,bases:[newBase,context.base],home:context.home,action:'create',input:userInput('codex')});
   assert.equal(restored.directory,join(defaultBase,'drafts',restored.id));

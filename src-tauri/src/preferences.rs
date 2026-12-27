@@ -479,3 +479,50 @@ mod install_mode_tests {
         );
     }
 }
+
+fn validate_folder(path: &std::path::Path, create: bool) -> Result<bool, String> {
+    if !path.is_absolute() {
+        return Err("absolute".into());
+    }
+    match fs::metadata(path) {
+        Ok(info) if !info.is_dir() => return Err("file".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if !create {
+                return Ok(false);
+            }
+            fs::create_dir_all(path).map_err(|_| "write")?;
+        }
+        Err(_) => return Err("write".into()),
+        _ => (),
+    }
+    tempfile::NamedTempFile::new_in(path)
+        .and_then(|file| file.close())
+        .map_err(|_| "write")?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn workshop_validate_folder(
+    path: std::path::PathBuf,
+    create: bool,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || validate_folder(&path, create))
+        .await
+        .map_err(|_| "write")?
+}
+
+#[cfg(test)]
+#[test]
+fn workshop_directory_creation_requires_confirmation_and_rejects_files() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("new");
+    assert!(!validate_folder(&path, false).unwrap());
+    assert!(!path.exists());
+    assert!(validate_folder(&path, true).unwrap());
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
+    let file = path.join("file");
+    fs::write(&file, "intact").unwrap();
+    assert_eq!(validate_folder(&file, true).unwrap_err(), "file");
+    assert_eq!(fs::read_to_string(file).unwrap(), "intact");
+    assert!(validate_folder(std::path::Path::new("relative"), true).is_err());
+}

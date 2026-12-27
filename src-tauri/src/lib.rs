@@ -23,6 +23,7 @@ pub fn run() {
             upstream::node_runtime::application_node_status,
             upstream::node_runtime::application_node_detect,
             upstream::node_runtime::application_node_install,
+            preferences::workshop_validate_folder,
             upstream::node_runtime::application_node_select,
             upstream::skill_sync::diagnostics::directory_report,
             upstream::skill_sync::diagnostics::directory_repair,
