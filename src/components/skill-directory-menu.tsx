@@ -19,7 +19,7 @@ export function SkillDirectoryMenu({ directories, home, zh, disabled, onOpen, la
   if (!unique.length) return null;
   if (unique.length === 1) {
     const directory = unique[0];
-    return <DirectoryLink path={directory.displayPath ?? directory.path} directory={directory.path} home={home} zh={zh} disabled={disabled || !directory.exists} fitContent onOpen={onOpen} />;
+    return <DirectoryLink path={directory.displayPath ?? directory.path} directory={directory.path} showConfiguredPath home={home} zh={zh} disabled={disabled || !directory.exists} fitContent onOpen={onOpen} />;
   }
   const menuLabel = label ?? (zh ? "技能目录" : "Skill folders");
   return <DropdownMenu>

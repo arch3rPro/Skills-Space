@@ -1,11 +1,15 @@
 import { BotIcon, CircleAlertIcon, FolderOpenIcon, PackagePlusIcon, SearchIcon } from "lucide-react";
+import { DirectoryLink } from "@/components/directory-link";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 
 export type InventoryEmptyKind = "failed" | "uninstalled" | "configurationOnly" | "filtered" | "empty" | "native" | "managed";
 
-export function InventoryEmpty({ kind, zh, disabled, onRetry, onClear, onAdd }: {
+export function InventoryEmpty({ kind, zh, disabled, home, configurationDirectories, onOpenDirectory, onRetry, onClear, onAdd }: {
   kind: InventoryEmptyKind;
+  home?: string;
+  configurationDirectories?: string[];
+  onOpenDirectory?: (path: string) => void;
   zh: boolean;
   disabled: boolean;
   onRetry: () => void;
@@ -30,6 +34,12 @@ export function InventoryEmpty({ kind, zh, disabled, onRetry, onClear, onAdd }: 
       <EmptyTitle>{content.title}</EmptyTitle>
       {content.description && <EmptyDescription>{content.description}</EmptyDescription>}
     </EmptyHeader>
+    {kind === "configurationOnly" && home && onOpenDirectory && !!configurationDirectories?.length && (
+      <EmptyContent className="text-muted-foreground">
+        <span className="text-xs">{t("配置目录", "Configuration folders")}</span>
+        {configurationDirectories.map(path => <DirectoryLink key={path} path={path} home={home} zh={zh} disabled={disabled} onOpen={onOpenDirectory} />)}
+      </EmptyContent>
+    )}
     {content.action && <EmptyContent><Button variant="outline" disabled={disabled} onClick={content.run}>{content.action}</Button></EmptyContent>}
   </Empty>;
 }

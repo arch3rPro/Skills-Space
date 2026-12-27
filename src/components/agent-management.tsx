@@ -1,3 +1,4 @@
+import { DirectoryLink } from "@/components/directory-link";
 import { Hint } from "@/components/hint";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { GripVerticalIcon, RefreshCwIcon, SearchIcon, SettingsIcon } from "lucide-react";
@@ -15,6 +16,7 @@ type Props = {
   status:string;onStatus:(value:string)=>void;
   agents: Agent[]; order: string[]; counts: Map<string, number>; zh: boolean; home: string;
   disabled: boolean; loading: boolean; query: string; onQuery: (query: string) => void;
+  onOpenDirectory: (path: string) => void;
   onRefresh: () => void; isVisible: (agent: Agent) => boolean; onVisible: (agent: Agent, visible: boolean) => void;
   onOrder: (order: string[]) => Promise<void>; onOpen: (id: string) => void;
 };
@@ -194,7 +196,11 @@ export function AgentManagement(props: Props) {
           <span className="flex size-9 shrink-0 items-center justify-center"><AgentLogo name={agent.id} size={26} /></span>
           <div className="agent-management-identity min-w-0">
             {agentEnhancement(agent.id).settings ? <button type="button" className="block max-w-full text-left" disabled={disabled || loading} onClick={()=>props.onOpen(agent.id)} aria-label={t(`配置 ${agent.name}`, `Configure ${agent.name}`)}><OverflowText text={agent.name} className="block truncate text-sm font-medium" /></button> : <OverflowText text={agent.name} className="block truncate text-sm font-medium" />}
-            <OverflowText text={displayHomePath(agent.path, home)} className="mt-1 block truncate font-mono text-xs text-muted-foreground" />
+            {agent.installationStatus === "configurationOnly" && agent.configurationDirectories?.length ? (
+              <div className="mt-1 flex min-w-0 flex-col items-start gap-1 text-muted-foreground" role="group" aria-label={t("配置目录", "Configuration folders")}>
+                {agent.configurationDirectories.map(path => <DirectoryLink key={path} path={path} home={home} zh={zh} disabled={disabled || loading} onOpen={props.onOpenDirectory} />)}
+              </div>
+            ) : <OverflowText text={displayHomePath(agent.path, home)} className="mt-1 block truncate font-mono text-xs text-muted-foreground" />}
           </div>
           <div className="agent-management-meta"><span className="agent-management-count whitespace-nowrap text-xs tabular-nums text-muted-foreground">{countLabel}</span>
           <span className="agent-management-status"><AgentStatusBadge agent={agent} zh={zh} presentation="status" hint={agent.installationEvidence ? displayHomePath(agent.installationEvidence, home) : undefined} /></span></div>
