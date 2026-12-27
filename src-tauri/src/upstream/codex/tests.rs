@@ -1641,3 +1641,97 @@ fn local_plugin_lifecycle_ignores_auxiliary_changes_and_cache_residue() {
     .unwrap_err()
     .contains("Plugin changed"));
 }
+
+#[cfg(unix)]
+#[test]
+fn git_catalog_paths_are_not_local_plugin_directories() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = TemporaryDirectory::new().unwrap();
+    let home = &fixture.0;
+    let binary = home.join("codex");
+    fs::write(
+        &binary,
+        r#"#!/bin/sh
+case "$*" in
+  *"marketplace list"*) printf '{"marketplaces":[]}' ;;
+  *) cat "$HOME/plugins.json" ;;
+esac"#,
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    let list = json!({"installed":[
+        {"pluginId":"installed@demo","name":"installed","installed":true,"installedPath":home.join("missing"),"source":{"source":"git"}}
+    ],"available":[
+        {"pluginId":"git@demo","name":"git","installed":false,"source":{"source":"git"}},
+        {"pluginId":"sub@demo","name":"sub","installed":false,"source":{"source":"git-subdir","path":"sub"}},
+        {"pluginId":"broken@demo","name":"broken","installed":false,"source":{"source":"local","path":"missing"}}
+    ]});
+    fs::write(home.join("plugins.json"), list.to_string()).unwrap();
+    let mut warnings = vec![];
+    let mut complete = true;
+    let rows = plugins(
+        &engine(home),
+        &binary,
+        home,
+        &json!({"config":{"marketplaces":{"demo":{"source_type":"local","source":home}}}}),
+        &mut warnings,
+        &Capabilities {
+            list_plugins: true,
+            list_marketplaces: true,
+            ..Default::default()
+        },
+        &mut complete,
+    );
+    assert_eq!(rows.len(), 4);
+    assert!(rows
+        .iter()
+        .filter(|p| p.id == "sub@demo" || p.id == "git@demo")
+        .all(|p| p.source_path.is_empty()));
+    assert_eq!(warnings.len(), 2);
+    for id in ["broken@demo", "installed@demo"] {
+        assert!(warnings.iter().any(|w| w.starts_with(id)));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn broken_marketplace_does_not_hide_working_or_bundled_plugins() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = TemporaryDirectory::new().unwrap();
+    let home = &fixture.0;
+    let binary = home.join("codex");
+    fs::create_dir_all(home.join(".codex/.tmp/bundled-marketplaces/openai-bundled")).unwrap();
+    fs::write(&binary, r#"#!/bin/sh
+case "$*" in
+  *"marketplace list"*|*"--marketplace broken "*) exit 1 ;;
+  *"--marketplace healthy "*) market=healthy ;;
+  *"--marketplace openai-bundled "*) market=openai-bundled ;;
+  *) exit 2 ;;
+esac
+printf '{"installed":[{"pluginId":"sample@%s","name":"sample","installed":true,"enabled":true,"source":{"source":"git"}}],"available":[]}' "$market"
+"#).unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut warnings = vec![];
+    let mut complete = true;
+    let rows = plugins(
+        &engine(home),
+        &binary,
+        home,
+        &json!({"config":{"marketplaces":{"broken":{"source_type":"git"},"healthy":{"source_type":"local","source":home}}}}),
+        &mut warnings,
+        &Capabilities {
+            list_plugins: true,
+            list_marketplaces: true,
+            ..Default::default()
+        },
+        &mut complete,
+    );
+    assert!(!complete);
+    assert!(warnings
+        .iter()
+        .any(|w| w == "Marketplace unavailable: broken"));
+    assert!(rows
+        .iter()
+        .any(|p| p.marketplace == "healthy" && p.installed));
+    assert!(rows.iter().any(|p| p.builtin && p.installed));
+}

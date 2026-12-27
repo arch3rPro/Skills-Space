@@ -113,3 +113,10 @@ test('Node setup failures identify selection, version and download recovery',()=
  assert.match(errorSummary('Official Node checksum mismatch.',true)??'',/重新检测.*手动选择/);
  assert.match(errorSummary('Node download failed: connection refused',false)??'',/connection.*detect again.*manually/);
 });
+
+test("a broken Codex marketplace is named without exposing command output", () => {
+  const message = "Marketplace discovery: failed\nMarketplace unavailable: example\nMarketplace unavailable: second\nMarketplace unavailable: example";
+  assert.match(errorSummary(message, true) ?? "", /「example、second」/);
+  assert.match(errorSummary(message, false) ?? "", /example, second\./);
+  assert.doesNotMatch(errorSummary(message, true) ?? "", /discovery/);
+});

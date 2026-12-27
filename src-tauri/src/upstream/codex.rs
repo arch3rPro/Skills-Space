@@ -391,30 +391,31 @@ fn plugins(
     } else {
         Err("Marketplace listing is unavailable in this Codex interface.".into())
     };
-    match discovery {
-        Ok(list) => {
-            if !list["marketplaces"].is_array() {
-                *complete = false;
-                warnings.push("Invalid marketplace inventory.".into());
-            }
-            for row in list["marketplaces"].as_array().into_iter().flatten() {
-                let (Some(name), Some(root)) = (row["name"].as_str(), row["root"].as_str()) else {
-                    continue;
-                };
-                let source_type = row["marketplaceSource"]["sourceType"]
-                    .as_str()
-                    .unwrap_or("local");
-                if Path::new(root).is_absolute() && matches!(source_type, "local" | "git") {
-                    markets.insert(
-                        name.into(),
-                        json!({"source_type":source_type,"source":root}),
-                    );
-                }
-            }
-        }
+    let rows = match discovery.and_then(|list| {
+        list["marketplaces"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| "Invalid marketplace inventory.".to_string())
+    }) {
+        Ok(rows) => rows,
         Err(error) => {
             *complete = false;
             warnings.push(format!("Marketplace discovery: {error}"));
+            markets::fallback_rows(engine, config)
+        }
+    };
+    for row in rows {
+        let (Some(name), Some(root)) = (row["name"].as_str(), row["root"].as_str()) else {
+            continue;
+        };
+        let source_type = row["marketplaceSource"]["sourceType"]
+            .as_str()
+            .unwrap_or("local");
+        if Path::new(root).is_absolute() && matches!(source_type, "local" | "git") {
+            markets.insert(
+                name.into(),
+                json!({"source_type":source_type,"source":root}),
+            );
         }
     }
     let home = engine.env_home("CODEX_HOME", ".codex");
@@ -433,34 +434,27 @@ fn plugins(
             *complete = false;
             continue;
         }
-        let result = match cli(
-            engine,
-            binary,
-            cwd,
-            &[
-                "plugin",
-                "list",
-                "--marketplace",
-                market,
-                "--available",
-                "--json",
-            ],
-        ) {
+        let result = match markets::scoped_plugins(engine, binary, cwd, market) {
             Ok(v) => v,
             Err(e) => {
                 *complete = false;
+                warnings.push(format!("Marketplace unavailable: {market}"));
                 warnings.push(e);
                 continue;
             }
         };
-        if !result["installed"].is_array() || !result["available"].is_array() {
-            *complete = false;
-            warnings.push(format!("Invalid plugin inventory for {market}."));
-            continue;
-        }
-        let market_data =
-            markets::manifest(Path::new(definition["source"].as_str().unwrap_or_default()))
-                .unwrap_or(Value::Null);
+        let snapshot_root = result["installed"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(result["available"].as_array().into_iter().flatten())
+            .find(|item| item["marketplaceName"] == *market)
+            .and_then(|item| item["marketplaceSource"]["source"].as_str())
+            .filter(|root| Path::new(root).is_absolute());
+        let market_root = snapshot_root
+            .or_else(|| definition["source"].as_str())
+            .unwrap_or_default();
+        let market_data = markets::manifest(Path::new(market_root)).unwrap_or(Value::Null);
         for item in result["installed"]
             .as_array()
             .into_iter()
@@ -480,12 +474,10 @@ fn plugins(
             let local = item["source"]["source"] == "local";
             let git_marketplace = definition["source_type"] == "git";
             let source = item["source"]["path"].as_str().unwrap_or_default();
-            let market_root = definition["source"].as_str().unwrap_or_default();
-            let source_path = if Path::new(source).is_absolute() {
-                PathBuf::from(source)
-            } else {
-                Path::new(market_root).join(source)
-            };
+
+            // A git-subdir path is relative to the remote repository, not the marketplace.
+            let source_path =
+                (local && !source.is_empty()).then(|| Path::new(market_root).join(source));
             let installed = item["installed"].as_bool().unwrap_or(false);
             let version = item["version"].as_str().map(str::to_owned);
             let installed_path = item["installedPath"]
@@ -500,21 +492,22 @@ fn plugins(
                         .map(|v| home.join("plugins/cache").join(market).join(name).join(v))
                         .filter(|p| p.is_dir())
                 });
-            let root = installed_path.as_deref().unwrap_or(&source_path);
-            let data = match manifest(root) {
-                Ok(v) => v,
-                Err(e) => {
+            let root = installed_path.as_deref().or(source_path.as_deref());
+            let data = match root.map(manifest) {
+                Some(Ok(v)) => v,
+                Some(Err(e)) => {
                     warnings.push(format!("{id}: {e}"));
                     Value::Null
                 }
+                None => Value::Null,
             };
             let skill_root = if installed {
                 installed_path.as_deref()
             } else {
-                Some(root)
+                root
             };
             let skill_inventory =
-                skill_inventory::inspect(skill_root, Some(&source_path), installed);
+                skill_inventory::inspect(skill_root, source_path.as_deref(), installed);
             let documents = skill_root
                 .map(|path| plugin_documents(path, &data))
                 .unwrap_or_default();
@@ -533,7 +526,9 @@ fn plugins(
                 ("hooks/hooks.json", "hooks"),
                 (".app.json", "apps"),
             ] {
-                if root.join(file).is_file() && !components.iter().any(|s| s == label) {
+                if root.is_some_and(|root| root.join(file).is_file())
+                    && !components.iter().any(|s| s == label)
+                {
                     components.push(label.into());
                 }
             }
@@ -582,7 +577,7 @@ fn plugins(
                 permissions: access::Permissions::default(),
                 description: presentation::description(&data),
                 author: presentation::author(&data),
-                icon: presentation::icon(root, &data),
+                icon: root.and_then(|path| presentation::icon(path, &data)),
                 builtin: catalog::builtin_market(market, Path::new(market_root)),
                 id: id.into(),
                 name: data["interface"]["displayName"]
@@ -600,7 +595,9 @@ fn plugins(
                     .iter()
                     .map(|p| p.to_string_lossy().into())
                     .collect(),
-                source_path: source_path.to_string_lossy().into(),
+                source_path: source_path
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
                 auth_policy: item["authPolicy"].as_str().map(str::to_owned),
                 content_verified: installed_path.as_ref().is_some_and(|p| p.is_dir())
                     && !data.is_null(),

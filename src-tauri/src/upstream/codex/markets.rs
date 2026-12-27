@@ -116,6 +116,55 @@ fn verify_upgrade_result(output: &Value, name: &str) -> Result<(), String> {
     }
     Ok(())
 }
+// When one registration breaks the aggregate CLI command, probe each known
+// marketplace independently. Only scoped CLI results establish plugin state.
+pub(super) fn fallback_rows(engine: &Engine, config: &Value) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let bundled = engine
+        .env_home("CODEX_HOME", ".codex")
+        .join(".tmp/bundled-marketplaces");
+    for (name, root) in [
+        ("openai-bundled", bundled.join("openai-bundled")),
+        ("openai-bundled-alpha", bundled.join("openai-bundled-alpha")),
+        (
+            "openai-primary-runtime",
+            engine
+                .home
+                .join(".cache/codex-runtimes/codex-primary-runtime/plugins/openai-primary-runtime"),
+        ),
+    ] {
+        if config["config"]["marketplaces"][name].is_null() && root.is_dir() {
+            rows.push(json!({"name":name,"root":root,"marketplaceSource":{"sourceType":"local","source":root}}));
+        }
+    }
+    rows
+}
+
+pub(super) fn scoped_plugins(
+    engine: &Engine,
+    binary: &Path,
+    cwd: &Path,
+    name: &str,
+) -> Result<Value, String> {
+    let result = cli(
+        engine,
+        binary,
+        cwd,
+        &[
+            "plugin",
+            "list",
+            "--marketplace",
+            name,
+            "--available",
+            "--json",
+        ],
+    )?;
+    if !result["installed"].is_array() || !result["available"].is_array() {
+        return Err(format!("Invalid plugin inventory for {name}."));
+    }
+    Ok(result)
+}
+
 fn list(engine: &Engine, target: &Target) -> Result<Inventory, String> {
     let binary = binary(engine).ok_or("Codex CLI was not found.")?;
     let cwd = target.directory(&engine.home)?;
@@ -128,13 +177,16 @@ fn list(engine: &Engine, target: &Target) -> Result<Inventory, String> {
         &cwd,
         &["plugin", "marketplace", "list", "--json"],
     );
-    let (mut rows, read_error) = match discovery {
+    let (mut rows, mut read_error) = match discovery {
         Ok(value) => match value["marketplaces"].as_array() {
             Some(rows) => (rows.clone(), None),
             None => (Vec::new(), Some("Invalid marketplace inventory.".into())),
         },
         Err(error) => (Vec::new(), Some(error)),
     };
+    if read_error.is_some() {
+        rows = fallback_rows(engine, &config);
+    }
     // Registration is authoritative even when a catalog/snapshot is unreadable.
     // Keep its core add/remove actions available rather than requiring a good catalog.
     for (name, definition) in config["config"]["marketplaces"]
@@ -149,6 +201,17 @@ fn list(engine: &Engine, target: &Target) -> Result<Inventory, String> {
                 ""
             };
             rows.push(json!({"name":name,"root":root}));
+        }
+    }
+    if let Some(error) = &mut read_error {
+        for name in rows
+            .iter()
+            .filter_map(|row| row["name"].as_str())
+            .filter(|name| safe_segment(name))
+        {
+            if scoped_plugins(engine, &binary, &cwd, name).is_err() {
+                error.push_str(&format!("\nMarketplace unavailable: {name}"));
+            }
         }
     }
     let can_remove = supports(engine, &binary, &cwd, "remove");

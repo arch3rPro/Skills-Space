@@ -1,6 +1,8 @@
 // Explain only recognizable diagnostics; keep unknown errors in the original details.
 export function errorSummary(message: string, zh: boolean): string | null {
   const t = (cn: string, en: string) => zh ? cn : en;
+  const markets = [...new Set(Array.from(message.matchAll(/^Marketplace unavailable: ([^\r\n]+)/gm), match => match[1]))];
+  if (markets.length) return t(`插件市场「${markets.join('、')}」读取失败。请检查该市场的配置，其他市场可继续使用。`, `Could not read ${markets.join(', ')}. Other marketplaces were queried separately. Check the registration and retry.`);
   if (message.includes('Cannot edit agents/openai.yaml.')) return t('无法编辑 agents/openai.yaml，请检查文件格式和路径后重试。', 'Check the format and path of agents/openai.yaml before retrying.');
   if (message.includes('The skill display name changed.')) return t('技能显示名称已变化，请刷新并重新打开编辑框。', 'The skill display name changed. Refresh and reopen the editor.');
   if (message.includes('Cannot edit the YAML metadata in SKILL.md.')) return t('无法保存描述，请检查 SKILL.md 开头的技能信息格式和文件大小。', 'Could not save the description. Check the metadata and size of SKILL.md.');
