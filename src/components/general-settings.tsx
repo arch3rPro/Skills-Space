@@ -16,7 +16,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { notifyError } from "@/lib/notifications";
 import { HelpPopover } from "@/components/help-popover";
 
-export function GeneralSettings({ preferences, disabled, home, onChange, actions }: { actions: DiagnosticActions; preferences: Preferences; disabled: boolean; home: string; onChange: (change: Partial<Preferences>) => void }) {
+export function GeneralSettings({ preferences, disabled, home, onChange, actions }: { actions: DiagnosticActions & { open: (path: string) => void }; preferences: Preferences; disabled: boolean; home: string; onChange: (change: Partial<Preferences>) => void }) {
   const zh = preferences.language === "zh-CN";
   const translation = preferences.translation ?? { enabled: false, provider: "google" as const, targetLanguage: "zh-CN" as const, aiBaseUrl: "", aiModel: "", microsoftRegion: "" };
   const [credential, setCredential] = useState("");
@@ -84,7 +84,7 @@ export function GeneralSettings({ preferences, disabled, home, onChange, actions
       </div></CardContent>
     </Card>
     <WorkshopDirectorySettings preferences={preferences} disabled={disabled} home={home} onChange={onChange} />
-    <NodeRuntimeSettings zh={zh} disabled={disabled} home={home} />
+    <NodeRuntimeSettings openFolder={actions.open} zh={zh} disabled={disabled} home={home} />
     <DirectoryDiagnostics actions={actions} key={JSON.stringify(preferences.projects)} projects={preferences.projects} home={home} zh={zh} disabled={disabled} />
     <VersionSettings onBusy={actions.busy} zh={zh} disabled={disabled} />
   </div>;

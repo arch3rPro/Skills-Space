@@ -22,6 +22,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             upstream::node_runtime::application_node_status,
             upstream::node_runtime::application_node_detect,
+            upstream::node_runtime::application_node_install,
             upstream::node_runtime::application_node_select,
             upstream::skill_sync::diagnostics::directory_report,
             upstream::skill_sync::diagnostics::directory_repair,

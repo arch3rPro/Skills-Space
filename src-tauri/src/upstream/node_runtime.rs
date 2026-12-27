@@ -440,7 +440,7 @@ fn download_to(mut response: impl Read, path: &Path, checksum: &str) -> Result<(
     }
     Ok(())
 }
-fn install(loc: &Locations) -> Result<(), String> {
+fn install(loc: &Locations, app: Option<&AppHandle>) -> Result<(), String> {
     let metadata = manifest();
     let platform = platform()?;
     let stem = stem()?;
@@ -474,6 +474,9 @@ fn install(loc: &Locations) -> Result<(), String> {
             .map_err(|e| format!("Node download failed: {e}"))?;
         let archive = work.join(&archive_name);
         download_to(response, &archive, checksum)?;
+        if let Some(app) = app {
+            let _ = app.emit("node-runtime-verifying", true);
+        }
         // tar is provided by supported macOS/Linux and modern Windows systems.
         let tar = if cfg!(windows) {
             PathBuf::from(
@@ -554,7 +557,7 @@ fn ensure(loc: &Locations, app: Option<&AppHandle>) -> Result<Status, String> {
     if let Some(app) = app {
         let _ = app.emit("node-runtime-download", true);
     }
-    let result = install(loc);
+    let result = install(loc, app);
     DOWNLOADING.store(false, Ordering::Relaxed);
     if let Some(app) = app {
         let _ = app.emit("node-runtime-download", false);
@@ -613,6 +616,16 @@ pub async fn application_node_detect(app: AppHandle) -> Result<Status, String> {
     tauri::async_runtime::spawn_blocking(move || {
         *CACHE.lock().map_err(|e| e.to_string())? = None;
         *LAST_FAILURE.lock().map_err(|e| e.to_string())? = None;
+        let loc = Locations::app(&app)?;
+        inspect(&loc, &candidates(&loc.home))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn application_node_install(app: AppHandle) -> Result<Status, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        *LAST_FAILURE.lock().map_err(|e| e.to_string())? = None;
         ensure(&Locations::app(&app)?, Some(&app))
     })
     .await
@@ -640,7 +653,7 @@ pub async fn application_node_select(
             *CACHE.lock().map_err(|e| e.to_string())? = None;
             *LAST_FAILURE.lock().map_err(|e| e.to_string())? = None;
         }
-        ensure(&loc, Some(&app))
+        inspect(&loc, &candidates(&loc.home))
     })
     .await
     .map_err(|e| e.to_string())?

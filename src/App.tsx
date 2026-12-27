@@ -1572,6 +1572,7 @@ function App() {
         <Tabs activationMode="manual" value={settingsSection} className="gap-6" onValueChange={section => { if (section === "global" || section === "agents" || section === "appearance") guardPi(()=>setSettingsSection(section)); }}><TabsList variant="quiet" className="page-tabs settings-tabs" aria-label={labels.settings}>{[{id:"global",label:t("全局设置", "General"),icon:Settings2Icon},{id:"agents",label:t("智能体", "Agents"),icon:LayoutDashboardIcon},{id:"appearance",label:t("外观主题", "Appearance"),icon:PaletteIcon}].map(({id,label,icon:Icon}) => <TabsTrigger key={id} value={id}><Icon aria-hidden="true" />{label}</TabsTrigger>)}</TabsList><TabsContent value={settingsSection} className="w-full">
 
         {settingsSection === "global" && <GeneralSettings actions={{
+          open:openDirectory,
           busy:setBusy, refresh:()=>void refresh(), edit:setProjectEditor, forget:forgetProject,
           restore:startRestore, install:(scope,name,source)=>startInstall(source,[],[name],scope),
           dsh:scope=>{setTarget(scope);setSettingsCodex(false);setSettingsPi(false);setSettingsHermes(false);setSettingsDsh(true);setSettingsSection("agents");}

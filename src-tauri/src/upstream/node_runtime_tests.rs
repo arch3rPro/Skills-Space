@@ -209,7 +209,7 @@ fn node_shims_resolve_to_the_actual_executable_and_unchanged_reads_do_not_reprob
 fn official_node_download_is_verified_minimal_and_reusable() {
     let fixture = TemporaryDirectory::new().unwrap();
     let loc = locations(&fixture.0);
-    install(&loc).unwrap();
+    install(&loc, None).unwrap();
     let node = managed_node(&loc).unwrap();
     assert_eq!(probe(&node).unwrap(), format!("v{}", manifest().version));
     assert!(!loc.data.join("download").exists());
