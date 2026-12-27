@@ -7,7 +7,8 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { skillVersionFromContent } from './dist/dsh-skill-version.mjs';
-import { readUpstream, skillFolderHashes } from './dist/upstream-readonly.mjs';
+import { editInstallConfig } from './dist/edit-install-config.mjs';
+import { installConfig, readUpstream, skillFolderHashes } from './dist/upstream-readonly.mjs';
 import { repository, skillName } from './marketplace.mjs';
 
 const execute = promisify(execFile);
@@ -73,7 +74,7 @@ function gitEnvironment(directory) {
     ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE,
     GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'https',
     GIT_HTTP_LOW_SPEED_LIMIT: '1', GIT_HTTP_LOW_SPEED_TIME: '90',
-    GH_CONFIG_DIR: directory, GH_PROMPT_DISABLED: '1', GIT_ASKPASS: '', DISABLE_TELEMETRY: '1',
+    GH_CONFIG_DIR: directory, GH_PROMPT_DISABLED: '1', GIT_ASKPASS: '', DISABLE_TELEMETRY: '1', SKILLS_NO_CONFIG: '1',
   };
 }
 
@@ -385,16 +386,19 @@ export function managedLifecycle(withFileLock) {
     const home = homedir();
     const configured = (key, fallback) => process.env[key]?.trim() || join(home, fallback);
     const bases = {
-      home, configHome: configured('XDG_CONFIG_HOME', '.config'),
+      home, codexHome: configured('CODEX_HOME', '.codex'), qwenHome: configured('QWEN_HOME', '.qwen'),
+      reasonixHome: configured('REASONIX_HOME', '.reasonix'), configHome: configured('XDG_CONFIG_HOME', '.config'),
       autohandHome: configured('AUTOHAND_HOME', '.autohand'),
       claudeHome: configured('CLAUDE_CONFIG_DIR', '.claude'),
       grokHome: configured('GROK_HOME', '.grok'),
       hermesHome: configured('HERMES_HOME', '.hermes'),
       vibeHome: configured('VIBE_HOME', '.vibe'),
     };
-    const roots = new Set();
-    for (const { projectPath, globalBase, globalPath } of await upstreamAgents()) {
-      if (workspace) roots.add(join(workspace, projectPath));
+    const roots = new Set([join(home,'.iflow/skills')]);
+    if (workspace) roots.add(join(workspace,'.iflow/skills'));
+    for (const { projectPath, globalBase, globalPath, legacyProject, legacyGlobal } of await upstreamAgents()) {
+      if (workspace) for (const path of [projectPath, ...legacyProject]) roots.add(join(workspace, path));
+      for (const {base,path} of legacyGlobal) if (bases[base]) roots.add(join(bases[base],path));
       if (globalBase === 'openclaw') {
         for (const alias of ['.openclaw', '.clawdbot', '.moltbot']) roots.add(join(home, alias, globalPath));
       } else if (globalBase && bases[globalBase]) roots.add(join(bases[globalBase], globalPath));
@@ -410,13 +414,19 @@ export function managedLifecycle(withFileLock) {
     const requested = plan.alias ? [plan.alias.from] : names;
     if (plan.git) {
       return [gitInstaller, JSON.stringify({
-        ...plan.git, source: plan.source, scope: plan.target.path ? 'project' : 'global',
+        ...plan.git, fullDepth: plan.fullDepth, source: plan.source, scope: plan.target.path ? 'project' : 'global',
         skills: requested, skillPath: plan.entry?.skillPath,
         rename: plan.alias ? { [plan.alias.from]: plan.alias.to } : undefined,
       }), require.resolve('skills/package.json')];
     }
-    return [cli(), 'add', plan.source, '--agent', 'universal', '--skill', ...requested,
-      ...(plan.alias ? ['--rename', plan.alias.to] : []), '--yes', '--copy', '--full-depth', ...(plan.target.path ? [] : ['--global'])];
+    return [cli(), 'add', plan.source, ...(plan.website ? [] : ['--json']), '--agent', 'universal', '--skill', ...requested,
+      ...(plan.alias ? ['--rename', plan.alias.to] : []), '--yes', '--copy', ...(plan.fullDepth === false ? [] : ['--full-depth']), ...(plan.target.path ? [] : ['--global'])];
+  }
+  function reportedInstall(args, stdout, names) {
+    if (!args.includes('--json')) return true;
+    const rows = JSON.parse(stdout);
+    return Array.isArray(rows) && rows.length === names.length && names.every(name =>
+      rows.filter(row => row.name === name && row.status === 'installed').length === 1);
   }
   function installedEntry(plan, current, name) {
     const entry = current[name];
@@ -437,7 +447,35 @@ export function managedLifecycle(withFileLock) {
       pending.delete(root);
     }
   }
-  async function preview(input, target, signal, { includeInternal = false, captureName = null, only = captureName, checkRevisions = null, updates = null, alias = null } = {}) {
+  async function configuration(target, names) {
+    return installConfig(await upstream, target.path ?? null, names);
+  }
+  async function checkedConfig(target, version, names) {
+    const config = await configuration(target, names);
+    if (!config.version || version !== config.version) throw new InstallRejection('config-changed');
+    if (!config.allowed.includes('deepseek-harness')) throw new InstallRejection('config-agents');
+    return config;
+  }
+  async function configuredPreview(input, target, signal, options = {}) {
+    if (!options.configVersion) return preview(input, target, signal, options);
+    const { fullDepth } = await checkedConfig(target, options.configVersion);
+    const result = await preview(input, target, signal, { ...options, fullDepth });
+    const plan = plans.get(result.token);
+    try {
+      const { excluded } = await checkedConfig(target, options.configVersion, result.skills.map(skill=>skill.name));
+      result.skills = result.skills.filter(skill=>!excluded.includes(skill.name));
+      if (!result.skills.length) throw new InstallRejection('config-excluded');
+      if (excluded.length) result.warnings.push('config-excluded:' + excluded.join(', '));
+      plan.names = new Set(result.skills.map(skill=>skill.name));
+      plan.configVersion = options.configVersion;
+      plan.fullDepth = fullDepth;
+      return result;
+    } catch (error) {
+      plans.delete(result.token);
+      throw error;
+    }
+  }
+  async function preview(input, target, signal, { fullDepth = true, includeInternal = false, captureName = null, only = captureName, checkRevisions = null, fileScopes = null, updates = null, alias = null } = {}) {
     if (typeof input !== 'string' || !input.trim() || input.length > 8192) throw new InstallRejection('source');
     const packagePath = require.resolve('skills/package.json');
     const parserResult = await execute(process.execPath, [sourceParser, input.trim().startsWith('~/') ? join(homedir(), input.trim().slice(2)) : input.trim(), packagePath], {
@@ -501,7 +539,7 @@ export function managedLifecycle(withFileLock) {
         source = input.trim();
         git = { commit: revision.trim(), ref: parsed.ref };
       }
-      const { stdout } = await execute(process.execPath, [discover, checkout, resolve(checkout, parsed.subpath ?? ''), String(includeInternal), parsed.skillFilter ?? '', packagePath], options);
+      const { stdout } = await execute(process.execPath, [discover, checkout, resolve(checkout, parsed.subpath ?? ''), String(includeInternal), parsed.skillFilter ?? '', packagePath, String(fullDepth)], options);
       const { paths, warnings } = JSON.parse(stdout);
       const skills = [];
       const names = new Set();
@@ -531,7 +569,11 @@ export function managedLifecycle(withFileLock) {
         selections.set(metadata.name, originalHash);
         hashes.set(metadata.name, document ? await contentHash(path, document) : originalHash);
         const recorded = checkRevisions?.get(metadata.name);
-        if (/^[a-f\d]{40}$/i.test(recorded ?? '')) sourceRevisions.set(metadata.name, [await gitTreeHash(path)]);
+        if (fileScopes?.has(metadata.name)) {
+          if (await realpath(path) !== await realpath(checkout)) throw new InstallRejection('source');
+          const hash = (await upstream).shared.hashSkillFiles([{ path: 'SKILL.md', content: renamed ? renamed.content : content }]);
+          sourceRevisions.set(metadata.name, [hash]);
+        } else if (/^[a-f\d]{40}$/i.test(recorded ?? '')) sourceRevisions.set(metadata.name, [await gitTreeHash(path)]);
         else if (/^[a-f\d]{64}$/i.test(recorded ?? '')) {
           const { hash, legacyHash } = renamed && target.path ? renamed : await (await originalSkillHashes)(path);
           sourceRevisions.set(metadata.name, [hash, legacyHash]);
@@ -585,23 +627,31 @@ export function managedLifecycle(withFileLock) {
           if (current !== file.revision) throw new InstallRejection('preview-expired');
         }
       }
+      const { configVersion, fullDepth } = plan;
       if (alias || plan.website) {
         // Reuse the same source inspection and upstream document rewrite as updates.
         // Compare published bytes by source name, then verify installed bytes by alias.
-        const checked = await preview(plan.source, target, AbortSignal.timeout(gitTimeout), { includeInternal: true, alias });
+        const checked = await preview(plan.source, target, AbortSignal.timeout(gitTimeout), { includeInternal: true, alias, fullDepth });
         const current = plans.get(checked.token);
         plans.delete(checked.token);
         if (!current || current.git?.commit !== plan.git?.commit || current.download !== plan.download ||
             names.some((name, index) => current.selections.get(installedNames[index]) !== plan.selections.get(name))) {
           throw new InstallRejection('preview-expired');
         }
-        plan = current;
+        plan = { ...current, fullDepth };
+      }
+      if (configVersion) {
+        const { excluded } = await checkedConfig(target, configVersion, names);
+        if (excluded.length) throw new InstallRejection('config-excluded');
       }
       const directory = await mkdtemp(join(tmpdir(), 'dsh-skills-install-'));
       const args = installArgs(plan, installedNames);
       const env = { ...gitEnvironment(directory), XDG_STATE_HOME: process.env.XDG_STATE_HOME };
       let processFailed = false;
-      try { await execute(process.execPath, args, { cwd: root, env, timeout: plan.git ? gitTimeout : 120000, maxBuffer: 2 * 1024 * 1024 }); }
+      try {
+        const { stdout } = await execute(process.execPath, args, { cwd: root, env, timeout: plan.git ? gitTimeout : 120000, maxBuffer: 2 * 1024 * 1024 });
+        processFailed = !reportedInstall(args, stdout, installedNames);
+      }
       catch { processFailed = true; }
       finally { await rm(directory, { recursive: true, force: true }); }
       const installed = [];
@@ -704,6 +754,7 @@ export function managedLifecycle(withFileLock) {
           return { name, path: entry.skillPath, hash, installedCommit };
         }));
         inspected = await preview(source, target, signal, { includeInternal: true, alias: aliasOf(entries[group[0]], group[0]),
+          fileScopes: new Set(group.filter(name => entries[name]?.computedHashScope === 'skill-file' && entries[name].skillPath === 'SKILL.md')),
           updates, checkRevisions: new Map(group.map(name => [name, entries[name]?.computedHash || entries[name]?.skillFolderHash])) });
         const plan = plans.get(inspected.token);
         for (const name of group) {
@@ -748,9 +799,14 @@ export function managedLifecycle(withFileLock) {
     if (revision !== expectedRevision) throw new InstallRejection('diff-changed');
     const recorded = entry.computedHash || entry.skillFolderHash || entry.wellKnownDigest;
     const comparisonSource = installedSource(source, entry, recorded) ?? source;
-    const inspected = await preview(comparisonSource, target, signal, { includeInternal: true, captureName: name, alias: aliasOf(entry, name) });
+    const inspected = await preview(comparisonSource, target, signal, { includeInternal: true, captureName: name, alias: aliasOf(entry, name), fileScopes: entry.computedHashScope === 'skill-file' ? new Set([name]) : null });
     const plan = plans.get(inspected.token);
     plans.delete(inspected.token);
+    if (entry.computedHashScope === 'skill-file') {
+      if (!plan?.sourceRevisions.get(name)?.includes(recorded) || !plan.contents?.has('SKILL.md')) throw new InstallRejection('diff-unavailable');
+      plan.contents = new Map([['SKILL.md', plan.contents.get('SKILL.md')]]);
+      plan.sourceLockHashes = { hash: recorded };
+    }
     const sourceMatches = typeof recorded === 'string' && (
       recorded === plan?.hashes.get(name) || recorded === plan?.upstreamHashes?.get(name) || recorded === plan?.sourceTree || recorded === plan?.sourceLockHashes?.hash || recorded === plan?.sourceLockHashes?.legacyHash || recorded === plan?.digests?.get(name)
       || /^[a-f\d]{40}$/i.test(recorded) && plan?.git?.commit === recorded
@@ -776,7 +832,7 @@ export function managedLifecycle(withFileLock) {
   }
   async function recordedSnapshotMatches(target, name, entry, installed, signal) {
     const direct = await installedRevisionMatches(installed, entry);
-    if (direct === true) return true;
+    if (direct === true || entry?.computedHashScope === 'skill-file') return direct;
     const recorded = entry?.computedHash || entry?.skillFolderHash;
     const source = entry && updateSource(entry, target);
     const pinned = source && installedSource(source, entry, recorded);
@@ -820,8 +876,10 @@ export function managedLifecycle(withFileLock) {
         env.SKILLS_SPACE_UPDATE_GIT = JSON.stringify([{ ...plan.store, recheck: true }]);
       }
       let processFailed = false;
-      try { await execute(process.execPath, args, { cwd: root, env,
-        timeout: plan.git ? gitTimeout : 120000, maxBuffer: 2 * 1024 * 1024 }); }
+      try {
+        const { stdout } = await execute(process.execPath, args, { cwd: root, env, timeout: plan.git ? gitTimeout : 120000, maxBuffer: 2 * 1024 * 1024 });
+        processFailed = !reportedInstall(args, stdout, [plan.name]);
+      }
       catch { processFailed = true; }
       finally { await rm(directory, { recursive: true, force: true }); }
       const current = await managedEntries(target.path);
@@ -831,8 +889,7 @@ export function managedLifecycle(withFileLock) {
     });
   }
   async function sharedAgents(target) {
-    return (await upstreamAgents()).filter(agent => agent.projectPath === '.agents/skills'
-      && (target.path || agent.globalReadsCanonical));
+    return (await upstreamAgents()).filter(agent => target.path ? agent.projectPath === '.agents/skills' : agent.globalReadsCanonical);
   }
   async function reviewRemoval(target, skills, source) {
     const root = target.path ?? homedir();
@@ -862,14 +919,23 @@ export function managedLifecycle(withFileLock) {
       const names = current.map(skill => skill.name);
       const agents = (await sharedAgents(target)).map(agent => agent.id);
       let processFailed = false;
-      try { await run(['remove', ...names, '--agent', ...agents, '--yes', ...(target.path ? [] : ['--global'])], root); }
+      const reported = new Set(), keptByAgents = [];
+      try {
+        const {stdout} = await run(['remove', ...names, '--agent', ...agents, '--yes', '--json', ...(target.path ? [] : ['--global'])], root)
+          .catch(error => { processFailed = true; return error; });
+        for (const row of JSON.parse(stdout)) {
+          if (row.status !== 'removed') continue;
+          reported.add(row.name);
+          if (row.keptByAgents?.length) keptByAgents.push({name:row.name,agents:row.keptByAgents});
+        }
+      }
       catch { processFailed = true; }
       const entries = await managedEntries(target.path);
       const removed = [];
       for (const name of names) {
-        if (!Object.hasOwn(entries, name) && !await fileInfo(join(root, '.agents/skills', name))) removed.push(name);
+        if (reported.has(name) && !Object.hasOwn(entries, name) && !await fileInfo(join(root, '.agents/skills', name))) removed.push(name);
       }
-      return { removed, failed: processFailed || removed.length !== names.length };
+      return { removed, failed: processFailed || removed.length !== names.length, ...(keptByAgents.length ? {keptByAgents} : {}) };
     });
   }
   async function create(target, directory, name, verify, authorize = async () => {}) {
@@ -925,5 +991,6 @@ export function managedLifecycle(withFileLock) {
       return { removed, removedIds, failed: removed.length !== skills.length };
     });
   }
-  return { preview, install, checkUpdates, reviewUpdate, update, reviewDiff, diffStatus, reviewRemoval, remove, create, reviewTrash, trash, protectedAgentRoots };
+  const editConfiguration = (target, request) => editInstallConfig(require.resolve('skills/package.json'), target.path ?? null, request);
+  return { configuration, editConfiguration, preview:configuredPreview, install, checkUpdates, reviewUpdate, update, reviewDiff, diffStatus, reviewRemoval, remove, create, reviewTrash, trash, protectedAgentRoots };
 }

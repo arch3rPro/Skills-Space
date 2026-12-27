@@ -285,15 +285,17 @@ pub async fn upstream_restore_records(
     .map_err(|e| e.to_string())?
 }
 
-pub(super) fn node_skills(
+fn node_skills(
     engine: &Engine,
+    mixed: bool,
     project: &Path,
 ) -> Result<Vec<(String, String, PathBuf, String)>, String> {
     let output = run_process(
         engine
             .command(&engine.node, project)
             .arg(engine.resources.join("inspect-upstream-dependencies.mjs"))
-            .arg(project),
+            .arg(project)
+            .arg(serde_json::json!({"mixedRestore":mixed,"remote":false}).to_string()),
     )?;
     if !output.success {
         return Err(format!("Dependency discovery failed: {}", output.stderr));
@@ -642,7 +644,11 @@ fn prepare_cached(
         add_item(name, entry, snapshot, false, "restore")?;
     }
     if entries.values().any(|e| e["sourceType"] == "node_modules") {
-        let discovered = node_skills(engine, &project)?;
+        let discovered = node_skills(
+            engine,
+            entries.values().any(|e| e["sourceType"] != "node_modules"),
+            &project,
+        )?;
         let found: HashSet<_> = discovered.iter().map(|s| s.0.as_str()).collect();
         for (name, entry) in entries
             .iter()
@@ -767,7 +773,14 @@ fn reviewed(
         .iter()
         .any(|i| i.source_type == "node_modules")
     {
-        node_skills(engine, &project)?
+        node_skills(
+            engine,
+            confirmed
+                .items
+                .iter()
+                .any(|i| i.source_type != "node_modules"),
+            &project,
+        )?
     } else {
         vec![]
     };
@@ -893,17 +906,34 @@ fn restore(engine: &Engine, confirmed: &RestorePlan) -> Result<RestoreResult, St
         return Err("Resolve all restore preview issues before execution.".into());
     }
     let before_lock = engine.lock(&confirmed.target)?;
-    let args = vec![
-        "experimental_install".into(),
-        "--agent".into(),
-        "universal".into(),
-        "--no-frozen-lockfile".into(),
-        "--copy".into(),
-        "--no-cleanup".into(),
-        "--no-remote".into(),
-    ];
-    let output = restore_file_commits(engine, confirmed, &before_lock)
-        .and_then(|()| engine.cli(&args, &confirmed.target));
+    let dependencies = confirmed
+        .items
+        .iter()
+        .any(|item| item.source_type == "node_modules");
+    let only_dependencies = dependencies
+        && confirmed
+            .items
+            .iter()
+            .all(|item| item.source_type == "node_modules");
+    let output = restore_file_commits(engine, confirmed, &before_lock).and_then(|()| {
+        let base = ["--agent","universal","--no-frozen-lockfile","--copy"];
+        if only_dependencies {
+            let args = ["sync","--yes","--no-cleanup","--no-remote","--no-gitignore"].into_iter().chain(base).map(String::from).collect::<Vec<_>>();
+            engine.cli(&args,&confirmed.target)
+        } else if dependencies {
+            // install no longer forwards sync flags. The preflight above excludes remote
+            // requests and cleanup. Suppress implicit .gitignore writes in nested sync.
+            let project = confirmed.target.directory(&engine.home)?;
+            let module = reqwest::Url::from_file_path(engine.resources.join("skills/dist/_chunks/install.mjs"))
+                .map_err(|_| "Invalid upstream install location.")?;
+            run_process(engine.command(&engine.node,&project).args(["--input-type=module","-e",
+                "const {runInstallFromLock}=await import(process.argv[1]); await runInstallFromLock(process.argv.slice(2),{gitignore:false});",
+                module.as_str()]).args(base))
+        } else {
+            let args = ["experimental_install"].into_iter().chain(base).map(String::from).collect::<Vec<_>>();
+            engine.cli(&args,&confirmed.target)
+        }
+    });
     let (success, logs) = match output {
         Ok(o) => (o.success, format!("{}\n{}", o.stdout, o.stderr)),
         Err(e) => (false, e),
@@ -1884,8 +1914,8 @@ mod tests {
         commit(&engine, &repo);
         let url = reqwest::Url::from_file_path(&repo).unwrap().to_string();
         add(&engine, &t, &url, &["codex", "claude-code"], false);
-        add(&engine, &t, &url, &["hermes-agent"], true);
-        let copy = project.join(".hermes/skills/restore-skill/SKILL.md");
+        add(&engine, &t, &url, &["continue"], true);
+        let copy = project.join(".continue/skills/restore-skill/SKILL.md");
         let copy_before = fs::read(&copy).unwrap();
         fs::remove_dir_all(project.join(".agents/skills/restore-skill")).unwrap();
         source(&repo, "restore-skill", "Version 2");
@@ -1915,6 +1945,55 @@ mod tests {
             .is_file());
         assert!(!home.join(".agents/skills/restore-skill").exists());
     }
+    #[test]
+    fn mixed_restore_preserves_gitignore_and_declines_extra_remote_requests() {
+        let fixture = TemporaryDirectory::new().unwrap();
+        let project = fixture.0.join("project");
+        let home = fixture.0.join("home");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let e = engine(&home);
+        let t = target(&project);
+        let local = project.join("local");
+        source(&local, "local-skill", "local");
+        add(&e, &t, local.to_str().unwrap(), &["codex"], false);
+        source(&project.join("node_modules/pkg"), "pkg-skill", "dep");
+        let args = [
+            "sync",
+            "--copy",
+            "--no-cleanup",
+            "--no-remote",
+            "--no-gitignore",
+            "--yes",
+            "--agent",
+            "universal",
+        ]
+        .map(String::from);
+        let out = e.cli(&args, &t).unwrap();
+        assert!(out.success, "{}", out.stderr);
+        fs::remove_dir_all(project.join(".agents/skills")).unwrap();
+        fs::write(project.join(".gitignore"), "keep-me\n").unwrap();
+        let plan = prepare(&e, &t).unwrap().plan;
+        assert_eq!(plan.items.len(), 2);
+        let result = restore(&e, &plan).unwrap();
+        assert!(
+            result.items.iter().all(|item| item.status == "complete"),
+            "{} {:?}",
+            result.logs,
+            result.warnings
+        );
+        assert_eq!(
+            fs::read_to_string(project.join(".gitignore")).unwrap(),
+            "keep-me\n"
+        );
+        fs::write(
+            project.join("package.json"),
+            r#"{"skills":["example/repo"]}"#,
+        )
+        .unwrap();
+        assert!(node_skills(&e, true, &project).is_err());
+    }
+
     #[test]
     fn real_dependency_restore_lists_extra_skills_and_repairs_missing_targets() {
         let fixture = TemporaryDirectory::new().unwrap();
@@ -2109,7 +2188,7 @@ mod tests {
         assert!(output.success);
         fs::remove_dir_all(project.join(".agents/skills")).unwrap();
         let script = fixture.0.join("partial-node");
-        fs::write(&script,format!("#!/usr/bin/python3\nimport sys, subprocess, shutil\nr = subprocess.run([{}] + sys.argv[1:])\nif len(sys.argv) > 2 and sys.argv[2] == 'experimental_install':\n    shutil.rmtree({}, ignore_errors=True)\n    sys.exit(0)\nsys.exit(r.returncode)\n",serde_json::to_string(&engine.node.to_string_lossy()).unwrap(),serde_json::to_string(&project.join(".agents/skills/second").to_string_lossy()).unwrap())).unwrap();
+        fs::write(&script,format!("#!/usr/bin/python3\nimport sys, subprocess, shutil\nr = subprocess.run([{}] + sys.argv[1:])\nif len(sys.argv) > 2 and sys.argv[2] == 'sync':\n    shutil.rmtree({}, ignore_errors=True)\n    sys.exit(0)\nsys.exit(r.returncode)\n",serde_json::to_string(&engine.node.to_string_lossy()).unwrap(),serde_json::to_string(&project.join(".agents/skills/second").to_string_lossy()).unwrap())).unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
         engine.node = script;
         let plan = prepare(&engine, &t).unwrap().plan;
@@ -2197,7 +2276,7 @@ mod tests {
             let blocked = if fault == "content" { &file } else { &lock };
             let reviewed = prepare(&e, &t).unwrap().plan;
             let wrapper = fixture.0.join("fault-node");
-            fs::write(&wrapper,format!("#!/usr/bin/python3\nimport os,sys,subprocess\nr=subprocess.run([{}]+sys.argv[1:])\nif len(sys.argv)>2 and sys.argv[2]=='experimental_install': os.chmod({},0)\nsys.exit(r.returncode)\n",serde_json::to_string(&e.node.to_string_lossy()).unwrap(),serde_json::to_string(&blocked.to_string_lossy()).unwrap())).unwrap();
+            fs::write(&wrapper,format!("#!/usr/bin/python3\nimport os,sys,subprocess\nr=subprocess.run([{}]+sys.argv[1:])\nif len(sys.argv)>2 and sys.argv[2]=='sync': os.chmod({},0)\nsys.exit(r.returncode)\n",serde_json::to_string(&e.node.to_string_lossy()).unwrap(),serde_json::to_string(&blocked.to_string_lossy()).unwrap())).unwrap();
             fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
             e.node = wrapper;
             let attempted = restore(&e, &reviewed);

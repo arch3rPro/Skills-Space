@@ -102,7 +102,7 @@ export function terminateProcessTree(child){
 }
 export async function skillPrompt(request,directory,name,{cwd,cancelled=()=>false}={}){
   return new Promise((resolvePrompt,reject)=>{
-    const child=spawn(process.execPath,[request.cli,'use',directory,'--skill',name],{cwd,windowsHide:true,detached:process.platform!=='win32',env:{...process.env,DISABLE_TELEMETRY:'1',GIT_TERMINAL_PROMPT:'0'}});
+    const child=spawn(process.execPath,[request.cli,'use',directory,'--skill',name],{cwd,windowsHide:true,detached:process.platform!=='win32',env:{...process.env,SKILLS_NO_CONFIG:'1',DISABLE_TELEMETRY:'1',GIT_TERMINAL_PROMPT:'0'}});
     let out='',err='',settled=false,failure=null;
     const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timeout);clearInterval(watch);error?reject(error):resolvePrompt(value);};
     const cancel=error=>{if(failure||settled)return;failure=error;void terminateProcessTree(child).then(()=>finish(error));};

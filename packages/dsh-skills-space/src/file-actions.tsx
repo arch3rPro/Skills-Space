@@ -24,7 +24,7 @@ export function removalReason(reason: string, t: Translate) {
   if (reason === 'removal-unreadable') return t('文件或安装记录无法读取，未纳入本次卸载。', 'The file or installation record could not be read and is excluded.');
   return t('文件或安装记录不符合当前卸载范围，请刷新后重新选择。', 'The file or installation record is outside this removal scope. Refresh and select again.');
 }
-export type RemovalResult = { removed: string[]; removedIds?: string[]; failed: boolean };
+export type RemovalResult = { keptByAgents?: {name:string; agents:string[]}[]; removed: string[]; removedIds?: string[]; failed: boolean };
 
 export function CreateSkill({ targets, close, create, restoreFocus, t }: {
   targets?: CreationTarget[]; close: () => void; create: (name: string, target: CreationTarget) => Promise<void>; restoreFocus: () => void; t: Translate;

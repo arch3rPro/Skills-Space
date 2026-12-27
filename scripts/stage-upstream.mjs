@@ -9,7 +9,7 @@ import { readUpstreamAgents } from "./read-upstream-agents.mjs";
 const require = createRequire(import.meta.url);
 const source = dirname(require.resolve("skills/package.json"));
 const metadata = JSON.parse(readFileSync(`${source}/package.json`, "utf8"));
-if (metadata.version !== "1.10.1") throw new Error("Review the upstream contract before changing skills@1.10.1.");
+if (metadata.version !== "1.12.2") throw new Error("Review the upstream contract before changing skills@1.12.2.");
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 20)) throw new Error("Upstream skills requires Node >=22.20.");
 const binary = process.execPath;
@@ -28,6 +28,8 @@ copyFileSync(resolve("scripts/prepare-upstream-download.mjs"), `${destination}/p
 copyFileSync(resolve("scripts/inspect-eve.mjs"), `${destination}/inspect-eve.mjs`);
 copyFileSync(resolve("scripts/inspect-upstream-plugins.mjs"), `${destination}/inspect-upstream-plugins.mjs`);
 copyFileSync(resolve("scripts/upstream-readonly.mjs"), `${destination}/upstream-readonly.mjs`);
+copyFileSync(resolve("scripts/edit-install-config.mjs"), `${destination}/edit-install-config.mjs`);
+copyFileSync(resolve("scripts/inspect-install-config.mjs"), `${destination}/inspect-install-config.mjs`);
 copyFileSync(resolve("scripts/inspect-upstream-discovery.mjs"), `${destination}/inspect-upstream-discovery.mjs`);
 copyFileSync(resolve("scripts/inspect-upstream-provider.mjs"), `${destination}/inspect-upstream-provider.mjs`);
 copyFileSync(resolve("scripts/workshop-builtins.mjs"), `${destination}/workshop-builtins.mjs`);
@@ -98,15 +100,10 @@ stagePiDependency("ignore");
 writeFileSync(`${destination}/pi/package.json`, JSON.stringify({private:true}));
 
 // Read-only path metadata is derived from this pinned release, not a second Agent registry.
-const code = readFileSync(`${source}/dist/cli.mjs`, "utf8");
-const useConfig = code.split("const USE_AGENT_CONFIGS = ")[1]?.split(";\nconst SUPPORTED_USE_AGENTS")[0];
-if (!useConfig) throw new Error("Review upstream use Agent configuration.");
-// The fixed table is a literal, evaluated without an environment or process APIs.
-const { runInNewContext } = await import("node:vm");
-const useAgents = runInNewContext(`(${useConfig})`, {}, {timeout:1000});
-if (Object.keys(useAgents).sort().join(",") !== "claude-code,codex,sarvam-code" || Object.values(useAgents).some(a => typeof a.command !== "string" || a.args.length)) throw new Error("Review upstream interactive use contract.");
-writeFileSync(`${destination}/use-agents.json`, JSON.stringify(useAgents));
 const agents = readUpstreamAgents(readFileSync(`${source}/${upstreamChunk}`, "utf8"));
+const useAgents = Object.fromEntries(agents.filter(a => a.useCommand).map(a => [a.id, {command:a.useCommand,args:[]}]));
+if (Object.keys(useAgents).sort().join(",") !== "claude-code,codex,sarvam-code") throw Error("Review upstream use agents.");
+writeFileSync(`${destination}/use-agents.json`, JSON.stringify(useAgents));
 writeFileSync(`${destination}/agents.json`, JSON.stringify(agents, null, 2));
 const parserCheck = spawnSync(binary, [`${destination}/inspect-upstream-source.mjs`, "owner/repo#main@selected-skill"], { encoding: "utf8", env: { ...process.env, GH_HOST: "github.com" } });
 if (parserCheck.status !== 0) throw new Error("Review pinned read-only source parser.");

@@ -44,6 +44,7 @@ fn entry_points(id: &str) -> (&'static [&'static str], &'static [&'static str]) 
         "cursor" => (&["cursor"], &["Cursor.app"]),
         "windsurf" => (&["windsurf"], &["Windsurf.app"]),
         "zed" => (&["zed"], &["Zed.app"]),
+        "antigravity-cli" => (&["agy", "antigravity-cli"], &[]),
         "gemini-cli" => (&["gemini"], &[]),
         "opencode" => (&["opencode"], &[]),
         "github-copilot" => (&["copilot"], &[]),
@@ -406,6 +407,7 @@ mod tests {
         let home = TemporaryDirectory::new().unwrap();
         for (id, relative) in [
             ("opencode", ".opencode/bin/opencode"),
+            ("antigravity-cli", ".local/bin/agy"),
             ("gemini-cli", ".nvm/versions/node/v22.0.0/bin/gemini"),
             (
                 "pi",

@@ -110,7 +110,11 @@ fn placement(
         Some("builtin")
     } else if skill.agents.iter().any(|id| id == "eve") {
         Some("eve")
-    } else if skill.cli_agents.is_empty()
+    } else if (skill.cli_agents.is_empty()
+        && !skill
+            .agents
+            .iter()
+            .any(|id| legacy.get(id).map(PathBuf::as_path) == path.parent()))
         || skill
             .codex_state
             .as_ref()
@@ -143,7 +147,7 @@ fn placement(
     for agent in inventory
         .agents
         .iter()
-        .filter(|a| skill.cli_agents.contains(&a.id))
+        .filter(|a| skill.agents.contains(&a.id))
     {
         let primary = Path::new(&agent.path)
             .strip_prefix(base)
@@ -217,11 +221,14 @@ fn review(
     let mut legacy = BTreeMap::new();
     if target.scope == "global" {
         for agent in agent_definitions(&engine.resources.join("agents.json"))? {
-            if agent.global_base.as_deref() == Some("home")
-                && agent.project_path == ".agents/skills"
-                && agent.global_reads_canonical
-            {
-                legacy.insert(agent.id, root.join(agent.global_path));
+            if agent.global_base.as_deref() == Some("home") && agent.global_reads_canonical {
+                if let Some(dir) = agent
+                    .legacy_global
+                    .iter()
+                    .find(|dir| dir.base == "home" && dir.path != ".gemini/config/skills")
+                {
+                    legacy.insert(agent.id, root.join(&dir.path));
+                }
             }
         }
     }
@@ -850,10 +857,13 @@ mod checks {
         fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         skill_sync::copy_directory(&claude, &legacy).unwrap();
         let plan = current(&e);
-        assert_eq!(plan.state, "ready");
+        // A legacy copy no longer inherits the shared installation's source.
+        assert_eq!(plan.state, "missingSource");
         assert!(plan.locations.iter().any(|p| p.action == "retire"));
         let lock = e.lock(&global()).unwrap();
-        let outcome = run(&e, &plan);
+        assert_eq!(run(&e, &plan).state, "changed");
+        assert!(legacy.is_dir());
+        let outcome = choose(&e, &plan, Some("shareMatching"), true);
         assert_eq!(outcome.state, "complete");
         assert!(outcome.backup.unwrap().join("locations.json").is_file());
         assert!(claude.is_symlink() && absent(&legacy));
@@ -886,7 +896,7 @@ mod checks {
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = TemporaryDirectory::new().unwrap();
         let e = engine(&dir.0);
-        let plan = copies(&e, &["claude-code", "windsurf"]);
+        let plan = copies(&e, &["claude-code", "continue"]);
         assert_eq!(plan.state, "ready");
         assert!(absent(&plan.shared));
         let backup = prepare_directory(&e, &plan, false).unwrap();

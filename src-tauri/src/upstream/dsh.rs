@@ -7,7 +7,7 @@ pub use policy::*;
 
 pub(super) const ID: &str = "deepseek-harness";
 
-fn harness_home(engine: &Engine) -> PathBuf {
+pub(super) fn harness_home(engine: &Engine) -> PathBuf {
     let path = engine.env_home("DSH_HOME", ".dsh");
     if path == Path::new("~") {
         engine.home.clone()
@@ -97,7 +97,8 @@ pub(super) fn agent(
     detection: &detection::Detection<'_>,
 ) -> Result<Agent, String> {
     let path = target.directory(&engine.home)?.join(".agents/skills");
-    let configured = harness_home(engine).is_dir();
+    let home = harness_home(engine);
+    let configured = home.is_dir();
     let (installation_status, installation_evidence) =
         detection.inspect(ID, "DeepSeek Harness", configured);
     Ok(Agent {
@@ -108,8 +109,10 @@ pub(super) fn agent(
         detected: configured,
         installation_status,
         installation_evidence,
+        configuration_directories: configured.then(|| home.to_string_lossy().into_owned()).into_iter().collect(),
         shared_directory: true,
         additional_paths: Vec::new(),
+        resolved_skills_path: None,
         subagents: Vec::new(),
     })
 }

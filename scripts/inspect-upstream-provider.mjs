@@ -3,20 +3,13 @@ import { readUpstream } from "./upstream-readonly.mjs";
 import { runInNewContext } from "node:vm";
 import { createHash } from "node:crypto";
 import { crc32, gunzipSync, inflateRawSync } from "node:zlib";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const packagePath = process.argv[6] || fileURLToPath(new URL("./skills/package.json", import.meta.url));
-const { parse, stringify } = createRequire(packagePath)("yaml");
 
 try {
-const { block, cli, diagnostics, isDiagnostic, metadata } = await readUpstream(packagePath);
-const functions = metadata()
-  + block("function isRecord$1(", "async function hasSkillMd(")
-  + block("const EXCLUDE_FILES =", "async function computeSkillFolderHash(")
-  + block("const ZIP_LOCAL_FILE_HEADER =", "const DEFAULT_DOWNLOAD_MAX_BYTES =")
-  + block("function getSkillsShPackPath(", "const SKILLS_SH_CONFIG_FILE =")
-  + block("const DISCOVERY_SCHEMA_V2 =", "const wellKnownProvider =");
+const upstream = await readUpstream(packagePath);
+const functions = upstream.block('const ZIP_LOCAL_FILE_HEADER =', 'export { DEFAULT_MAX_INDEX_BYTES', await upstream.chunk('wellknown'));
 function safeUrl(input) {
   const u=new URL(input);
   if(!["http:","https:"].includes(u.protocol)||u.username||u.password||u.search||u.hash) throw new Error("Downloads require HTTP(S) URLs without credentials, query or fragment.");
@@ -55,15 +48,16 @@ async function boundedFetch(input,options={}) {
     throw new Error("Too many download redirects.");
   } catch(error) { failures.push(`${String(error)}${error.cause?.code ? ` (${error.cause.code})` : ""}`);throw error; }
 }
-const contract=runInNewContext(functions+block("function sourceNameOf(item)","function printNewSkills(", cli)+"\nconst wellKnownProvider=new WellKnownProvider(); ({provider:wellKnownProvider,setFrontmatterName,digest:computeWellKnownSkillDigest,hash:hashSkillFiles,excluded:isExcludedPath,internal:isInternalSkill,check:checkWellKnownForUpdates});",{
-  URL,AbortSignal,Buffer,TextEncoder,TextDecoder,Uint8Array,parse,stringify,crc32,diagnostics,isDiagnostic,createHash,fetch:boundedFetch,createHash$1:createHash,
+const contract=runInNewContext(functions+'\n({provider:wellKnownProvider,setFrontmatterName,digest:computeWellKnownSkillDigest,hash:hashSkillFiles,excluded:isExcludedPath,internal:isInternalSkill,normalizeArchivePath,SKILL_NAME_PATTERN});',{
+  ...upstream.bindings,
+  URL,AbortSignal,Buffer,TextEncoder,TextDecoder,Uint8Array,crc32,createHash,fetch:boundedFetch,
   gunzipSync:(bytes)=>gunzipSync(bytes,{maxOutputLength:1024*1024}),
   inflateRawSync:(bytes)=>inflateRawSync(bytes,{maxOutputLength:1024*1024}),
 },{timeout:1000});
 const provider=contract.provider;
 if(process.argv[3]==="--document") {
  const name=process.argv[4];
- if(!provider.isValidSkillName(name))throw new Error("Invalid skill name.");
+ if(!contract.SKILL_NAME_PATTERN.test(name))throw new Error("Invalid skill name.");
  const candidates=await provider.fetchIndexCandidates(source);
  let document=null;
  for(const candidate of candidates) {
@@ -82,7 +76,7 @@ if(process.argv[3]==="--document") {
 } else if(process.argv[3]==="--check-index") {
   // Match the pinned CLI's update protocol. Only legacy entries need their files.
   const names = new Set(JSON.parse(process.argv[4]));
-  const scope = provider.getScope(source);
+  const scope = new URL(source).pathname === "/" ? null : {rootBaseUrl:new URL(source).origin};
   const index = (await provider.fetchIndexCandidates(source, {updateCheck:true}))
     .find(candidate => !scope || candidate.resolvedBaseUrl !== scope.rootBaseUrl);
   if (!index) throw new Error("Cannot read discovery index.");
@@ -113,7 +107,7 @@ if(process.argv[3]==="--document") {
   console.log(JSON.stringify({contract:true}));
 } else {
   const candidates=await provider.fetchIndexCandidates(source);
-  const scope=provider.getScope(source);
+  const scope=new URL(source).pathname === "/" ? null : {rootBaseUrl:new URL(source).origin};
   const eligible=scope?candidates.filter(c=>c.resolvedBaseUrl!==scope.rootBaseUrl):candidates;
   if(scope&&eligible.length===0&&candidates.length)throw new Error("No index for the scoped URL; refusing the host root index.");
   let selected=null;
@@ -144,7 +138,7 @@ if(process.argv[3]==="--document") {
     names.add(skill.installName.toLowerCase());
     const files=[];const normalized=new Set();
     for(const [path,content] of skill.files) {
-      if(provider.normalizeArchivePath(path)!==path||path.split("/").some(p=>[".git","node_modules"].includes(p))||normalized.has(path.toLowerCase())) throw new Error("Unsafe or ambiguous download file path.");
+      if(contract.normalizeArchivePath(path)!==path||path.split("/").some(p=>[".git","node_modules"].includes(p))||normalized.has(path.toLowerCase())) throw new Error("Unsafe or ambiguous download file path.");
       normalized.add(path.toLowerCase());
       const bytes=alias && path === "SKILL.md"
         ? Buffer.from(contract.setFrontmatterName(Buffer.from(content).toString(), alias))

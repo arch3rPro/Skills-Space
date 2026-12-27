@@ -406,6 +406,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
   }
   async function removeSkills(selected: RemovalItem[]) {
     if (!removal) return;
+    const kept = new Map<string, string>();
     const removedIds = new Set<string>();
     const removedNames = new Set<string>();
     let failed = false;
@@ -415,6 +416,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
         if (!group.length) continue;
         try {
           const result = await writeRequest<RemovalResult>('remove', { ...removal.destination, collection: kind, source: kind === 'managed' ? removal.source : undefined, skills: group.map(({ id, revision }) => ({ id, revision })) });
+          result.keptByAgents?.forEach(({name,agents}) => kept.set(name, agents.join(', ')));
           result.removedIds?.forEach(id => removedIds.add(id));
           if (kind === 'managed') result.removed.forEach(name => removedNames.add(name));
           failed ||= result.failed;
@@ -433,7 +435,7 @@ function InventoryPage({ config, project, t, preferences, reload, onInstall, inv
       logs: failed && selected.every(wasRemoved) ? t('已移除所选技能，但卸载命令返回异常。', 'The selected skills were removed, but the uninstall command reported an error.') : '',
       items: [
         ...selected.map(item => ({ skill: item.name, destination: item.path, status: wasRemoved(item) ? 'complete' as const : 'failed' as const,
-          message: wasRemoved(item) ? '' : t('此技能未卸载，请刷新技能列表并核对安装位置。', 'This skill was not uninstalled. Check again.') })),
+          message: wasRemoved(item) ? '' : kept.has(item.name) ? t(`共享副本仍由 ${kept.get(item.name)} 使用，已保留。`, `Shared copy retained for ${kept.get(item.name)}.`) : t('此技能未卸载，请刷新技能列表并核对安装位置。', 'This skill was not uninstalled. Check again.') })),
         ...removal.excluded.map(item => ({ skill: item.name, destination: item.path, status: 'failed' as const, message: removalReason(item.reason, t) })),
       ],
     });

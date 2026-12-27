@@ -1,29 +1,41 @@
-// Derive read-only Agent paths from the pinned upstream CLI.
+import { posix } from 'node:path';
+import { runInNewContext } from 'node:vm';
+
+// Evaluate only the pinned declarations against synthetic roots. No build host
+// paths or installed agents are captured in the shipped registry.
 export function readUpstreamAgents(code) {
-  const table = code.split("const agents = {\n")[1]?.split("\n};\nasync function detectInstalledAgents")[0];
-  if (!table) throw new Error("Upstream Agent table changed; review the adapter.");
-  // Detection observes configuration paths from the same pinned upstream table.
-  function detection(id) {
-    const block = table.split(`name: "${id}"`)[1]?.split(/\n\t(?:"[^\n]+"|[\w-]+): \{/)[0] ?? "";
-    const paths = [...block.matchAll(/existsSync\(join\((\w+|process\.cwd\(\)), ((?:"[^"]+"[, ]*)+)\)\)/g)].map(([, base, parts]) => ({ base: base === "process.cwd()" ? "cwd" : base, path: [...parts.matchAll(/"([^"]+)"/g)].map((m) => m[1]).join("/") }));
-    for (const [, base] of block.matchAll(/existsSync\((\w+)\)/g)) paths.push({ base, path: "" });
-    for (const [, path] of block.matchAll(/existsSync\("([^"]+)"\)/g)) paths.push({ base: "absolute", path });
-    if (block.includes("isMiniMaxCodeInstalled()")) paths.push({base:"home",path:".minimax"},{base:"absolute",path:"/Applications/MiniMax Code.app"});
-    if (block.includes("isPositAssistantInstalled()")) paths.push({base:"home",path:".posit/assistant"},{base:"home",path:".positai"});
-    if (block.includes("isKimchiInstalled()")) paths.push({ base: "home", path: ".config/kimchi" });
-    if (block.includes("isZCodeInstalled()")) paths.push({ base: "home", path: ".zcode" }, { base: "absolute", path: "/Applications/ZCode.app" });
-    return { detectionPaths: paths, universalVisible: !block.includes("showInUniversalList: false"), globalReadsCanonical: !block.includes("globalReadsCanonical: false"), detectionDependency: block.includes('packageJsonHasDependency(join(cwd, "package.json"), "eve")') ? "eve" : null };
+  const start = code.indexOf('function getConfigHome(');
+  const end = code.indexOf('function createAgentConfig(');
+  if (start < 0 || end < start) throw Error('Review upstream Agent definitions.');
+  const env = Object.fromEntries(['CLAUDE_CONFIG_DIR','CODEX_HOME','HERMES_HOME','AUTOHAND_HOME','GROK_HOME','REASONIX_HOME','VIBE_HOME','QWEN_HOME','SARVAM_HOME'].map(key =>
+    [key, '/' + key.split('_')[0].toLowerCase() + 'Home']));
+  const ctx = { home: '/home', cwd: '/cwd', configHome: '/configHome' };
+  const paths = [];
+  function describe(value) {
+    const [, base, ...parts] = value.split('/');
+    if (['Applications','etc'].includes(base)) return {base:'absolute',path:value};
+    return {base,path:parts.join('/')};
   }
-  const agents = [...table.matchAll(/name: "([^"]+)",\n\s*displayName: "([^"]+)",\n\s*skillsDir: "([^"]+)",\n\s*globalSkillsDir: ([^\n]+)/g)].map(([, id, name, projectPath, expression]) => {
-    const globalExpression = expression.replace(/,$/, "");
-    if (globalExpression === "void 0") return { id, name, projectPath, ...detection(id), globalBase: null, globalPath: "" };
-    if (globalExpression === "getOpenClawGlobalSkillsDir()") return { id, name, projectPath, ...detection(id), globalBase: "openclaw", globalPath: "skills" };
-    const join = /^join\((\w+), (.+)\)$/.exec(globalExpression);
-    if (!join) throw new Error(`Unsupported upstream path: ${globalExpression}`);
-    const segments = [...join[2].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-    if (!segments.length || segments.some((part) => part.includes(".."))) throw new Error("Invalid upstream path.");
-    return { id, name, projectPath, ...detection(id), globalBase: join[1], globalPath: segments.join("/") };
+  const { specs, detect, globalDir } = runInNewContext(code.slice(start,end) +
+    '\n({specs:AGENT_SPECS,detect:runDetect,globalDir:resolveGlobalSkillsDir})', {
+    ...posix, homedir:()=>ctx.home, platform:()=> 'darwin', process:{env,cwd:()=>ctx.cwd},
+    existsSync(value) { paths.push(describe(value)); return false; },
+  }, {timeout:1000});
+  const result = Object.entries(specs).map(([id,spec]) => {
+    const dir = globalDir(spec,ctx);
+    const global = id === 'openclaw' ? {base:'openclaw',path:'skills'} : dir ? describe(dir) : {base:null,path:''};
+    const legacyGlobal = (spec.legacyGlobalSkillsDirs ?? []).map(entry =>
+      describe(typeof entry === 'string' ? posix.join(ctx.home,entry) : entry(ctx)));
+    paths.length = 0;
+    detect(spec,ctx);
+    return { id, name:spec.displayName, projectPath:spec.skillsDir, globalBase:global.base, globalPath:global.path,
+      legacyProject:spec.legacySkillsDirs ?? [], legacyGlobal,
+      detectionPaths:[...paths], detectionDependency:id === 'eve' ? 'eve' : null,
+      universalVisible:spec.showInUniversalList !== false,
+      globalReadsCanonical:!!dir && spec.globalReadsCanonical !== false &&
+        (spec.skillsDir === '.agents/skills' || spec.globalSkillsDir === '.agents/skills'),
+      useCommand:spec.useCommand };
   });
-  if (agents.length !== 79) throw new Error(`Review upstream Agent coverage: ${agents.length}`);
-  return agents;
+  if (result.length !== 78) throw Error('Review upstream Agent coverage.');
+  return result;
 }

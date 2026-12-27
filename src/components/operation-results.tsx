@@ -36,6 +36,12 @@ export function OperationResults({ result, operation, action = operation?.action
   ]);
   return <div className="flex flex-col gap-5 text-sm">
     <p className="font-medium" role="status">{message}</p>
+    {result.items.map(item => item.removal?.keptByAgents?.length ? (
+      <p key={itemKey(item)} className="break-words text-muted-foreground">
+        {t(`${item.skill} 的共享副本已保留，${item.removal.keptByAgents.join("、")} 仍在使用。`,
+          `Kept the shared copy of ${item.skill} for ${item.removal.keptByAgents.join(", ")}.`)}
+      </p>
+    ) : null)}
     {incomplete.length > 0 && <ul className="flex flex-col gap-3">{incomplete.map(item => <li key={itemKey(item)} className="flex min-w-0 items-start justify-between gap-3"><div className="min-w-0"><p className="break-all font-medium">{item.skill}{!!item.agents?.length && ` · ${item.agents.map(id=>result.inventory?.agents?.find(agent=>agent.id===id)?.name ?? id).join("、")}`}{isAssociated(item) && t(" · 关联副本", " · associated copy")}</p><p className="mt-1 text-xs text-muted-foreground">{hint(item)}</p>{item.destination && <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{displayHomePath(item.destination,home)}</p>}</div>{onReinstall && operation?.action === "update" && !item.destination && !result.inventory?.skills.some(skill => skill.name === item.skill && skill.sourceType === "local-sync") && result.inventory?.skills.some(skill => skill.name === item.skill && skill.installSource) && <Button variant="outline" size="sm" disabled={busy} onClick={() => onReinstall(item.skill)}>{t("重新安装", "Reinstall")}</Button>}</li>)}</ul>}
     {complete.length > 0 && <div className="flex flex-wrap gap-2">{complete.map(item => <Badge key={completeKey(item)} variant="secondary" className="h-auto min-h-5 max-w-full whitespace-normal break-all">{item.skill}</Badge>)}</div>}
     {complete.filter(item => item.message === "link-fallback-copy").map(item => {

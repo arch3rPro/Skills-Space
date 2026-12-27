@@ -380,8 +380,8 @@ fn pinned172_shared_paths_bom_metadata_and_local_source_lock() {
     let catalog = e.agents(&global()).unwrap();
     let definitions: Vec<AgentDefinition> =
         serde_json::from_slice(&fs::read(e.resources.join("agents.json")).unwrap()).unwrap();
-    assert_eq!(definitions.len(), 79);
-    assert_eq!(catalog.len(), 78); // Two upstream Agents exclude global scope; DSH is an application adapter.
+    assert_eq!(definitions.len(), 78);
+    assert_eq!(catalog.len(), 76); // Three upstream Agents exclude global scope; DSH is an application adapter.
     assert!(catalog
         .iter()
         .any(|agent| agent.id == dsh::ID && agent.shared_directory));
@@ -1156,6 +1156,11 @@ fn zero_exit_noop_does_not_verify_install_or_removal() {
         &engine.resources.join("skills/node_modules"),
         &resources.join("skills/node_modules"),
     );
+    fs::copy(
+        engine.resources.join("helper-worker.mjs"),
+        resources.join("helper-worker.mjs"),
+    )
+    .unwrap();
     engine.resources = resources;
     let original = fixture.0.join(".claude/skills/fixture-skill");
     source(&original, "fixture-skill");
@@ -1300,7 +1305,7 @@ fn shared_removal_reports_retained_content_until_remaining_copy_is_explicitly_se
         add.agents.push("opencode".into());
         assert_eq!(apply(&engine, &add).unwrap().items[0].status, "complete");
         let independent = Operation {
-            agents: vec!["hermes-agent".into()],
+            agents: vec!["continue".into()],
             copy: true,
             ..add.clone()
         };
@@ -1318,18 +1323,15 @@ fn shared_removal_reports_retained_content_until_remaining_copy_is_explicitly_se
         assert!(plans[0].shared);
         assert!(plans[0].agents.contains(&"opencode".into()));
         assert!(plans[0].agents.contains(&"claude-code".into()));
-        assert!(!plans[0].agents.contains(&"hermes-agent".into()));
+        assert!(!plans[0].agents.contains(&"continue".into()));
         remove.removals = Some(plans);
         let result = apply(&engine, &remove).unwrap();
-        assert_eq!(
-            result.items[0].status,
-            if project_scope { "complete" } else { "failed" },
-            "{}",
-            result.logs
-        );
+        assert_eq!(result.items[0].status, "failed", "{}", result.logs);
         let report = result.items[0].removal.as_ref().unwrap();
-        assert!(report.paths.iter().any(|path| path.kind == "shared"
-            && path.outcome == if project_scope { "removed" } else { "retained" }));
+        assert!(report
+            .paths
+            .iter()
+            .any(|path| path.kind == "shared" && path.outcome == "retained"));
         assert!(report
             .paths
             .iter()
@@ -1339,7 +1341,7 @@ fn shared_removal_reports_retained_content_until_remaining_copy_is_explicitly_se
             .iter()
             .any(|path| path.kind == "copy" && !path.selected && path.outcome == "retained"));
         // Upstream counts a detected independent copy as remaining use and keeps canonical content.
-        remove.agents.push("hermes-agent".into());
+        remove.agents.push("continue".into());
         remove.removals = None;
         remove.removals =
             Some(removal_plan(&engine, &remove, &engine.inventory(&target).unwrap()).unwrap());
@@ -2382,6 +2384,87 @@ fn independent_sources_keep_update_results_ordered_and_read_only() {
 }
 
 #[test]
+fn gemini_configuration_needs_more_than_antigravity_home() {
+    use super::detection::InstallationStatus;
+    let home = TemporaryDirectory::new().unwrap();
+    let e = engine(&home.0);
+    let root = home.0.join(".gemini");
+    fs::create_dir_all(root.join("antigravity-cli")).unwrap();
+    let gemini = || {
+        e.agents(&global())
+            .unwrap()
+            .into_iter()
+            .find(|a| a.id == "gemini-cli")
+            .unwrap()
+    };
+    let agent = gemini();
+    assert!(agent.detected);
+    assert_eq!(agent.installation_status, InstallationStatus::NotFound);
+    assert!(agent.configuration_directories.is_empty());
+    fs::write(root.join("settings.json"), "{}").unwrap();
+    assert_eq!(
+        gemini().installation_status,
+        InstallationStatus::ConfigurationOnly
+    );
+}
+
+#[test]
+fn configuration_directories_list_actual_matches_and_file_parents() {
+    let fixture = TemporaryDirectory::new().unwrap();
+    let home = dunce::canonicalize(&fixture.0).unwrap();
+    let project = home.join("project");
+    for folder in [
+        home.join(".codebuddy"),
+        project.join(".codebuddy"),
+        home.join(".dsh"),
+    ] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    fs::write(project.join("promptscript.yaml"), "").unwrap();
+    let e = engine(&home);
+    let agents = e
+        .agents(&Target {
+            scope: "project".into(),
+            project_path: Some(project.to_string_lossy().into()),
+            ..global()
+        })
+        .unwrap();
+    let dirs = |id: &str| {
+        &agents
+            .iter()
+            .find(|a| a.id == id)
+            .unwrap()
+            .configuration_directories
+    };
+    assert_eq!(
+        dirs("codebuddy"),
+        &[
+            project.join(".codebuddy").to_string_lossy(),
+            home.join(".codebuddy").to_string_lossy()
+        ]
+    );
+    assert_eq!(dirs("promptscript"), &[project.to_string_lossy()]);
+    assert_eq!(dirs(dsh::ID), &[home.join(".dsh").to_string_lossy()]);
+    assert!(dirs("cursor").is_empty());
+    assert_eq!(
+        e.agents(&global())
+            .unwrap()
+            .iter()
+            .find(|a| a.id == "codebuddy")
+            .unwrap()
+            .configuration_directories
+            .len(),
+        1
+    );
+    for folder in dirs("codebuddy") {
+        assert_eq!(
+            directory_to_open(Path::new(folder)).unwrap(),
+            Path::new(folder)
+        );
+    }
+}
+
+#[test]
 fn installation_evidence_is_separate_from_upstream_configuration_detection() {
     use super::detection::InstallationStatus;
     let home = TemporaryDirectory::new().unwrap();
@@ -2538,7 +2621,7 @@ fn confirmed_agent_skill_associations_follow_real_copy_link_and_scope_targets() 
             .filter(|s| s.name == "association-example")
             .flat_map(|s| &s.agents)
             .collect();
-        for id in ["codex", "pi", "claude-code"] {
+        for id in ["codex", "pi", "claude-code", "windsurf"] {
             assert!(
                 associations.iter().any(|agent| agent.as_str() == id),
                 "{id} has a real target"
@@ -2553,10 +2636,8 @@ fn confirmed_agent_skill_associations_follow_real_copy_link_and_scope_targets() 
             );
         }
         assert!(
-            !associations
-                .iter()
-                .any(|agent| agent.as_str() == "windsurf"),
-            "an installed Agent without a skill target has no association"
+            !associations.iter().any(|id| id.as_str() == "continue"),
+            "independent Agent without a skill target has no association"
         );
         fs::remove_dir_all(root.join(".claude/skills")).unwrap();
         fs::create_dir_all(root.join(".claude/skills")).unwrap();
@@ -3601,4 +3682,84 @@ fn unchanged_github_folders_skip_files_after_unrelated_commit() {
         1
     );
     assert!(!log.contains("sparse-checkout set"));
+}
+
+#[test]
+fn legacy_preview_preserves_files_and_ignores_ambient_install_policy() {
+    let fixture = TemporaryDirectory::new().unwrap();
+    let home = fixture.0.join("home");
+    let project = fixture.0.join("project");
+    let repo = fixture.0.join("source");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    source(&repo, "fixture-skill");
+    let e = engine(&home);
+    let target = Target {
+        scope: "project".into(),
+        project_path: Some(project.to_string_lossy().into_owned()),
+        ..global()
+    };
+    fs::write(
+        project.join("skills.config.yaml"),
+        "exclude: [fixture-skill]\nlockfile: false\ngitignore: always\n",
+    )
+    .unwrap();
+    let mut op = addition(&repo, target.clone(), true);
+    op.agents = vec!["windsurf".into()];
+    let result = apply(&e, &op).unwrap();
+    assert_eq!(result.items[0].status, "complete", "{}", result.logs);
+    let shared = project.join(".agents/skills/fixture-skill");
+    let old = project.join(".windsurf/skills/fixture-skill");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::rename(&shared, &old).unwrap();
+    source(&project.join(".iflow/skills/older"), "older");
+    let inventory = e.inventory(&target).unwrap();
+    assert!(inventory
+        .skills
+        .iter()
+        .any(|s| s.name == "older" && !s.cli_managed));
+    assert!(inventory.skills.iter().any(|s| s.name == "fixture-skill"
+        && !s.cli_managed
+        && s.agents.contains(&"windsurf".into())));
+    op.agents = vec!["iflow-cli".into()];
+    assert!(operation_args(&e, &op).is_err());
+    let before = fs::read(project.join("skills-lock.json")).unwrap();
+    let preview = skill_sync::diagnostics::report(&e, &target)
+        .unwrap()
+        .migrations
+        .unwrap();
+    assert!(preview
+        .iter()
+        .any(|row| row.skill == "fixture-skill" && row.kind.as_deref() == Some("copy")));
+    assert_eq!(fs::read(project.join("skills-lock.json")).unwrap(), before);
+    assert!(
+        !shared.exists() && old.join("SKILL.md").is_file() && !project.join(".gitignore").exists()
+    );
+}
+
+#[test]
+fn root_file_scope_ignores_uninstalled_repository_files() {
+    let fixture = TemporaryDirectory::new().unwrap();
+    let repo = fixture.0.join("repo");
+    let single = fixture.0.join("single");
+    let e = engine(&fixture.0);
+    source(&repo, "fixture-skill");
+    fs::create_dir(&single).unwrap();
+    fs::copy(repo.join("SKILL.md"), single.join("SKILL.md")).unwrap();
+    fs::write(repo.join("README.md"), "unrelated").unwrap();
+    inspection_session::git(&e, &repo, &["init", "-b", "main"]).unwrap();
+    git_commit(&e, &repo, "root");
+    let entry = serde_json::json!({"sourceType":"git","source":file_url(&repo),"sourceUrl":file_url(&repo),"skillPath":"SKILL.md","computedHashScope":"skill-file"});
+    let snapshot = source_snapshot_from_entry(
+        &e,
+        &global(),
+        "fixture-skill",
+        &entry,
+        &mut SourceCache::default(),
+    )
+    .unwrap();
+    assert_eq!(snapshot.signature, tree_signature(&single));
+    let key = single.to_string_lossy().into_owned();
+    let docs = e.documents(std::slice::from_ref(&key)).unwrap();
+    assert_eq!(snapshot.hashes.first(), docs[&key].hash.as_ref());
 }

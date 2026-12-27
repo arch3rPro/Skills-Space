@@ -89,7 +89,7 @@ pub(super) fn bundled_version(app: &AppHandle) -> Result<String, String> {
         .ok_or("Bundled CLI version is missing.".into())
 }
 
-const VERSION: &str = "1.10.1";
+const VERSION: &str = "1.12.2";
 
 fn resource_directory(app: &AppHandle) -> Result<PathBuf, String> {
     let bundled = app
@@ -151,6 +151,10 @@ struct AgentDefinition {
     global_base: Option<String>,
     global_path: String,
     global_reads_canonical: bool,
+    #[serde(default)]
+    legacy_project: Vec<String>,
+    #[serde(default)]
+    legacy_global: Vec<DetectionPath>,
     detection_paths: Vec<DetectionPath>,
     detection_dependency: Option<String>,
     #[serde(default)]
@@ -167,8 +171,11 @@ pub struct Agent {
     detected: bool,
     installation_status: detection::InstallationStatus,
     installation_evidence: Option<String>,
+    configuration_directories: Vec<String>,
     shared_directory: bool,
     additional_paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_skills_path: Option<String>,
     subagents: Vec<String>,
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -429,6 +436,8 @@ impl Engine {
         command
             .current_dir(directory)
             .env("DISABLE_TELEMETRY", "1")
+            .env("SKILLS_NO_CONFIG", "1")
+            .env_remove("SKILLS_CONFIG")
             .env("GIT_TERMINAL_PROMPT", "0");
         // Child tools using `env node` must use the runtime selected by the App,
         // including when a Finder launch has no developer tools in PATH.
@@ -444,6 +453,9 @@ impl Engine {
         if self.isolated {
             for key in [
                 "CODEX_HOME",
+                "QWEN_HOME",
+                "OPENCLAW_HOME",
+                "OPENCLAW_STATE_DIR",
                 "GH_HOST",
                 "CLAUDE_CONFIG_DIR",
                 "VIBE_HOME",
@@ -582,6 +594,7 @@ impl Engine {
                     "hermesHome" => self.env_home("HERMES_HOME", ".hermes"),
                     "autohandHome" => self.env_home("AUTOHAND_HOME", ".autohand"),
                     "grokHome" => self.env_home("GROK_HOME", ".grok"),
+                    "qwenHome" => self.env_home("QWEN_HOME", ".qwen"),
                     "sarvamHome" => self.env_home("SARVAM_HOME", ".sarvam"),
                     "reasonixHome" => self.reasonix_home(),
                     "openclaw" => [".openclaw", ".clawdbot", ".moltbot"]
@@ -592,7 +605,7 @@ impl Engine {
                     _ => return Err(format!("Unsupported upstream path base: {base}")),
                 };
                 // getAgentBaseDir overrides globalSkillsDir for universal Agents.
-                if agent.project_path == ".agents/skills" && agent.global_reads_canonical {
+                if agent.global_reads_canonical {
                     let legacy = base.join(&agent.global_path);
                     track(legacy.clone());
                     if legacy != self.home.join(".agents/skills") && legacy.is_dir() {
@@ -610,6 +623,42 @@ impl Engine {
                     base.join(&agent.global_path)
                 }
             };
+            let legacy = if target.scope == "project" {
+                agent
+                    .legacy_project
+                    .iter()
+                    .filter(|dir| dir.as_str() != "skills")
+                    .map(|dir| directory.join(dir))
+                    .collect::<Vec<_>>()
+            } else {
+                agent
+                    .legacy_global
+                    .iter()
+                    .filter_map(|dir| {
+                        let base = match dir.base.as_str() {
+                            "home" => self.home.clone(),
+                            "configHome" => self.env_home("XDG_CONFIG_HOME", ".config"),
+                            "codexHome" => self.env_home("CODEX_HOME", ".codex"),
+                            "vibeHome" => self.env_home("VIBE_HOME", ".vibe"),
+                            "autohandHome" => self.env_home("AUTOHAND_HOME", ".autohand"),
+                            "grokHome" => self.env_home("GROK_HOME", ".grok"),
+                            "qwenHome" => self.env_home("QWEN_HOME", ".qwen"),
+                            "reasonixHome" => self.reasonix_home(),
+                            _ => return None,
+                        };
+                        Some(base.join(&dir.path))
+                    })
+                    .collect()
+            };
+            for old in legacy {
+                track(old.clone());
+                if old != path
+                    && old.is_dir()
+                    && !additional_paths.contains(&old.to_string_lossy().into_owned())
+                {
+                    additional_paths.push(old.to_string_lossy().into_owned());
+                }
+            }
             if agent.id == "fx" {
                 let legacy = directory.join(".fx/skills");
                 track(legacy.clone());
@@ -618,7 +667,8 @@ impl Engine {
                 }
             }
             track(path.clone());
-            let detected = agent.detection_paths.iter().any(|probe| {
+            let mut configuration_directories = Vec::new();
+            for probe in &agent.detection_paths {
                 let base = match probe.base.as_str() {
                     "home" => self.home.clone(),
                     "cwd" => directory.clone(),
@@ -630,35 +680,53 @@ impl Engine {
                     "hermesHome" => self.env_home("HERMES_HOME", ".hermes"),
                     "autohandHome" => self.env_home("AUTOHAND_HOME", ".autohand"),
                     "grokHome" => self.env_home("GROK_HOME", ".grok"),
+                    "qwenHome" => self.env_home("QWEN_HOME", ".qwen"),
                     "sarvamHome" => self.env_home("SARVAM_HOME", ".sarvam"),
                     "reasonixHome" => self.reasonix_home(),
                     "zedAppDataHome" if !self.isolated => match std::env::var_os("APPDATA") {
                         Some(value) => PathBuf::from(value),
-                        None => return false,
+                        None => continue,
                     },
                     "zedFlatpakConfigHome" if !self.isolated => {
                         match std::env::var_os("FLATPAK_XDG_CONFIG_HOME") {
                             Some(value) => PathBuf::from(value),
-                            None => return false,
+                            None => continue,
                         }
                     }
-                    _ => return false,
+                    _ => continue,
                 };
                 let path = base.join(&probe.path);
                 track(path.clone());
-                path.exists()
-            }) && agent
-                .detection_dependency
-                .as_ref()
-                .is_none_or(|dependency| {
-                    fs::read(directory.join("package.json"))
-                        .ok()
-                        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-                        .is_some_and(|package| {
-                            !package["dependencies"][dependency].is_null()
-                                || !package["devDependencies"][dependency].is_null()
-                        })
-                });
+                let Ok(metadata) = fs::metadata(&path) else {
+                    continue;
+                };
+                let folder = if metadata.is_dir() {
+                    path.as_path()
+                } else if let Some(parent) = path.parent() {
+                    parent
+                } else {
+                    continue;
+                };
+                let folder = folder.to_string_lossy().into_owned();
+                if !configuration_directories.contains(&folder) {
+                    configuration_directories.push(folder);
+                }
+            }
+            let detected = !configuration_directories.is_empty()
+                && agent
+                    .detection_dependency
+                    .as_ref()
+                    .is_none_or(|dependency| {
+                        fs::read(directory.join("package.json"))
+                            .ok()
+                            .and_then(|bytes| {
+                                serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                            })
+                            .is_some_and(|package| {
+                                !package["dependencies"][dependency].is_null()
+                                    || !package["devDependencies"][dependency].is_null()
+                            })
+                    });
             let subagents = if agent.id == "eve" && target.scope == "project" {
                 eve::subagents(&directory)?
             } else {
@@ -674,8 +742,24 @@ impl Engine {
                         .into_owned(),
                 );
             }
+            // The upstream CLI uses .gemini for lifecycle detection. Antigravity
+            // also creates it, so require a Gemini marker for the displayed status.
+            let configured = if agent.id == "gemini-cli" && detected {
+                let root = self.home.join(".gemini");
+                for name in ["settings.json", "GEMINI.md", "skills"] {
+                    track(root.join(name));
+                }
+                root.join("settings.json").is_file()
+                    || root.join("GEMINI.md").is_file()
+                    || root.join("skills").is_dir()
+            } else {
+                detected
+            };
+            if !configured {
+                configuration_directories.clear();
+            }
             let (mut installation_status, mut installation_evidence) =
-                detection.inspect(&agent.id, &agent.name, detected);
+                detection.inspect(&agent.id, &agent.name, configured);
             if let Some(dependency) = agent.detection_dependency.as_deref() {
                 if let Some(evidence) = detection::dependency_evidence(&directory, dependency) {
                     installation_status = detection::InstallationStatus::Confirmed;
@@ -685,8 +769,11 @@ impl Engine {
             if let Some(evidence) = &installation_evidence {
                 track(PathBuf::from(evidence));
             }
-            let shared_directory = agent.project_path == ".agents/skills"
-                && (target.scope == "project" || agent.global_reads_canonical);
+            let shared_directory = if target.scope == "project" {
+                agent.project_path == ".agents/skills"
+            } else {
+                agent.global_reads_canonical
+            };
             result.push(Agent {
                 id: agent.id,
                 name: agent.name,
@@ -694,12 +781,15 @@ impl Engine {
                 detected,
                 installation_status,
                 installation_evidence,
+                configuration_directories,
                 shared_directory,
                 path: path.to_string_lossy().into_owned(),
                 additional_paths,
+                resolved_skills_path: None,
                 subagents,
             });
         }
+        track(dsh::harness_home(self));
         result.push(dsh::agent(self, target, &detection)?);
         Ok(result)
     }
@@ -796,7 +886,12 @@ impl Engine {
         let listed: Vec<Skill> = rows
             .into_iter()
             .filter(|row| !(row["status"] == "missing" && row["path"].is_null()))
-            .map(serde_json::from_value)
+            .map(|mut row| {
+                if row["agentIds"].is_array() {
+                    row["agents"] = row["agentIds"].take();
+                }
+                serde_json::from_value(row)
+            })
             .collect::<Result<_, _>>()
             .map_err(|e| format!("Unsupported upstream list response: {e}"))?;
         let mut warnings = Vec::new();
@@ -813,6 +908,27 @@ impl Engine {
             agent
                 .additional_paths
                 .extend(hermes_config.directories.clone());
+        }
+        // iFlow was removed upstream. Keep existing files visible only in inventory.
+        let iflow = execution_directory.join(".iflow/skills");
+        if let Some(footprint) = &mut footprint {
+            footprint.include(iflow.clone());
+        }
+        if iflow.is_dir() {
+            agents.push(Agent {
+                id: "iflow-cli".into(),
+                name: "iFlow CLI".into(),
+                path: iflow.to_string_lossy().into_owned(),
+                directory_exists: true,
+                detected: false,
+                installation_status: detection::InstallationStatus::ConfigurationOnly,
+                installation_evidence: None,
+                configuration_directories: vec![],
+                shared_directory: false,
+                additional_paths: vec![],
+                resolved_skills_path: None,
+                subagents: vec![],
+            });
         }
         let mut discovered = BTreeMap::<(bool, String), Vec<PathBuf>>::new();
         let mut observed = BTreeMap::<(String, String), Skill>::new();
@@ -942,11 +1058,9 @@ impl Engine {
                             codex_state: None,
                         });
                     // Extra Hermes roots/categories are visible inventory, not CLI installation targets.
-                    let cli_path = path.parent() == Some(Path::new(directory))
-                        && (!matches!(
-                            agent.id.as_str(),
-                            "hermes-agent" | "fx" | "antigravity" | "antigravity-cli"
-                        ) || directory == &agent.path);
+                    let cli_path = agent.id != "iflow-cli"
+                        && path.parent() == Some(Path::new(directory))
+                        && (directory == &agent.path || agent.id == "eve");
                     if cli_path && !skill.cli_agents.contains(&agent.id) {
                         skill.cli_agents.push(agent.id.clone());
                     }
@@ -1026,7 +1140,7 @@ impl Engine {
                     .filter_map(|name| {
                         agents
                             .iter()
-                            .find(|agent| &agent.name == name)
+                            .find(|agent| &agent.id == name || &agent.name == name)
                             .map(|agent| agent.id.clone())
                     })
                     .collect();
@@ -1978,7 +2092,7 @@ fn operation_args_with_agents(
             || operation
                 .agents
                 .iter()
-                .any(|id| !catalog.iter().any(|agent| &agent.id == id)))
+                .any(|id| id == "iflow-cli" || !catalog.iter().any(|agent| &agent.id == id)))
     {
         return Err("Choose supported Agent targets.".into());
     }
@@ -2059,6 +2173,7 @@ pub struct RemovalObservation {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemovalReport {
+    kept_by_agents: Vec<String>,
     paths: Vec<RemovalObservation>,
     lock: String,
     unrelated_preserved: bool,
@@ -2300,15 +2415,7 @@ fn removal_plan_with_lock(
             // but never widen another skill's targets or include independent copies.
             for record in &records {
                 if Path::new(&record.path).parent() == Some(canonical_base.as_path()) {
-                    agents.extend(
-                        record
-                            .agents
-                            .iter()
-                            .filter(|id| {
-                                record.hermes_origin.is_none() || record.cli_agents.contains(id)
-                            })
-                            .cloned(),
-                    );
+                    agents.extend(record.cli_agents.iter().cloned());
                 }
             }
         }
@@ -2322,7 +2429,24 @@ fn removal_plan_with_lock(
         }
         for path in paths.values_mut() {
             path.agents.sort();
-            path.selected = path.agents.iter().any(|id| agents.contains(id));
+            // Old Agent directories remain visible, but remove only targets current
+            // install roots and Eve's explicitly reviewed subagent slots.
+            path.selected = path.agents.iter().any(|id| {
+                agents.contains(id)
+                    && (id == "eve"
+                        || inventory.agents.iter().any(|agent| {
+                            &agent.id == id
+                                && Path::new(&path.path).parent() == Some(Path::new(&agent.path))
+                        }))
+            });
+            if shared
+                && !path.selected
+                && path.kind == "link"
+                && dunce::canonicalize(&path.path)
+                    .is_ok_and(|dest| dest.parent() == Some(canonical_base.as_path()))
+            {
+                return Err("An unselected link still points to this shared skill. Review its directory before removal.".into());
+            }
         }
         if operation.target.scope == "project" {
             check_project_removal_copies(
@@ -2402,6 +2526,7 @@ fn removal_report(
         Err(_) => "unknown",
     };
     RemovalReport {
+        kept_by_agents: Vec::new(),
         paths,
         lock: lock.into(),
         unrelated_preserved,
@@ -2923,6 +3048,20 @@ fn apply_unlocked(
                             &operation.target,
                         )?;
                     }
+                    // Upstream checks a blob by file but installs the full folder on update.
+                    // Verify the selected file first, then compare the resulting full tree.
+                    let entry = &initial_lock["skills"][name];
+                    if entry["computedHashScope"] == "skill-file" {
+                        let mut folder = entry.clone();
+                        folder.as_object_mut().unwrap().remove("computedHashScope");
+                        return source_snapshot_from_entry(
+                            engine,
+                            &operation.target,
+                            name,
+                            &folder,
+                            &mut source_cache,
+                        );
+                    }
                     Ok(snapshot)
                 }),
             );
@@ -2951,8 +3090,8 @@ fn apply_unlocked(
         } else {
             operation_args_with_agents(engine, &batch_operation, Some(&initial.agents))?
         };
-        let structured = operation.action == "add"
-            && parsed_source(
+        let structured = operation.action == "update"
+            || parsed_source(
                 engine,
                 operation.source.as_deref().ok_or("Missing source.")?,
             )?
@@ -3181,7 +3320,11 @@ fn apply_unlocked(
                         )
                     }
                 } else {
-                    let args = operation_args_with_agents(engine, &single, Some(&before.agents))?;
+                    let mut args =
+                        operation_args_with_agents(engine, &single, Some(&before.agents))?;
+                    if single.action == "remove" {
+                        args.push("--json".into());
+                    }
                     engine.cli(&args, &single.target)
                 }
             }
@@ -3428,27 +3571,37 @@ fn apply_unlocked(
                             }),
                             _ => false,
                         } && other_skills_preserved;
-                        let item_reported_installed =
-                            batch.as_ref().is_some_and(|batch| batch.structured)
-                                && serde_json::from_str::<Vec<serde_json::Value>>(&output.stdout)
-                                    .is_ok_and(|items| {
-                                        items
-                                            .iter()
-                                            .filter(|item| item["name"].as_str() == Some(name))
-                                            .count()
-                                            == 1
-                                            && items.iter().any(|item| {
-                                                item["name"].as_str() == Some(name)
-                                                    && item["status"] == "installed"
-                                            })
-                                    });
-                        if verified
-                            && (if batch.as_ref().is_some_and(|batch| batch.structured) {
-                                item_reported_installed
-                            } else {
-                                output.success || operation.action == "update"
-                            })
-                        {
+                        let structured = operation.action == "remove"
+                            || batch.as_ref().is_some_and(|batch| batch.structured);
+                        let reported = if structured {
+                            let rows =
+                                serde_json::from_str::<Vec<serde_json::Value>>(&output.stdout)
+                                    .unwrap_or_default();
+                            let mut matches = rows
+                                .iter()
+                                .filter(|item| item["name"].as_str() == Some(name));
+                            matches
+                                .next()
+                                .filter(|_| matches.next().is_none())
+                                .is_some_and(|row| match operation.action.as_str() {
+                                    "remove" => {
+                                        if let Some(report) = &mut removal_details {
+                                            report.kept_by_agents =
+                                                serde_json::from_value(row["keptByAgents"].clone())
+                                                    .unwrap_or_default();
+                                        }
+                                        row["status"] == "removed"
+                                    }
+                                    "update" => matches!(
+                                        row["status"].as_str(),
+                                        Some("updated" | "up_to_date")
+                                    ),
+                                    _ => row["status"] == "installed",
+                                })
+                        } else {
+                            output.success
+                        };
+                        if verified && reported {
                             (
                                 "complete",
                                 "Selected targets and applicable source records observed after execution.",
@@ -3884,6 +4037,44 @@ fn source_snapshot_from_entry(
     let source_name = entry["skillName"].as_str().unwrap_or(name);
     if metadata.name.as_deref() != Some(source_name) {
         return Err("The recorded source skill was removed or renamed. Inspect the source before reinstalling.".into());
+    }
+    if entry["computedHashScope"] == "skill-file" {
+        if folder != root || entry["skillPath"] != "SKILL.md" {
+            return Err("Unexpected single-file skill path.".into());
+        }
+        let mut command = engine.command(&engine.node, &engine.home);
+        command
+            .arg(engine.resources.join("inspect-skill-documents.mjs"))
+            .arg("--root-file")
+            .arg(&folder);
+        if source_name != name {
+            command.arg(name);
+        }
+        let output = run_process(&mut command)?;
+        if !output.success {
+            return Err("Cannot verify the root skill file.".into());
+        }
+        let file: serde_json::Value =
+            serde_json::from_str(&output.stdout).map_err(|e| e.to_string())?;
+        let bytes = file["content"]
+            .as_str()
+            .ok_or("Missing skill content.")?
+            .as_bytes();
+        let mut signature = Vec::new();
+        for field in [b"SKILL.md".as_slice(), bytes] {
+            signature.extend_from_slice(&(field.len() as u64).to_le_bytes());
+            signature.extend_from_slice(field);
+        }
+        let head = inspection_session::git(engine, &root, &["rev-parse", "--verify", "HEAD"])?;
+        return Ok(SourceSnapshot {
+            commit: Some(head.trim().to_owned()),
+            internal: metadata.internal,
+            signature: Some(signature),
+            hashes: vec![file["hash"]
+                .as_str()
+                .ok_or("Missing skill hash.")?
+                .to_owned()],
+        });
     }
     let mut hashes = vec![metadata
         .hash
@@ -4662,7 +4853,9 @@ pub async fn upstream_local_directories(paths: Vec<String>) -> Result<Vec<LocalD
 
 fn link_warning(path: &Path) -> String {
     match fs::metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("Broken link: {}", path.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            format!("Broken link: {}", path.display())
+        }
         Err(_) => format!("Cannot inspect link: {}", path.display()),
         Ok(_) => format!("Link is not a directory: {}", path.display()),
     }

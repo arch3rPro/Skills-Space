@@ -1695,6 +1695,47 @@ esac"#,
 
 #[cfg(unix)]
 #[test]
+fn codex_global_symlink_keeps_configured_root_for_operations() {
+    let fixture = super::super::TemporaryDirectory::new().unwrap();
+    let home = dunce::canonicalize(&fixture.0).unwrap();
+    let e = engine(&home);
+    let configured = home.join("account/skills");
+    let real = home.join(".codex/skills");
+    fs::create_dir_all(&real).unwrap();
+    fs::create_dir_all(configured.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&real, &configured).unwrap();
+    let inspect = |root: &Path| {
+        let mut inventory = Inventory {
+            version: VERSION.into(),
+            agents: e.agents(&global()).unwrap(),
+            skills: vec![],
+            warnings: vec![],
+            dsh: None,
+            codex: None,
+            pi: None,
+            hermes: None,
+        };
+        let mut snapshot = read_snapshot(&e, &global());
+        snapshot.codex_home = root.parent().unwrap().to_string_lossy().into_owned();
+        augment_observed(&e, &global(), &mut inventory, snapshot);
+        inventory
+            .agents
+            .into_iter()
+            .find(|a| a.id == "codex")
+            .unwrap()
+    };
+    let agent = inspect(&configured);
+    assert_eq!(agent.additional_paths[0], configured.to_string_lossy());
+    assert_eq!(agent.resolved_skills_path.as_deref(), real.to_str());
+    fs::remove_file(&configured).unwrap();
+    fs::create_dir(&configured).unwrap();
+    let custom = inspect(&configured);
+    assert_eq!(custom.additional_paths[0], configured.to_string_lossy());
+    assert!(custom.resolved_skills_path.is_none());
+}
+
+#[cfg(unix)]
+#[test]
 fn broken_marketplace_does_not_hide_working_or_bundled_plugins() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = TemporaryDirectory::new().unwrap();

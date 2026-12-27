@@ -8,7 +8,7 @@ import {runInNewContext} from 'node:vm';
 import { readProjectLock, readUpstream } from './upstream-readonly.mjs';
 import {parse} from './skills/node_modules/yaml/dist/index.js';
 const upstream = await readUpstream();
-const { block, cli, diagnostics, isDiagnostic } = upstream;
+const { block, diagnostics, isDiagnostic } = upstream;
 const cwd=resolve(process.argv[2]);const options=JSON.parse(process.argv[3]??'{}');
 let bytes=0,entries=0,exceeded=false,rejected=false;const observed=new Map();
 function limit(){exceeded=true;throw new Error('Dependency discovery exceeds limits.');}
@@ -26,20 +26,32 @@ async function boundedDirs(...args){const list=await readdir(...args);if((entrie
 async function* boundedGlob(patterns,opts){for await(const file of glob(patterns,opts)){if(++entries>5000||relative(cwd,resolve(cwd,file)).startsWith('..'))limit();yield file;}}
 const definitions=JSON.parse(await readFile(new URL('./agents.json',import.meta.url),'utf8'));
 const agents=Object.fromEntries(definitions.map(a=>[a.id,{...a,skillsDir:a.projectPath}]));let contract;
-const functions = upstream.source() + upstream.metadata() + upstream.discovery() + upstream.hashes()
-  + block('function shortenPath(', 'function formatList(', cli)
-  + block('const NPM_PREFIX =', 'async function pruneStaleSkills(', cli)
-  + block('async function blockedReason(', 'async function promptForAgentChoice(', cli)
-  + block('function isFromRequest(', 'async function runSync(', cli)
-  + block('function getLockSource(', 'function getProjectLockSourceUrl(')
-  + block('function getProjectLockSource(parsed)', 'function projectLockEntry(');
-contract=runInNewContext(functions+'\n({discoverNodeModuleSkills,discoverSkills,matchesSkill,sanitizeName,resolveConflicts,findStaleSkills,isUnmanagedRepoDir,foreignDestination,isFromRequest,isRemoteInstalled,getProjectLockSource,readLocalLock,filterRemoteRequests,remoteAllowsSkill,requestsLockedSkill,blockedReason,parseSkillMd})',{
+const sync = await upstream.chunk('sync');
+const functions = block('const REMOTE_SOURCE_TYPES =', 'async function processStaleSkills(', sync)
+  .replace('await import("yaml")','yaml')
+  + block('async function blockedReason(', 'function failOnFrozenLock(', sync)
+  + `
+  async function findStaleSkills(cwd, discoveredSkills, filteredRemote, localLock, options) {
+    let staleSkills;
+    ${block('const activeDiscoveredNames =', 'const staleReasons =', sync)}
+    return staleSkills;
+  }
+  function pendingRemote(options,filteredRemote,localLock,canonicalPathFor) {
+    ${block('const remoteRequests =', 'const cachedRemoteSkills =', sync)}
+    return remoteRequests;
+  }`;
+const base = {
+ ...upstream.bindings, ...upstream.parser,
+ yaml:{parse}, shortenPath:path=>relative(cwd,path),
+ getProjectLockSource:(await upstream.load('pipeline')).getProjectLockSource,
  Buffer,URL,lstatSync,basename,dirname,isAbsolute,join,normalize,posix,relative,resolve,sep,homedir,createHash,parse,agents,diagnostics,isDiagnostic,
  readLocalLock:directory=>readProjectLock(directory,boundedRead,diagnostics),warn(){},
  readFile:boundedRead,readdir:boundedDirs,realpath,stat,lstat,readlink,existsSync,glob:boundedGlob,
  getCanonicalSkillsDir:()=>join(cwd,'.agents/skills'),getCanonicalPath:name=>join(cwd,'.agents/skills',contract.sanitizeName(name)),getInstallPath:(name,id)=>join(cwd,agents[id].projectPath,contract.sanitizeName(name)),
  process:{env:{GH_HOST:process.env.GH_HOST},cwd:()=>cwd},console:{warn(){}},
-},{timeout:1000});
+};
+const discovery=runInNewContext(upstream.discovery()+'\n({discoverSkills,parseSkillMd,hasSkillMd})', {...base},{timeout:1000});
+contract=runInNewContext(functions+'\n({discoverNodeModuleSkills,discoverSkills,matchesSkill:matchesSkillPatterns,sanitizeName,findStaleSkills,isUnmanagedRepoDir,foreignDestination:foreignDestReason,pendingRemote,getProjectLockSource,readLocalLock,filterRemoteRequests,remoteAllowsSkill,requestsLockedSkill,blockedReason,parseSkillMd})',{...base,...discovery},{timeout:1000});
 let result;
 if(options.source){result={skills:await contract.discoverSkills(cwd,options.subpath,{includeInternal:!!options.includeInternal})};if(options.declarers)result.skills=result.skills.filter(skill=>contract.remoteAllowsSkill({declarers:options.declarers},contract.sanitizeName(skill.name),options));}
 else {
@@ -47,15 +59,31 @@ else {
  if(result.errors.length||result.warnings.length)throw new Error([...result.errors,...result.warnings].map(d=>d.message??String(d)).join('\n'));
  result.skills=result.skills.filter(s=>(!options.include?.length||contract.matchesSkill(s,options.include))&&!(options.exclude?.length&&contract.matchesSkill(s,options.exclude)));
  const lock=await contract.readLocalLock(cwd);const selected=options.agents??[];
- if(selected.length){const conflicts=await contract.resolveConflicts(result.skills,selected,lock.skills,cwd);if(conflicts.skipped.length)throw new Error(conflicts.skipped.map(s=>`${s.skill.name}: ${s.reason}`).join('\n'));result.skills=conflicts.install;}
- const remote=contract.filterRemoteRequests(result.remote,options);
- const pendingRemote=options.remote?remote.filter(r=>!contract.isRemoteInstalled(r,lock,cwd)):[];
+ const discovered=result.skills;
+ if(selected.length){
+  const byName=new Map(Object.entries(lock.skills).map(([key,value])=>[contract.sanitizeName(key),value]));
+  result.skills=[];
+  for(const [name,group] of Map.groupBy(discovered,s=>contract.sanitizeName(s.name))){
+   const depth=Math.min(...group.map(s=>s.depth));
+   const winners=group.filter(s=>s.depth===depth);
+   if(winners.length>1)throw Error(name+': conflicting skill packages '+winners.map(s=>s.packageName).join(', '));
+   const reason=await contract.blockedReason(name,selected,byName.get(name),cwd);
+   if(reason)throw Error(name+': '+reason);
+   result.skills.push(winners[0]);
+  }
+ }
+ const remote=contract.filterRemoteRequests(result.remote,options.mixedRestore ? {...options, remote:true} : options);
+ // install invokes sync internally for mixed locks. Reject side effects not in the restore plan.
+ if(options.mixedRestore && (remote.length || (await contract.findStaleSkills(cwd,discovered,remote,lock,{...options,remote:true})).length)){
+   throw Error('Review remote dependencies and cleanup with skills sync before restoring this mixed lock.');
+ }
+ const pendingRemote=contract.pendingRemote(options,remote,lock,base.getCanonicalPath);
  result.remote=pendingRemote.map(r=>({...r,lockSource:contract.getProjectLockSource(r.parsed)}));
  result.cached=[];
  if(options.remote){
   const shipped=new Set(result.skills.map(s=>contract.sanitizeName(s.name)));
   for(const [name,entry] of Object.entries(lock.skills)){
-   if(shipped.has(contract.sanitizeName(name))||!remote.some(r=>!pendingRemote.includes(r)&&contract.requestsLockedSkill(r,name,entry)&&contract.remoteAllowsSkill(r,name,options)))continue;
+   if(shipped.has(contract.sanitizeName(name))||!remote.some(r=>contract.requestsLockedSkill(r,name,entry)&&contract.remoteAllowsSkill(r,name,options)))continue;
    const path=join(cwd,'.agents/skills',contract.sanitizeName(name));
    const skill=await contract.parseSkillMd(join(path,'SKILL.md'));if(!skill)continue;
    const missing=selected.filter(id=>!existsSync(join(cwd,agents[id].projectPath,contract.sanitizeName(skill.name))));
@@ -64,7 +92,7 @@ else {
  }
  result.stale=[];
  if(options.cleanup){
-  const names=await contract.findStaleSkills(cwd,new Set(result.skills.map(s=>contract.sanitizeName(s.name))),(e,name)=>!options.remote||remote.some(r=>contract.requestsLockedSkill(r,name,e)&&contract.remoteAllowsSkill(r,name,options)),lock);
+  const names=await contract.findStaleSkills(cwd,discovered,remote,lock,options);
   for (const { name, lockKey: key } of names) {
     const canonical = join(cwd,'.agents/skills',name);
     const paths = new Set([canonical, ...definitions.map(a => join(cwd,a.projectPath,name))]);

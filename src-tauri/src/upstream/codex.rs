@@ -1026,6 +1026,13 @@ pub(super) fn augment_observed(
                 .unwrap_or_default()
                 .join(".codex/skills")
         };
+        // Keep the configured root for operations, even when it is a symlink.
+        if target.scope == "global" && root.is_dir() {
+            agent.resolved_skills_path = dunce::canonicalize(&root)
+                .ok()
+                .filter(|real| real != &root)
+                .map(|real| real.to_string_lossy().into_owned());
+        }
         let root = root.to_string_lossy().into_owned();
         if root != agent.path && !agent.additional_paths.contains(&root) {
             agent.additional_paths.push(root);

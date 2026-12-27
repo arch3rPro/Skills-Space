@@ -496,8 +496,7 @@ fn prepare_cached(
         let mut affected = BTreeSet::new();
         let mut destinations = Vec::new();
         observed_paths.insert(path.clone());
-        let changes_shared = remote
-            || !options.copy
+        let changes_shared = !options.copy
             || inventory
                 .agents
                 .iter()
@@ -708,6 +707,7 @@ fn install(engine: &Engine, confirmed: &DependencyPlan) -> Result<DependencyResu
     let mut args = vec![
         "experimental_sync".into(),
         "--yes".into(),
+        "--no-gitignore".into(),
         "--no-frozen-lockfile".into(),
     ];
     if confirmed.options.copy {
@@ -891,7 +891,9 @@ fn install(engine: &Engine, confirmed: &DependencyPlan) -> Result<DependencyResu
                 "different"
             };
             let canonical = path == Path::new(&item.shared.path);
-            let relationship_matches = if item.cached {
+            let relationship_matches = if confirmed.options.copy {
+                after.kind == "directory"
+            } else if item.cached {
                 after.kind == "link"
                     && link_destination(path).as_ref() == Some(&PathBuf::from(&item.shared.path))
             } else if item.remote_source.is_some() {
@@ -903,8 +905,6 @@ fn install(engine: &Engine, confirmed: &DependencyPlan) -> Result<DependencyResu
                             && link_destination(path).as_ref()
                                 == Some(&PathBuf::from(&item.shared.path))
                 }
-            } else if confirmed.options.copy {
-                after.kind == "directory"
             } else {
                 after.kind == "directory"
                     || after.kind == "link"
@@ -1441,7 +1441,7 @@ mod tests {
         assert!(p.join(".agents/skills/yes").is_symlink());
         assert!(!p.join(".agents/skills/no").exists());
         skill(
-            &p.join(".hermes/skills/yes"),
+            &p.join(".continue/skills/yes"),
             "yes",
             "copy affected by cleanup",
         );
@@ -1462,7 +1462,7 @@ mod tests {
         assert!(plan.removals[0]
             .paths
             .iter()
-            .any(|p| p.path.contains(".hermes")));
+            .any(|p| p.path.contains(".continue")));
         let result = install(&e, &plan).unwrap();
         assert!(
             result.items.iter().all(|i| i.status == "complete"),
@@ -1471,7 +1471,7 @@ mod tests {
             result.warnings
         );
         assert!(!p.join(".agents/skills/yes").exists());
-        assert!(!p.join(".hermes/skills/yes").exists());
+        assert!(!p.join(".continue/skills/yes").exists());
         assert!(p.join("node_modules/child/skills/yes/SKILL.md").exists());
     }
     #[test]
@@ -1505,7 +1505,7 @@ mod tests {
             remote: true,
             ..Default::default()
         };
-        let plan = prepare_options(&e, &t, &ids(&["hermes-agent"]), &options)
+        let plan = prepare_options(&e, &t, &ids(&["continue"]), &options)
             .unwrap()
             .plan;
         assert_eq!(plan.items.len(), 1);
@@ -1517,12 +1517,29 @@ mod tests {
             result.logs,
             result.warnings
         );
-        assert!(p.join(".hermes/skills/remote-skill").is_symlink());
+        assert!(p.join(".continue/skills/remote-skill/SKILL.md").is_file());
+        assert!(!p.join(".continue/skills/remote-skill").is_symlink());
         assert_eq!(e.lock(&t).unwrap()["skills"]["remote-skill"]["via"], ".");
-        let satisfied = prepare_options(&e, &t, &ids(&["hermes-agent"]), &options)
+        let satisfied = prepare_options(&e, &t, &ids(&["continue"]), &options)
             .unwrap()
             .plan;
-        assert!(satisfied.items.is_empty());
+        // With an independent copy there is no shared cache. Upstream fetches again.
+        assert_eq!(satisfied.items.len(), 1);
+        assert!(!satisfied.items[0].changes_shared);
+        assert!(!p.join(".agents/skills/remote-skill").exists());
+        let shared = prepare_options(&e, &t, &ids(&["codex"]), &options)
+            .unwrap()
+            .plan;
+        assert!(install(&e, &shared)
+            .unwrap()
+            .items
+            .iter()
+            .all(|i| i.status == "complete"));
+        assert!(prepare_options(&e, &t, &ids(&["continue"]), &options)
+            .unwrap()
+            .plan
+            .items
+            .is_empty());
         fs::write(p.join("package.json"), r#"{"skills":[]}"#).unwrap();
         let cleanup = SyncOptions {
             cleanup: true,
@@ -1751,7 +1768,7 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
-    fn cached_links_preserve_local_content_and_lock_with_copy_selected_and_retry() {
+    fn cached_copies_preserve_local_content_and_lock_with_copy_selected_and_retry() {
         let (f, e, t) = fixture();
         let p = t.directory(&e.home).unwrap();
         let repo = f.0.join("remote");
@@ -1793,7 +1810,11 @@ mod tests {
             result.logs,
             result.warnings
         );
-        assert!(p.join(".claude/skills/cached").is_symlink());
+        assert!(!p.join(".claude/skills/cached").is_symlink());
+        assert_eq!(
+            fs::read_to_string(p.join(".claude/skills/cached/notes.md")).unwrap(),
+            "keep local notes"
+        );
         assert_eq!(fs::read(p.join("skills-lock.json")).unwrap(), lock);
         assert_eq!(
             fs::read_to_string(shared.join("notes.md")).unwrap(),

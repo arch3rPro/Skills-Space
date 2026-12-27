@@ -1,21 +1,21 @@
 // Keep the original release untouched. Helpers evaluate only the upstream
 // functions they need, with their existing filesystem and network boundaries.
-import { readFile, readdir, realpath, stat, lstat } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
-export const upstreamChunk = 'dist/_chunks/list-state.mjs';
+export const upstreamChunk = 'dist/_chunks/discovery.mjs';
 
 export async function readUpstream(packagePath = fileURLToPath(new URL('./skills/package.json', import.meta.url))) {
-  const root = dirname(packagePath);
-  const [shared, cli, api] = await Promise.all([
-    readFile(join(root, upstreamChunk), 'utf8'),
-    readFile(join(root, 'dist/cli.mjs'), 'utf8'),
-    import(pathToFileURL(join(root, 'dist/index.mjs')).href),
+  const root = join(dirname(packagePath), 'dist/_chunks');
+  const load = name => import(pathToFileURL(join(root, name + '.mjs')).href);
+  const [discovery, frontmatter, diagnostics, parser, shared] = await Promise.all([
+    load('discovery'), load('frontmatter'), load('diagnostics'), load('parser'),
+    readFile(join(root, 'discovery.mjs'), 'utf8'),
   ]);
+  // Keep bounded filesystem/network adapters for non-public routines.
   const block = (start, end, entry = shared) => {
     const first = entry.indexOf(start);
     const last = entry.indexOf(end, first);
@@ -23,17 +23,14 @@ export async function readUpstream(packagePath = fileURLToPath(new URL('./skills
     return entry.slice(first, last);
   };
   return {
-    block, cli, packagePath, diagnostics: api.diagnostics, isDiagnostic: api.isDiagnostic,
-    source: () => block('const DEFAULT_GITHUB_HOST =', 'const cloneRoots =')
-      + block('function isCommitSha(ref)', 'function isMissingRefError(')
-      + block('function getOwnerRepo(', 'const silentOutput ='),
-    metadata: () => block('function parseFrontmatter(raw)', 'function isContainedIn('),
-    hashes: () => block('const cloneRoots =', 'const DEFAULT_CLONE_TIMEOUT_MS =')
-      + block('const EXCLUDE_FILES =', 'const AGENTS_DIR$1 ='),
-    discovery: () => block('const LEGACY_AGENT_PROJECT_SKILL_DIRS =', 'async function detectInstalledAgents(')
-      + block('function isContainedIn(', 'const BINARY_EXTENSIONS =')
-      + block('const LOCAL_LOCK_FILE =', 'function getInstalledSkillDir(')
-      + block('const SKIP_DIRS =', 'function isPathSafe$1('),
+    block, load, ...diagnostics, parser, frontmatter, shared:discovery,
+    chunk:name => readFile(join(root,name+'.mjs'),'utf8'),
+    discovery: () => block('function parseSkillsShPaths(', 'function getExtension(')
+      + block('function createContainmentChecker(', 'export { AGENTS_DIR'),
+    bindings: {
+      ...diagnostics, ...discovery, ...frontmatter,
+      process:{env:{}},
+    },
   };
 }
 
@@ -56,14 +53,22 @@ export async function readProjectLock(directory, read, diagnostics) {
   return lock;
 }
 
-export function skillFolderHashes(upstream, readDirectory = readdir) {
-  const hashers = runInNewContext(
-      upstream.metadata() + upstream.hashes()
-      + upstream.block('async function computeLegacySkillFolderHash(', 'async function getLockedSkillState(')
-      + '\n({computeSkillFolderHash,computeLegacySkillFolderHash,setFrontmatterName,collectSkillFolderFiles,hashSkillFiles});',
-      { Buffer, createHash, stringify: createRequire(upstream.packagePath)('yaml').stringify, dirname, join, relative, sep, stat, lstat, realpath, readdir: readDirectory, readFile },
-      { timeout: 1000 },
-  );
+export function skillFolderHashes(upstream, readDirectory) {
+  const hashers = {
+    ...upstream.shared, ...upstream.frontmatter,
+    computeLegacySkillFolderHash:runInNewContext(
+      upstream.block('async function computeLegacySkillFolderHash(', 'async function getLockedSkillState(')
+      + '\ncomputeLegacySkillFolderHash', {createHash,join,relative,readdir:readDirectory ?? readdir,readFile,sep}, {timeout:1000}),
+  };
+  if (readDirectory) {
+    const collect = runInNewContext(upstream.block('async function collectFiles(dir,', 'async function linkRoot(') + '\ncollectFiles',
+      {...upstream.shared, readdir:readDirectory, realpath, stat, join, readFile}, {timeout:1000});
+    hashers.computeSkillFolderHash = async dir => {
+      const files = [], root = await realpath(dir);
+      await collect(dir,root,'',root,new Set(),files);
+      return hashers.hashSkillFiles(files);
+    };
+  }
   return async (directory, installName) => {
     if (installName) {
       const files = await hashers.collectSkillFolderFiles(directory);
@@ -77,4 +82,29 @@ export function skillFolderHashes(upstream, readDirectory = readdir) {
     const legacyHash = await hashers.computeLegacySkillFolderHash(directory).catch(() => null);
     return { hash, legacyHash };
   };
+}
+
+// Read only conventional global/project files. Never pass the whole configuration
+// into a managed write: scope, locks and repository files belong to that flow.
+export async function installConfig(upstream, project, names = []) {
+  const { loadConfigLayers, getEffectiveConfigValue } = await upstream.load('loader');
+  const { isAgentAllowed } = await upstream.load('pipeline');
+  let layers;
+  try {
+    layers = await loadConfigLayers({ cwd: project || undefined, local: !!project, env: false, onWarning() {} });
+  } catch (error) {
+    return { version: null, sources: {}, rows: [], issues: [error.message], allowed: [], excluded: [] };
+  }
+  const { config, origins, sources, warnings } = layers;
+  const rows = Object.entries(origins).filter(([key, origin]) => origin !== 'default' && key !== 'audit')
+    .map(([key, origin]) => ({ key, origin, value: getEffectiveConfigValue(config, key) }));
+  const allowed = upstream.shared.getAgentIds().filter(id => isAgentAllowed(id, config.agents ?? {}));
+  // Skills Space exposes the CLI universal target as a separate DSH card.
+  if (allowed.includes("universal")) allowed.push("deepseek-harness");
+  const excluded = [...upstream.shared.matchSkillExclusions(names, config.exclude, name => [name])];
+  const issues = warnings.map(warning => warning.message);
+  const version = issues.length || !Object.keys(sources).length ? null :
+    createHash('sha256').update(JSON.stringify([project, sources, rows])).digest('hex');
+  return { version, sources, rows, issues, allowed, excluded, fullDepth: config.fullDepth !== false,
+    mode: config.mode, defaults: config.agents?.default ?? [] };
 }

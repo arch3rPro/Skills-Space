@@ -243,23 +243,23 @@ test('narrow and wide store installation actions retain identical eligibility, s
  }
 });
 
-test('shared card and detail hourly change shows direction and absolute count, with complete accessible explanation and no null placeholder',()=>{
+test('shared card and detail weekly change shows direction and absolute count, with complete accessible explanation and no null placeholder',()=>{
  const render=(change,compact=false)=>renderToStaticMarkup(createElement(TooltipPrimitive.Provider,null,createElement(InstallationChange,{change,compact,zh:true})));
  assert.equal(render(null),'');
- for(const [change,icon,amount,description]of [[12345,'arrow-up-right','12,345','较昨日同时段增加 12,345'],[-12345,'arrow-down-right','12,345','较昨日同时段减少 12,345'],[0,'minus','0','与昨日同时段持平']]){
+ for(const [change,icon,amount,description]of [[12345,'arrow-up-right','12,345','较上周增加 12,345'],[-12345,'arrow-down-right','12,345','较上周减少 12,345'],[0,'minus','0','与上周持平']]){
   const html=render(change);assert(html.includes('lucide-'+icon));assert(html.includes('aria-label="'+description+'"'));assert(html.includes('>'+amount+'</span>'));
   const text=html.replace(/<[^>]+>/g,'');assert.equal(text,amount);
  }
- assert(render(12345,true).includes('>12.3K</span>'));assert(render(12345,true).includes('aria-label="较昨日同时段增加 12,345"'));
+ assert(render(12345,true).includes('>12.3K</span>'));assert(render(12345,true).includes('aria-label="较上周增加 12,345"'));
 });
 
-test('hot cards expose the period count and yesterday change as independent sibling fields and hints',()=>{
+test('hot cards expose the period count and weekly change as independent sibling fields and hints',()=>{
  const skill={id:'owner/repo/skill',skillId:'skill',name:'Skill',source:'owner/repo',previewable:true,installs:291,change:219,description:'Authored'};
  const tree=StoreCards({skills:[skill],metric:'hot',descriptions:new Map(),loadDescription:()=>{throw Error('not mounted');},disabled:false,installingSource:null,zh:true,onOpen:()=>{},onInstall:()=>{}});
  const card=tree.props.children[0],footer=card.props.children[1],children=footer.props.children;
- const count=children.find(child=>child?.props?.text==='1h安装量：291'),change=children.find(child=>child?.type===InstallationChange);
+ const count=children.find(child=>child?.props?.text==='周安装量：291'),change=children.find(child=>child?.type===InstallationChange);
  assert(count,'the count has its own complete period hint');assert(change,'the change is a separate footer sibling');assert.notEqual(count,change);
- assert.doesNotMatch(count.props.text,/昨日|219/);assert.equal(change.props.change,219);assert.equal(change.props.compact,true);
+ assert.doesNotMatch(count.props.text,/上周|219/);assert.equal(change.props.change,219);assert.equal(change.props.compact,true);
  assert(![count.props.children].flat(Infinity).some(child=>child?.type===InstallationChange),'change does not nest inside the count hint');
 });
 

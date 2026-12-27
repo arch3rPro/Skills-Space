@@ -828,7 +828,7 @@ export async function apply(ctx) {
         const url = new URL(request.url);
         if (request.method === 'POST') {
           const action = url.searchParams.get('action') ?? 'placement';
-          if (!['placement', 'preview', 'install', 'directories', 'create', 'removal-preview', 'remove', 'reveal', 'policy-preview', 'policy', 'open-configuration', 'open-directory', 'check-updates', 'update-preview', 'update'].includes(action) || !localWrite(request, action)) return Response.json({ error: 'forbidden' }, { status: 403 });
+          if (!['placement', 'edit-install-config', 'install-config', 'preview', 'install', 'directories', 'create', 'removal-preview', 'remove', 'reveal', 'policy-preview', 'policy', 'open-configuration', 'open-directory', 'check-updates', 'update-preview', 'update'].includes(action) || !localWrite(request, action)) return Response.json({ error: 'forbidden' }, { status: 403 });
           const text = await request.text();
           if (text.length > (action === 'placement' ? 256 : action === 'check-updates' ? 1024 * 1024 : 16384)) return Response.json({ error: 'request' }, { status: 400 });
           let input;
@@ -863,7 +863,9 @@ export async function apply(ctx) {
           if (action !== 'placement') {
             const target = await installationTarget(input);
             if (!target) return Response.json({ error: 'destination' }, { status: 409 });
-            const result = action === 'preview' ? await managed.preview(input.source, target, request.signal, { includeInternal: input.includeInternal === true })
+            if (action === 'edit-install-config') return Response.json(await managed.editConfiguration(target, input.edit));
+            if (action === 'install-config') return Response.json(await managed.configuration(target));
+            const result = action === 'preview' ? await managed.preview(input.source, target, request.signal, { includeInternal: input.includeInternal === true, configVersion:input.configVersion })
               : await managed.install(input.token, input.names, target, input.rename);
             return Response.json(result);
           }

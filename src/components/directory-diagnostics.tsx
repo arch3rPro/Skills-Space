@@ -31,10 +31,11 @@ type Repair = {
   name: string;
   path: string;
   source: string;
-  action: "link" | "copy" | "clean" | "unlink";
+  action: "link" | "copy" | "clean" | "unlink" | "forget";
   revision: string;
 };
-type Report = { warnings: string[]; repairs: Repair[]; missing: [string, string | null][] };
+type Migration = { skill: string; from: string; to: string | null; kind: "copy" | "unlink-symlink" | null };
+type Report = { migrations?: { Ok: Migration[] } | { Err: string }; warnings: string[]; repairs: Repair[]; missing: [string, string | null][] };
 type Selection = { target: Target; name: string; plan: Repair };
 
 export function DirectoryDiagnostics({
@@ -61,7 +62,8 @@ export function DirectoryDiagnostics({
   const [forget, setForget] = useState<Project | null>(null);
   const [repairing, setRepairing] = useState(false);
   const plans = results?.flatMap(({ target, name, repairs }) => repairs.map((plan) => ({ target, name, plan }))) ?? [];
-  const automatic = plans.filter(({ plan }) => plan.action !== "clean" && plan.action !== "unlink");
+  const migrationGroups = results?.filter(r => r.migrations && ("Err" in r.migrations || r.migrations.Ok.length)) ?? [];
+  const automatic = plans.filter(({ plan }) => plan.action === "link" || plan.action === "copy");
   const { issues: warningCount, groups } = groupDirectoryDiagnostics(results ?? []);
   const issues = warningCount + plans.length + (results?.reduce((n, r) => n + r.missing.length, 0) ?? 0);
   const failures = results?.filter((result) => result.error).length ?? 0;
@@ -129,11 +131,13 @@ export function DirectoryDiagnostics({
     }
   }
   const action = (p: Repair) =>
-    p.action === "clean" || p.action === "unlink"
-      ? t("清理失效链接", "Remove broken link")
-      : p.action === "copy"
-        ? t("恢复副本", "Restore copy")
-        : t("重建链接", "Restore link");
+    p.action === "forget"
+      ? t("清理残留记录", "Remove stale record")
+      : p.action === "clean" || p.action === "unlink"
+        ? t("清理失效链接", "Remove broken link")
+        : p.action === "copy"
+          ? t("恢复副本", "Restore copy")
+          : t("重建链接", "Restore link");
   const status = running
     ? t("正在检测…", "Checking…")
     : results
@@ -141,6 +145,8 @@ export function DirectoryDiagnostics({
         ? t(`${issues} 项问题，${failures} 个范围检测失败`, `${issues} issues; ${failures} scopes could not be checked`)
         : issues
           ? t(`发现 ${issues} 项问题，可自动修复 ${automatic.length} 项。`, `${issues} issues, ${automatic.length} repairable.`)
+          : migrationGroups.length
+          ? t(`已检查 ${results.length} 个范围，请查看迁移预览。`, `Checked ${results.length} scope(s). Review the migration preview.`)
           : t(`已检查 ${results.length} 个范围，未发现问题。`,`Checked ${results.length} scope(s). No issues found.`)
       : t("检查技能目录中的失效链接、缺失文件和异常安装记录。", "Check for broken links, missing files and inconsistent installation records.");
   return (
@@ -180,6 +186,25 @@ export function DirectoryDiagnostics({
             {results ? t("重新检测", "Check again") : t("开始检测", "Check")}
           </Button>
       </CardContent>
+      {migrationGroups.length > 0 && (
+        <CardContent className="flex flex-col gap-3">
+          <p className="text-sm font-medium">{t("旧目录迁移预览", "Legacy directory migration preview")}</p>
+          <p className="text-sm text-muted-foreground">{t("仅预览，不会更改文件。复制后保留原目录，内容冲突的技能将跳过。", "Preview only. Copies keep the original folders. Conflicting skills are skipped.")}</p>
+          {migrationGroups.map(({ target, name, migrations }) => (
+            <div key={target.projectPath ?? "global"} className="flex flex-col gap-2">
+              <p className="text-sm">{name}</p>
+              {migrations && ("Err" in migrations
+                ? <p role="status">{t("无法读取迁移计划，请检查目录和安装记录。", "Could not preview migration. Check the folders and installation records.")}</p>
+                : migrations.Ok.map(item => (
+                  <div key={item.from} className="min-w-0 break-all text-sm">
+                    {item.skill} · {item.kind === "copy" ? t("复制到共享目录", "Copy to shared folder") : item.kind === "unlink-symlink" ? t("移除重复链接", "Remove redundant link") : t("内容冲突，跳过", "Conflict, skip")}
+                    <p className="text-xs text-muted-foreground">{displayHomePath(item.from, home)}{item.to && <> → {displayHomePath(item.to, home)}</>}</p>
+                  </div>
+                )))}
+            </div>
+          ))}
+        </CardContent>
+      )}
       {(issues > 0 || failures > 0) && (
         <CardContent className="flex flex-col gap-4">
           {plans.map((item) => (
@@ -312,14 +337,19 @@ export function DirectoryDiagnostics({
         onClose={() => {setSelection([]);setExcluded([])}}
       >
         <p>
-          {selection[0]?.plan.action === "unlink"
-            ? t("仅移除该失效链接。", "Remove only this broken link.")
-            : selection[0]?.plan.action === "clean"
-              ? t("仅移除失效链接及对应的同步记录。", "Remove only the broken link and its sync record.")
-              : t(
-                  "将从原技能恢复以下缺失项，保留已有文件。",
-                  "Restore missing items from their original sources. Existing files will be kept.",
-                )}
+          {selection[0]?.plan.action === "forget"
+            ? t(
+                "原技能和同步目标均已不存在。仅移除这条同步记录，不会删除文件。",
+                "The source and destination are missing. Only the sync record will be removed. No files will be deleted.",
+              )
+            : selection[0]?.plan.action === "unlink"
+              ? t("仅移除该失效链接。", "Remove only this broken link.")
+              : selection[0]?.plan.action === "clean"
+                ? t("仅移除失效链接及对应的同步记录。", "Remove only the broken link and its sync record.")
+                : t(
+                    "将从原技能恢复以下缺失项，保留已有文件。",
+                    "Restore missing items from their original sources. Existing files will be kept.",
+                  )}
         </p>
         {selection.map(({ name, plan }) => (
           <div key={plan.revision} className="break-all">

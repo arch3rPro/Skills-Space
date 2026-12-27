@@ -15,20 +15,72 @@ pub struct Report {
     warnings: Vec<String>,
     pub(super) repairs: Vec<Repair>,
     missing: Vec<(String, Option<String>)>,
+    pub(in crate::upstream) migrations: Result<Vec<Migration>, String>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub(in crate::upstream) struct Migration {
+    pub(in crate::upstream) skill: String,
+    pub(super) from: String,
+    pub(super) to: Option<String>,
+    pub(in crate::upstream) kind: Option<String>,
+    reason: Option<String>,
+}
+
+fn migration_preview(engine: &Engine, target: &Target) -> Result<Vec<Migration>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Preview {
+        dry_run: bool,
+        scope: String,
+        actions: Vec<Migration>,
+        skipped: Vec<Migration>,
+    }
+    let mut args = vec!["migrate".into(), "--dry-run".into(), "--json".into()];
+    if target.scope == "global" {
+        args.push("--global".into());
+    }
+    let output = engine.cli(&args, target)?;
+    if !output.success {
+        return Err(output.stderr);
+    }
+    let mut preview: Preview = serde_json::from_str(&output.stdout).map_err(|e| e.to_string())?;
+    if !preview.dry_run || preview.scope != target.scope {
+        return Err("Invalid migration preview.".into());
+    }
+    preview.actions.extend(
+        preview
+            .skipped
+            .into_iter()
+            .filter(|item| item.reason.as_deref() == Some("conflict")),
+    );
+    Ok(preview.actions)
 }
 
 fn candidate(engine: &Engine, r: &Relation) -> Option<Repair> {
-    if r.work.is_some()
-        || r.pending.is_some()
-        || r.single_file
-        || r.eve_slot.is_some()
-        || lock_identity(engine, &r.target, &r.name).ok()? != r.lock_identity
-    {
+    if r.work.is_some() || r.single_file || r.eve_slot.is_some() {
         return None;
     }
     let path = destination(engine, r).ok()?;
     let source = Path::new(&r.source);
-    let action = if absent(&path) {
+    // A removed installation may still have its former lock identity. Only
+    // discard its record when both parents are accessible and neither scope
+    // contains an installation. Never resume or undo a pending file write.
+    let action = if source_absent(&path)
+        && source_absent(source)
+        && engine.lock(&r.target).ok()?["skills"]
+            .get(&r.name)
+            .is_none()
+        && engine.lock(&r.source_target).ok()?["skills"]
+            .get(&r.name)
+            .is_none()
+    {
+        "forget"
+    } else if r.pending.is_some()
+        || lock_identity(engine, &r.target, &r.name).ok()? != r.lock_identity
+    {
+        return None;
+    } else if absent(&path) {
         if !source.join("SKILL.md").is_file()
             || source.is_symlink()
             || fingerprint(source).ok()? != r.baseline
@@ -124,7 +176,7 @@ fn standalone(
     })
 }
 
-pub(super) fn report(engine: &Engine, target: &Target) -> Result<Report, String> {
+pub(in crate::upstream) fn report(engine: &Engine, target: &Target) -> Result<Report, String> {
     let inventory = engine.inventory(target)?;
     let mut warnings = inventory.warnings;
     let mut repairs = Vec::new();
@@ -181,6 +233,7 @@ pub(super) fn report(engine: &Engine, target: &Target) -> Result<Report, String>
         warnings,
         repairs,
         missing,
+        migrations: migration_preview(engine, target),
     })
 }
 
@@ -206,6 +259,10 @@ pub(super) fn apply_repair(engine: &Engine, target: &Target, plan: &Repair) -> R
         .ok_or("Sync record or path changed. Check again.")?;
     let path = Path::new(&plan.path);
     let source = Path::new(&plan.source);
+    if plan.action == "forget" {
+        data.records.remove(index);
+        return save(engine, &data);
+    }
     if plan.action == "clean" {
         data.records.remove(index);
         shared_installs::unlink_owned(path, source).map_err(|e| e.to_string())?;

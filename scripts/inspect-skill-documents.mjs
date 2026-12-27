@@ -4,7 +4,6 @@ import { readFile, stat, realpath } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { runInNewContext } from "node:vm";
 import { readUpstream, skillFolderHashes } from "./upstream-readonly.mjs";
 import { parse } from "./skills/node_modules/yaml/dist/index.js";
 
@@ -23,9 +22,7 @@ function loadParsers() {
   return parsers ??= (async () => {
     const upstream = await readUpstream();
     const hashes = skillFolderHashes(upstream);
-    const {parseFrontmatter, sanitizeMetadata, isInternalSkill} = runInNewContext(
-      upstream.metadata() + upstream.block("function isRecord$1(", "async function hasSkillMd(")
-        + "\n({parseFrontmatter,sanitizeMetadata,isInternalSkill});", {parse}, {timeout:1000});
+    const {parseFrontmatter, sanitizeMetadata, isInternalSkill} = upstream.bindings;
     return { hashes, parseFrontmatter, sanitizeMetadata, isInternalSkill };
   })();
 }
@@ -125,7 +122,14 @@ export async function inspectDocuments(paths, metadataOnly = false, memoize = fa
 
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] === "--renamed") {
+  if (process.argv[2] === "--root-file") {
+    const {shared,frontmatter} = await readUpstream();
+    const path = "SKILL.md";
+    const raw = await readFile(join(process.argv[3],path),"utf8");
+    if (Buffer.byteLength(raw) > 256 * 1024) throw Error("Document exceeds verification limits.");
+    const content = process.argv[4] ? frontmatter.setFrontmatterName(raw,process.argv[4]) : raw;
+    console.log(JSON.stringify({content,hash:shared.hashSkillFiles([{path,content}])}));
+  } else if (process.argv[2] === "--renamed") {
     const { hashes } = await loadParsers();
     console.log(JSON.stringify(await hashes(process.argv[3], process.argv[4])));
   } else if (process.argv[2] === "--hash-file") {

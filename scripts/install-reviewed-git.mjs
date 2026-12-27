@@ -4,11 +4,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const [request, manifest] = process.argv.slice(2);
-const { source, commit, skills, rename, scope, restore, skillPath, ref, agents = ['universal'], mode = 'copy' } = JSON.parse(request);
+const { fullDepth = true, source, commit, skills, rename, scope, restore, skillPath, ref, agents = ['universal'], mode = 'copy' } = JSON.parse(request);
 const root = manifest ? dirname(manifest) : fileURLToPath(new URL('./skills/', import.meta.url));
 const { resolveSource, installSkills } = await import(pathToFileURL(join(root, 'dist/index.mjs')).href);
 if (!/^[0-9a-f]{40}$/.test(commit) || !skills?.length || skills.includes('*') || !agents.length || agents.includes('*')) throw Error('Invalid reviewed Git selection');
-const options = { fullDepth: true, includeInternal: true, telemetry: false };
+const options = { fullDepth, includeInternal: true, telemetry: false };
 const checkout = await resolveSource(source, { ...options, ref: restore ? commit : ref });
 try {
   if (checkout.source.commit !== commit || !skills.every(name => checkout.skills.some(skill =>

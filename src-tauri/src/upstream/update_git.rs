@@ -35,6 +35,67 @@ pub(super) fn retain(engine: &Engine, target: &Target, cache: SourceCache) {
     }
 }
 
+// A clean upstream answer can avoid fetching a second checkout. Changed
+// skills still need the reviewed commit, content and affected installations.
+fn checked_current(
+    engine: &Engine,
+    target: &Target,
+    lock: &serde_json::Value,
+    names: &[&String],
+    states: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    let mut current = BTreeSet::new();
+    let mut args = vec![
+        "check".into(),
+        "--json".into(),
+        if target.scope == "global" {
+            "--global".into()
+        } else {
+            "--project".into()
+        },
+    ];
+    for &name in names {
+        let entry = &lock["skills"][name];
+        if states[name] == "clean"
+            && restoration::safe_name(name)
+            && entry["sourceType"] == "github"
+            && entry["computedHashScope"].is_null()
+            && update_scope::git_address(entry)
+                .is_some_and(|url| url.starts_with("https://github.com/"))
+        {
+            args.push(name.clone());
+        }
+    }
+    // If any item needs a checkout, inspect the whole source in that checkout.
+    if args.len() != 3 + names.len() {
+        return current;
+    }
+    let Ok(result) = engine.cli(&args, target) else {
+        return current;
+    };
+    // Exit 1 can also mean an update or local modification in another row.
+    let Ok(rows) = serde_json::from_str::<Vec<serde_json::Value>>(&result.stdout) else {
+        return current;
+    };
+    for name in &args[3..] {
+        let entry = &lock["skills"][name];
+        let mut matching = rows
+            .iter()
+            .filter(|row| row["name"] == *name && row["scope"] == target.scope);
+        let Some(row) = matching.next() else { continue };
+        if matching.next().is_none()
+            && row["status"] == "up_to_date"
+            && row["modified"] != true
+            && row["hash"]
+                .as_str()
+                .is_some_and(|hash| !hash.is_empty() && entry[revision_key(target, entry)] == hash)
+        {
+            current.insert(name.clone());
+        }
+    }
+    current
+}
+
 pub(super) fn prepare<'a>(
     engine: &Engine,
     target: &Target,
@@ -58,12 +119,39 @@ pub(super) fn prepare<'a>(
         let states = checking.map(|inventory| {
             update_safety::states(engine, target, names.iter().map(|s| s.as_str()), inventory)
         });
+        let mut names = names;
+        if let Some(states) = &states {
+            let current = checked_current(engine, target, lock, &names, states);
+            for name in &current {
+                let entry = &lock["skills"][name];
+                cache.updates.unchanged.insert(
+                    name.clone(),
+                    SourceSnapshot {
+                        commit: entry["commit"].as_str().map(str::to_owned),
+                        internal: false,
+                        signature: None,
+                        hashes: vec![entry[revision_key(target, entry)]
+                            .as_str()
+                            .unwrap()
+                            .to_owned()],
+                    },
+                );
+            }
+            names.retain(|name| !current.contains(*name));
+            if names.is_empty() {
+                continue;
+            }
+        }
         let requests: Vec<_> = names.iter().map(|&name| {
             let entry = &lock["skills"][name];
             let recorded = entry[revision_key(target, entry)].as_str().filter(|_| {
                 states.as_ref().is_some_and(|states| states[name] == "clean")
             });
-            let hash = recorded.filter(|value| target.scope == "global"
+            // A Git tree ID describes the source independently of local edits.
+            // Only checks may skip fetching files. Writes still need reviewed bytes.
+            let hash = entry[revision_key(target, entry)].as_str().filter(|value|
+                states.as_ref().is_some_and(|states| matches!(states[name].as_str(), "clean" | "modified"))
+                && target.scope == "global"
                 && entry["sourceType"] == "github" && is_commit(value));
             let installed = recorded.filter(|value| value.len() == 64
                 && value.bytes().all(|b| b.is_ascii_hexdigit())).and(entry["commit"].as_str());

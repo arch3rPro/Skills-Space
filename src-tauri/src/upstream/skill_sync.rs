@@ -1916,10 +1916,10 @@ mod tests {
     #[test]
     fn propagation_preserves_modified_copies_and_retry_skips_completed_content() {
         let (_temp, e, o) = fixture();
-        let op = operation(&e, &o, true, vec!["claude-code".into(), "windsurf".into()]);
+        let op = operation(&e, &o, true, vec!["claude-code".into(), "continue".into()]);
         apply(&e, &op).unwrap();
         let claude = e.home.join(".claude/skills/fixture-skill");
-        let windsurf = e.home.join(".codeium/windsurf/skills/fixture-skill");
+        let continue_copy = e.home.join(".continue/skills/fixture-skill");
         fs::write(claude.join(".DS_Store"), "generated").unwrap();
         assert_eq!(status(&e, &global(), &o.name).unwrap().local_state, "clean");
         fs::write(claude.join("references/one.txt"), "local edit").unwrap();
@@ -1944,7 +1944,7 @@ mod tests {
             "local edit"
         );
         assert_eq!(
-            fs::read_to_string(windsurf.join("references/one.txt")).unwrap(),
+            fs::read_to_string(continue_copy.join("references/one.txt")).unwrap(),
             "new source"
         );
         let checked = status(&e, &global(), &o.name).unwrap();
@@ -1975,7 +1975,7 @@ mod tests {
         let removed = apply(&e, &uninstall).unwrap();
         assert!(removed.items.iter().all(|item| item.status == "complete"));
         assert!(!claude.exists());
-        assert!(windsurf.exists());
+        assert!(continue_copy.exists());
     }
     #[test]
     fn interrupted_rename_and_completed_content_recover_from_saved_pending_record() {
@@ -2008,6 +2008,39 @@ mod tests {
             .iter()
             .all(|i| i.status == "complete"));
     }
+    #[test]
+    fn diagnostics_forget_rechecks_both_paths_and_installation() {
+        let (_temp, e, o) = fixture();
+        apply(&e, &operation(&e, &o, false, vec!["claude-code".into()])).unwrap();
+        let target = e.home.join(".claude/skills/fixture-skill");
+        remove_destination(&target).unwrap();
+        fs::remove_dir_all(&o.path).unwrap();
+        let mut data = read(&e).unwrap();
+        let record = &mut data.records[0];
+        record.pending = Some(record.baseline.clone());
+        record.lock_identity = serde_json::json!(["old", null, "github"]);
+        save(&e, &data).unwrap();
+        let report = diagnostics::report(&e, &global()).unwrap();
+        let plan = &report.repairs[0];
+        for path in [target.as_path(), Path::new(&o.path)] {
+            fs::create_dir(path).unwrap();
+            assert!(diagnostics::apply_repair(&e, &global(), plan).is_err());
+            fs::remove_dir(path).unwrap();
+        }
+        let lock = e.lock_path(&global()).unwrap();
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        fs::write(
+            &lock,
+            r#"{"version":3,"skills":{"fixture-skill":{"source":"new"}}}"#,
+        )
+        .unwrap();
+        assert!(diagnostics::apply_repair(&e, &global(), plan).is_err());
+        fs::remove_file(lock).unwrap();
+        diagnostics::apply_repair(&e, &global(), plan).unwrap();
+        assert!(read(&e).unwrap().records.is_empty());
+        assert!(absent(&target) && absent(Path::new(&o.path)));
+    }
+
     #[test]
     fn diagnostics_standalone_link_requires_same_missing_destination() {
         let (_temp, e, _o) = fixture();
@@ -2092,14 +2125,14 @@ mod tests {
         let (_temp, e, o) = fixture();
         apply(
             &e,
-            &operation(&e, &o, true, vec!["claude-code".into(), "windsurf".into()]),
+            &operation(&e, &o, true, vec!["claude-code".into(), "continue".into()]),
         )
         .unwrap();
         let claude = e.home.join(".claude/skills/fixture-skill");
-        let windsurf = e.home.join(".codeium/windsurf/skills/fixture-skill");
-        fs::remove_dir_all(&windsurf).unwrap();
+        let independent = e.home.join(".continue/skills/fixture-skill");
+        fs::remove_dir_all(&independent).unwrap();
         propagate(&e, &[o.path.clone()]).unwrap();
-        assert!(absent(&windsurf));
+        assert!(absent(&independent));
         assert_eq!(read(&e).unwrap().records.len(), 1);
         fs::remove_dir_all(&o.path).unwrap();
         propagate(&e, &[o.path.clone()]).unwrap();

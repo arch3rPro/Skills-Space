@@ -30,21 +30,21 @@ export function DependencyReview({ plan, agents, home, zh }: { plan: DependencyP
   const t = (cn: string, en: string) => zh ? cn : en;
   const missingRoots = [...new Set(plan.items.flatMap(item => item.destinations.filter(destination => destination.rootMissing).map(destination => destination.agent)))];
   const removedPaths = plan.removals.flatMap(item => item.paths);
-  const copies = plan.options.copy && plan.items.some(item => item.action === "install" && !item.cached);
+  const copies = plan.options.copy && plan.items.some(item => item.action === "install");
   const affected = [...new Set([...(plan.items.some(item => item.action === "install") ? plan.agents : []), ...plan.items.filter(item => item.action === "install").flatMap(item => item.affectedAgents).filter(id => agents.some(agent => agent.id === id && agent.detected)), ...agents.filter(agent => removedPaths.some(path => path.path.replace(/\\/g, "/").startsWith(`${agent.path.replace(/\\/g, "/")}/`))).map(agent => agent.id)])];
   return <div className="flex flex-col gap-5 text-sm">
     <dl className="flex items-center gap-4"><dt className="shrink-0 text-muted-foreground">{t("安装方式", "Installation mode")}</dt><dd>{copies ? t("文件复制", "File copies") : t("符号链接", "Symbolic links")}</dd></dl>
     {!plan.items.length && !plan.removals.length && <p className="text-muted-foreground">{t("没有需要处理的依赖技能。", "No dependency skill changes are needed.")}</p>}
     <SkillNames title={t("安装", "Install")} names={plan.items.filter(item => item.action === "install" && !item.cached).map(item => item.skill)} />
-    <SkillNames title={t("补充缺失的链接", "Repair links")} names={plan.items.filter(item=>item.cached).map(item=>item.skill)} />
+    <SkillNames title={copies ? t("补充缺失的副本", "Restore copies") : t("补充缺失的链接", "Repair links")} names={plan.items.filter(item=>item.cached).map(item=>item.skill)} />
     <SkillNames title={t("跳过", "Skip")} names={plan.items.filter(item => item.action === "skip").map(item => item.skill)} />
     <SkillNames title={t("清理", "Remove stale skills")} names={plan.removals.map(item => item.skill)} />
     <AffectedAgents ids={affected} agents={agents} zh={zh} />
     {plan.items.some(item => item.action === "install" && !item.cached) && <p className="text-xs text-muted-foreground">{t("可能替换现有内容和来源记录，影响共用目录的智能体。", "May replace existing content and source records, affecting Agents sharing the folder.")}</p>}
     {!!plan.removals.length && <p className="text-xs text-destructive">{t("清理范围可能包含未选中的智能体。未列出的独立副本将保留。", "Cleanup includes stale targets in unselected Agents; independent copies outside the list are preserved.")}</p>}
     {!!missingRoots.length && <p className="text-xs text-destructive">{t("以下智能体尚未创建项目目录，技能将仅安装到共享目录：", "Project Agent folders are missing; only shared content will be installed: ")}{missingRoots.map(id => agents.find(agent => agent.id === id)?.name ?? id).join(" · ")}</p>}
-    {plan.items.some(item => item.remoteSource) && <p className="text-xs text-muted-foreground">{t("Git 来源的技能优先使用符号链接，创建失败时可能改为文件复制。", "Git declarations link to the source; a failed link may fall back to a copy.")}</p>}
-    <RemovalPaths paths={[...plan.items.flatMap(item => [{ path: item.shared.path, state: item.cached ? t("保留", "Retain") : item.action === "skip" ? t("跳过", "Skip") : t("安装", "Install") }, ...item.destinations.map(destination => ({ path: destination.before.path, state: destination.rootMissing ? t("不创建", "Not created") : item.action === "skip" ? t("跳过", "Skip") : t("安装", "Install") }))]), ...plan.removals.flatMap(item => [...item.paths.map(path => ({ path: path.path, state: t("将删除", "Delete") })), ...item.retained.map(path => ({ path: path.path, state: t("保留", "Retain") }))])]} home={home} zh={zh} />
+    {!copies && plan.items.some(item => item.remoteSource) && <p className="text-xs text-muted-foreground">{t("Git 来源的技能优先使用符号链接，创建失败时可能改为文件复制。", "Git declarations link to the source; a failed link may fall back to a copy.")}</p>}
+    <RemovalPaths paths={[...plan.items.flatMap(item => [{ path: item.shared.path, state: !item.changesShared ? t("保留", "Retain") : item.action === "skip" ? t("跳过", "Skip") : t("安装", "Install") }, ...item.destinations.map(destination => ({ path: destination.before.path, state: destination.rootMissing ? t("不创建", "Not created") : item.action === "skip" ? t("跳过", "Skip") : t("安装", "Install") }))]), ...plan.removals.flatMap(item => [...item.paths.map(path => ({ path: path.path, state: t("将删除", "Delete") })), ...item.retained.map(path => ({ path: path.path, state: t("保留", "Retain") }))])]} home={home} zh={zh} />
     {!!plan.items.length && <ReviewDetails zh={zh}>{plan.items.map(item => <dl key={item.skill} className="flex min-w-0 flex-col gap-1"><dt className="break-words font-medium">{item.skill} · {item.package}</dt><dd className="break-all text-muted-foreground">{displayHomePath(item.remoteSource ?? item.sourcePath, home)}</dd>{item.via && <dd className="break-all text-muted-foreground">{item.via}</dd>}</dl>)}</ReviewDetails>}
   </div>;
 }

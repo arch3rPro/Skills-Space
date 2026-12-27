@@ -18,7 +18,7 @@ const cancelled=()=>exists(join(root,"cancel"));
 function groupAlive(pid) {if(!pid)return false;try{process.kill(process.platform==="win32"?pid:-pid,0);return true;}catch{return false;}}
 function signalGroup(pid,signal) {try{if(process.platform==="win32")spawn("taskkill",["/PID",String(pid),"/T","/F"],{stdio:"ignore"});else process.kill(-pid,signal);}catch{}}
 function environment(bridge=false) {
-  const env={...process.env,HOME:request.home,USERPROFILE:request.home,TMPDIR:join(root,"tmp"),TMP:join(root,"tmp"),TEMP:join(root,"tmp"),DISABLE_TELEMETRY:"1",GIT_TERMINAL_PROMPT:"0"};
+  const env={...process.env,HOME:request.home,USERPROFILE:request.home,TMPDIR:join(root,"tmp"),TMP:join(root,"tmp"),TEMP:join(root,"tmp"),SKILLS_NO_CONFIG:"1",DISABLE_TELEMETRY:"1",GIT_TERMINAL_PROMPT:"0"};
   for(const key of ["AI_AGENT","CLAUDECODE","CLAUDE_CODE","CLAUDE_CODE_IS_COWORK","CODEX_THREAD_ID","CODEX_CI","CODEX_SANDBOX","INSTALL_INTERNAL_SKILLS"])delete env[key];
   const separator=process.platform==="win32"?";":":";
   const paths=[dirname(request.node),...(request.agent_command?[dirname(request.agent_command)]:[]),request.search_path,process.env.PATH].filter(Boolean).join(separator).split(separator).filter(p=>p!==join(root,"bin"));
