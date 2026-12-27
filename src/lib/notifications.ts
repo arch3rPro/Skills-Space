@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { NotificationCopy } from "@/components/notification-copy";
+import { createElement, useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { notificationError } from "./notification-message";
 
+// Sonner captures the pointer for swipe dismissal. Let the text own drag selection.
+function selectable(text: string) {
+  return createElement("span", { className: "select-text cursor-text whitespace-pre-wrap", onPointerDown: event => event.stopPropagation() }, text);
+}
+
 export function notifyError(message: string, zh: boolean, onDismiss?: () => void, fallback?: string) {
   const text = notificationError(message, zh, fallback);
-  toast.error(text, { id: `error:${text}`, duration: 6000, onDismiss, onAutoClose: onDismiss });
+  toast.error(selectable(text), { action: createElement(NotificationCopy, { text, zh }), id: `error:${text}`, duration: 6000, onDismiss, onAutoClose: onDismiss });
 }
 
 export function notifySuccess(message: string) {
-  toast.success(message, { duration: 3000 });
+  toast.success(selectable(message), { action: createElement(NotificationCopy, { text: message, zh: document.documentElement.lang !== "en" }), duration: 4000 });
 }
 
 // Keep failure state for retry controls without rendering a persistent banner.
