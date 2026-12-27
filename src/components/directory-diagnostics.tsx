@@ -1,10 +1,12 @@
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Hint } from "@/components/hint";
 import { notifyError, notifySuccess } from "@/lib/notifications";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCwIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ExecutionLog } from "@/components/execution-log";
 import { notificationError } from "@/lib/notification-message";
 import { displayHomePath, type Project, type Target } from "@/lib/upstream";
@@ -48,10 +50,14 @@ export function DirectoryDiagnostics({
   zh: boolean;
   disabled: boolean;
 }) {
+  const [scopeKey,setScopeKey]=useState("all");
+  const [excluded,setExcluded]=useState<string[]>([]);
+  const [summary,setSummary]=useState<{done:number;failed:string[]}|null>(null);
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<(DiagnosticResult & Report)[] | null>(null);
   const t = (cn: string, en: string) => (zh ? cn : en);
   const [selection, setSelection] = useState<Selection[]>([]);
+  const selected=selection.filter(({plan})=>!excluded.includes(plan.revision));
   const [forget, setForget] = useState<Project | null>(null);
   const [repairing, setRepairing] = useState(false);
   const plans = results?.flatMap(({ target, name, repairs }) => repairs.map((plan) => ({ target, name, plan }))) ?? [];
@@ -60,6 +66,7 @@ export function DirectoryDiagnostics({
   const issues = warningCount + plans.length + (results?.reduce((n, r) => n + r.missing.length, 0) ?? 0);
   const failures = results?.filter((result) => result.error).length ?? 0;
   async function inspect(silent = false) {
+    if(!silent)setSummary(null);
     setRunning(true);
     setResults(null);
     const scopes: { name: string; target: Target }[] = [
@@ -71,7 +78,7 @@ export function DirectoryDiagnostics({
     ];
     try {
       const next = await Promise.all(
-        scopes.map(async (scope) => {
+        scopes.filter(({target})=>scopeKey==="all"||scopeKey===(target.projectPath??"global")).map(async (scope) => {
           try {
             const report = await invoke<Report>("directory_report", { target: scope.target });
             return { ...scope, ...report, error: null };
@@ -95,14 +102,18 @@ export function DirectoryDiagnostics({
     actions.busy(true);
     const failed: string[] = [];
     try {
-      for (const { target, plan } of selection) {
+      for (const { target, plan } of selected) {
         try {
           await invoke("directory_repair", { target, plan });
-        } catch {
-          failed.push(plan.name);
+        } catch (reason) {
+          const message=String(reason);
+          const detail=/changed|replaced/i.test(message)?t("路径或记录已变化，请重新检测","Path or record changed. Check again."):
+           /permission|denied|access/i.test(message)?t("无访问权限","Access denied"):t("请检查来源与目标目录","Check the source and destination");
+          failed.push(plan.name+" · "+detail);
         }
       }
-      setSelection([]);
+      setSummary({done:selected.length-failed.length,failed});
+      setSelection([]);setExcluded([]);
       actions.refresh();
       const rechecked = await inspect(true);
       if (failed.length) {
@@ -110,7 +121,7 @@ export function DirectoryDiagnostics({
           `未能处理 ${failed.join("、")}，请检查来源、权限和目标路径。`,
           `Could not repair ${failed.join(", ")}. Check sources, permissions and paths.`,
         );
-        notifyError(message, zh, undefined, message);
+        notifyError(message, zh, undefined, t("部分项目未处理，请查看检测结果。","Some items failed. Review the results."));
       } else if (rechecked) notifySuccess(t("处理完成，已重新检测。", "Done. Folders checked again."));
     } finally {
       setRepairing(false);
@@ -129,9 +140,9 @@ export function DirectoryDiagnostics({
       ? failures
         ? t(`${issues} 项问题，${failures} 个范围检测失败`, `${issues} issues; ${failures} scopes could not be checked`)
         : issues
-          ? t(`${issues} 项问题`, `${issues} issues`)
-          : t("未发现问题", "No issues found")
-      : t("检测全局及已添加项目的技能目录。", "Check global and added project skill directories.");
+          ? t(`发现 ${issues} 项问题，可自动修复 ${automatic.length} 项。`, `${issues} issues, ${automatic.length} repairable.`)
+          : t(`已检查 ${results.length} 个范围，未发现问题。`,`Checked ${results.length} scope(s). No issues found.`)
+      : t("检查技能目录中的失效链接、缺失文件和异常安装记录。", "Check for broken links, missing files and inconsistent installation records.");
   return (
     <Card>
       <CardHeader>
@@ -139,10 +150,18 @@ export function DirectoryDiagnostics({
         <CardDescription id="directory-diagnostics-status" role="status">
           {status}
         </CardDescription>
-        <CardAction className="flex flex-wrap gap-2">
+        {summary&&<CardDescription role="status">{t(`已处理 ${summary.done} 项，失败 ${summary.failed.length} 项。`,`Completed ${summary.done}, failed ${summary.failed.length}.`)} {summary.failed.join(", ")}</CardDescription>}
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-center gap-2">
+        {projects.length>0&&<Select value={scopeKey} disabled={running||disabled} onValueChange={key=>{setScopeKey(key);setSummary(null);setResults(null)}}>
+          <SelectTrigger aria-label={t("检测范围","Scope")} size="sm" className="mr-auto max-w-full"><SelectValue/></SelectTrigger>
+          <SelectContent><SelectGroup><SelectItem value="all">{t("全部范围","All scopes")}</SelectItem><SelectItem value="global">{t("全局","Global")}</SelectItem>
+           {projects.map(project=><SelectItem key={project.path} value={project.path}>{project.name}</SelectItem>)}
+          </SelectGroup></SelectContent>
+        </Select>}
           {automatic.length > 0 && (
             <Button size="sm" disabled={disabled || running} onClick={() => setSelection(automatic)}>
-              {t("一键修复", "Repair all")} ({automatic.length})
+              {t("查看修复方案", "Review repairs")} ({automatic.length})
             </Button>
           )}
           <Button
@@ -158,10 +177,9 @@ export function DirectoryDiagnostics({
               aria-hidden="true"
               className={running ? "animate-spin motion-reduce:animate-none" : undefined}
             />
-            {results ? t("重新检测", "Check again") : t("检测", "Check")}
+            {results ? t("重新检测", "Check again") : t("开始检测", "Check")}
           </Button>
-        </CardAction>
-      </CardHeader>
+      </CardContent>
       {(issues > 0 || failures > 0) && (
         <CardContent className="flex flex-col gap-4">
           {plans.map((item) => (
@@ -291,7 +309,7 @@ export function DirectoryDiagnostics({
         open={selection.length > 0}
         busy={repairing}
         title={t("确认目录修复", "Confirm folder repair")}
-        onClose={() => setSelection([])}
+        onClose={() => {setSelection([]);setExcluded([])}}
       >
         <p>
           {selection[0]?.plan.action === "unlink"
@@ -305,6 +323,7 @@ export function DirectoryDiagnostics({
         </p>
         {selection.map(({ name, plan }) => (
           <div key={plan.revision} className="break-all">
+            {selection.length>1&&<Checkbox className="mr-2" aria-label={name+" "+plan.name} disabled={repairing} checked={!excluded.includes(plan.revision)} onCheckedChange={value=>setExcluded(old=>value?old.filter(id=>id!==plan.revision):[...old,plan.revision])}/>}
             {name} · {action(plan)} · {plan.name}
             <p className="text-xs text-muted-foreground">
               {displayHomePath(plan.source, home)} → {displayHomePath(plan.path, home)}
@@ -312,11 +331,11 @@ export function DirectoryDiagnostics({
           </div>
         ))}
         <ModalActions>
-          <Button variant="outline" disabled={repairing} onClick={() => setSelection([])}>
+          <Button variant="outline" disabled={repairing} onClick={() => {setSelection([]);setExcluded([])}}>
             {t("取消", "Cancel")}
           </Button>
-          <Button disabled={disabled || repairing} onClick={() => void repair()}>
-            {repairing ? t("处理中…", "Working…") : t("确认", "Confirm")}
+          <Button disabled={disabled || repairing || !selected.length} onClick={() => void repair()}>
+            {repairing ? t("处理中…", "Working…") : selection.length>1?t(`确认修复 (${selected.length})`,`Confirm (${selected.length})`):t("确认", "Confirm")}
           </Button>
         </ModalActions>
       </Modal>
