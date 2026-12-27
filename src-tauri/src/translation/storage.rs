@@ -1,123 +1,145 @@
 use super::*;
-use keyring::{Entry, Error};
+use std::io::{ErrorKind, Write};
 
 static LOCK: Mutex<()> = Mutex::new(());
-const UNAVAILABLE: &str = "Credential store unavailable.";
+const UNAVAILABLE: &str = "Translation key file unavailable.";
 const MISSING: &str = "Translation credential is unavailable.";
-fn entry(app: &AppHandle, account: &str) -> Result<Entry, String> {
-    let service = format!("{}.translation", app.config().identifier);
-    Entry::new(&service, account).map_err(|_| UNAVAILABLE.into())
-}
-fn read(e: &Entry) -> Result<Option<String>, String> {
-    match e.get_password() {
-        Ok(v) => Ok(Some(v)),
-        Err(Error::NoEntry) => Ok(None),
+type Keys = BTreeMap<String, String>;
+
+fn read(path: &Path) -> Result<Keys, String> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE.into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Keys::new()),
         Err(_) => Err(UNAVAILABLE.into()),
     }
 }
-fn write(e: &Entry, value: Option<&str>) -> Result<(), String> {
-    match value {
-        Some(v) => e.set_password(v).map_err(|_| UNAVAILABLE)?,
-        None => match e.delete_credential() {
-            Ok(()) | Err(Error::NoEntry) => (),
-            Err(_) => return Err(UNAVAILABLE.into()),
-        },
+
+fn write(path: &Path, keys: &Keys) -> std::io::Result<()> {
+    if keys.is_empty() {
+        return match fs::remove_file(path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
     }
-    if read(e)?.as_deref() != value {
-        return Err(UNAVAILABLE.into());
+    let dir = path.parent().ok_or(ErrorKind::InvalidInput)?;
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
     }
+    tmp.write_all(&serde_json::to_vec_pretty(keys)?)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
     Ok(())
 }
-fn account(url: &str) -> String {
-    format!(
-        "ai-{:x}",
-        Sha256::digest(url.trim().trim_end_matches('/').as_bytes())
-    )
+
+fn base(url: &str) -> &str {
+    url.trim().trim_end_matches('/')
 }
-fn migrate(
-    path: &Path,
-    url: &str,
-    open: impl Fn(&str) -> Result<Entry, String>,
-) -> Result<(), String> {
-    let values = match fs::read(path) {
-        Ok(bytes) => {
-            serde_json::from_slice::<BTreeMap<String, String>>(&bytes).map_err(|_| UNAVAILABLE)?
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err(UNAVAILABLE.into()),
-    };
-    for (provider, value) in values {
-        let name = if provider == "ai" {
-            account(url)
-        } else {
-            format!("legacy-{provider}")
-        };
-        let e = open(&name)?;
-        match read(&e)? {
-            None => write(&e, Some(&value))?,
-            Some(saved) if saved == value => (),
-            Some(_) => return Err("Credential migration conflict.".into()),
-        }
+
+fn saved_key<'a>(keys: &'a Keys, url: &str) -> Option<&'a str> {
+    // Legacy files only have the provider name. Use them for the saved URL only.
+    if base(url).is_empty()
+        || keys
+            .get("aiBaseUrl")
+            .is_some_and(|bound| base(bound) != base(url))
+    {
+        return None;
     }
-    fs::remove_file(path).map_err(|_| UNAVAILABLE.into())
+    keys.get("ai").map(|v| v.trim()).filter(|v| !v.is_empty())
 }
-fn current(app: &AppHandle) -> Result<TranslationPreferences, String> {
-    let config = crate::preferences::read(app)?.translation;
-    migrate(&credentials_path(app)?, &config.ai_base_url, |id| {
-        entry(app, id)
-    })?;
-    Ok(config)
-}
-pub(super) fn resolve(
-    app: &AppHandle,
-    draft: Option<TranslationPreferences>,
-    key: Option<String>,
-) -> Result<(TranslationPreferences, String), String> {
-    let _lock = LOCK.lock().map_err(|_| UNAVAILABLE)?;
-    let saved = current(app)?;
-    if draft.is_none() && !saved.enabled {
-        return Err("Translation disabled.".into());
-    }
-    let mut config = draft.unwrap_or_else(|| saved.clone());
-    normalize(&mut config)?;
-    let value = match key {
-        Some(value) => validate_key(value)?,
-        None if account(&config.ai_base_url) == account(&saved.ai_base_url) => {
-            read(&entry(app, &account(&config.ai_base_url))?)?.ok_or(MISSING)?
-        }
-        _ => return Err(MISSING.into()),
-    };
-    Ok((config, value))
-}
+
 fn validate_key(value: String) -> Result<String, String> {
     if value.trim().is_empty() || value.len() > 1000 || value.contains(['\r', '\n']) {
         return Err(MISSING.into());
     }
     Ok(value.trim().to_owned())
 }
+
+fn resolve_key(
+    path: &Path,
+    saved_url: &str,
+    requested_url: &str,
+    key: Option<String>,
+) -> Result<String, String> {
+    if let Some(value) = key {
+        return validate_key(value);
+    }
+    if base(saved_url) != base(requested_url) {
+        return Err(MISSING.into());
+    }
+    saved_key(&read(path)?, saved_url)
+        .map(str::to_owned)
+        .ok_or_else(|| MISSING.into())
+}
+
+pub(super) fn resolve(
+    app: &AppHandle,
+    draft: Option<TranslationPreferences>,
+    key: Option<String>,
+) -> Result<(TranslationPreferences, String), String> {
+    let _lock = LOCK.lock().map_err(|_| UNAVAILABLE)?;
+    let saved = crate::preferences::read(app)?.translation;
+    if draft.is_none() && !saved.enabled {
+        return Err("Translation disabled.".into());
+    }
+    let mut config = draft.unwrap_or_else(|| saved.clone());
+    normalize(&mut config)?;
+    let value = resolve_key(
+        &credentials_path(app)?,
+        &saved.ai_base_url,
+        &config.ai_base_url,
+        key,
+    )?;
+    Ok((config, value))
+}
+
 pub(super) fn has(app: &AppHandle) -> Result<bool, String> {
     let _lock = LOCK.lock().map_err(|_| UNAVAILABLE)?;
-    let saved = current(app)?;
-    if saved.ai_base_url.is_empty() {
-        return Ok(false);
-    }
-    Ok(read(&entry(app, &account(&saved.ai_base_url))?)?.is_some_and(|v| !v.trim().is_empty()))
+    let saved = crate::preferences::read(app)?.translation;
+    Ok(saved_key(&read(&credentials_path(app)?)?, &saved.ai_base_url).is_some())
 }
-fn commit<T>(
-    e: &Entry,
-    old: Option<&str>,
-    next: Option<&str>,
+
+fn update<T>(
+    path: &Path,
+    saved_url: &str,
+    config: &TranslationPreferences,
+    key: Option<String>,
+    clear: bool,
     save: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    if old == next {
+    let same = base(saved_url) == base(&config.ai_base_url);
+    if !clear && same && key.is_none() && !config.enabled {
         return save();
     }
-    let result = write(e, next).and_then(|_| save());
+    let previous = read(path)?;
+    let mut next = previous.clone();
+    if clear {
+        next.remove("ai");
+        next.remove("aiBaseUrl");
+    } else {
+        let value = match key {
+            Some(value) => validate_key(value)?,
+            None if same => saved_key(&previous, saved_url).ok_or(MISSING)?.to_owned(),
+            None => return Err(MISSING.into()),
+        };
+        next.insert("ai".into(), value);
+        next.insert("aiBaseUrl".into(), base(&config.ai_base_url).into());
+    }
+    if next == previous {
+        return save();
+    }
+    write(path, &next).map_err(|_| UNAVAILABLE)?;
+    let result = save();
     if result.is_err() {
-        write(e, old)?
+        write(path, &previous).map_err(|_| UNAVAILABLE)?
     }
     result
 }
+
 pub(super) fn save(
     app: AppHandle,
     mut config: TranslationPreferences,
@@ -125,15 +147,13 @@ pub(super) fn save(
     clear: bool,
 ) -> Result<crate::preferences::Preferences, String> {
     let _lock = LOCK.lock().map_err(|_| UNAVAILABLE)?;
-    let saved = current(&app)?;
     let mut prefs = crate::preferences::read(&app)?;
-    let old_id = account(&saved.ai_base_url);
+    let saved = &prefs.translation;
     if clear {
-        config.enabled = false;
         if !config.ai_base_url.is_empty() {
             config = saved.clone();
-            config.enabled = false;
         }
+        config.enabled = false;
     } else if config.enabled
         || key.is_some()
         || config.ai_base_url != saved.ai_base_url
@@ -141,91 +161,116 @@ pub(super) fn save(
     {
         normalize(&mut config)?;
     }
-    let id = if clear {
-        old_id.clone()
-    } else {
-        account(&config.ai_base_url)
-    };
-    prefs.translation = config;
-    if !clear && !prefs.translation.enabled && key.is_none() && id == old_id {
-        return crate::preferences::upstream_save_preferences(app, prefs);
-    }
-    let e = entry(&app, &id)?;
-    let old = read(&e)?;
-    let next = if clear {
-        None
-    } else {
-        Some(match key {
-            Some(value) => validate_key(value)?,
-            None if id == old_id => old.clone().ok_or(MISSING)?,
-            _ => return Err(MISSING.into()),
-        })
-    };
-    // A service change replaces the single active configuration. Roll both entries
-    // back if the preference file cannot be written.
-    commit(&e, old.as_deref(), next.as_deref(), || {
-        if id != old_id && !saved.ai_base_url.is_empty() {
-            let previous = entry(&app, &old_id)?;
-            let previous_key = read(&previous)?;
-            return commit(&previous, previous_key.as_deref(), None, || {
-                crate::preferences::upstream_save_preferences(app, prefs)
-            });
-        }
-        crate::preferences::upstream_save_preferences(app, prefs)
-    })
+    let saved_url = saved.ai_base_url.clone();
+    prefs.translation = config.clone();
+    update(
+        &credentials_path(&app)?,
+        &saved_url,
+        &config,
+        key,
+        clear,
+        || crate::preferences::upstream_save_preferences(app, prefs),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use keyring::mock::MockCredential;
+    fn config(url: &str) -> TranslationPreferences {
+        TranslationPreferences {
+            enabled: true,
+            ai_base_url: url.into(),
+            ..Default::default()
+        }
+    }
     #[test]
-    fn rollback_and_migration_keep_the_previous_key() {
-        let e = Entry::new_with_credential(Box::new(MockCredential::default()));
-        write(&e, Some("fixture")).unwrap();
-        assert!(commit(&e, Some("fixture"), Some("new"), || Err::<(), _>(
-            "disk".into()
-        ))
-        .is_err());
-        assert_eq!(read(&e).unwrap().as_deref(), Some("fixture"));
-        let path =
-            std::env::temp_dir().join(format!("translation-migration-{}.json", std::process::id()));
-        fs::write(&path, br#"{"ai":"fixture"}"#).unwrap();
-        assert!(migrate(&path, "https://example.org", |_| Err("locked".into())).is_err());
-        assert!(path.exists());
-        migrate(&path, "https://example.org", |id| {
-            assert_eq!(id, account("https://example.org/"));
-            Ok(Entry::new_with_credential(Box::new(
-                MockCredential::default(),
-            )))
+    fn legacy_key_is_bound_on_save_and_other_providers_survive_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CREDENTIALS_FILE);
+        fs::write(
+            &path,
+            br#"{"ai":"fixture","google":"unused","microsoft":"other"}"#,
+        )
+        .unwrap();
+        let url = "https://example.invalid/v1";
+        let other = "https://other.invalid/v1";
+        assert_eq!(
+            resolve_key(&path, url, &format!("{url}/"), None).unwrap(),
+            "fixture"
+        );
+        assert!(resolve_key(&path, url, other, None).is_err());
+        assert!(update(&path, url, &config(other), None, false, || Ok(())).is_err());
+        update(&path, url, &config(url), None, false, || Ok(())).unwrap();
+        assert!(resolve_key(&path, other, other, None).is_err());
+        update(
+            &path,
+            url,
+            &config(other),
+            Some("new".into()),
+            false,
+            || Ok(()),
+        )
+        .unwrap();
+        assert_eq!(resolve_key(&path, other, other, None).unwrap(), "new");
+        assert!(resolve_key(&path, url, url, None).is_err());
+        update(&path, other, &config(""), None, true, || Ok(())).unwrap();
+        let remaining = read(&path).unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert_eq!(remaining["google"], "unused");
+        assert_eq!(remaining["microsoft"], "other");
+    }
+
+    #[test]
+    fn file_round_trip_rollback_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local").join(CREDENTIALS_FILE);
+        let url = "https://example.invalid";
+        assert!(read(&path).unwrap().is_empty());
+        update(&path, "", &config(url), Some("first".into()), false, || {
+            Ok(())
         })
         .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        for clear in [false, true] {
+            assert!(update(
+                &path,
+                url,
+                &config(url),
+                Some("second".into()),
+                clear,
+                || Err::<(), _>("save failed".into())
+            )
+            .is_err());
+            assert_eq!(resolve_key(&path, url, url, None).unwrap(), "first");
+        }
+        update(&path, url, &config(url), None, true, || Ok(())).unwrap();
         assert!(!path.exists());
-        assert_ne!(
-            account("https://example.org"),
-            account("https://other.invalid")
-        );
     }
-}
 
-#[cfg(test)]
-#[test]
-#[ignore = "Uses an isolated, disposable system credential entry"]
-fn disposable_translation_keyring_round_trip() {
-    let id = format!(
-        "settings-test-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let open = || Entry::new("skills-space-isolated-test", &id).unwrap();
-    let first = open();
-    assert!(read(&first).unwrap().is_none());
-    write(&first, Some("fixture")).unwrap();
-    let from_new_handle = read(&open());
-    write(&first, None).unwrap();
-    assert_eq!(from_new_handle.unwrap().as_deref(), Some("fixture"));
-    assert!(read(&open()).unwrap().is_none());
+    #[test]
+    fn invalid_file_is_not_overwritten_or_included_in_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CREDENTIALS_FILE);
+        fs::write(&path, "malformed fixture").unwrap();
+        assert_eq!(
+            update(
+                &path,
+                "",
+                &config("https://example.invalid"),
+                Some("new".into()),
+                false,
+                || Ok(())
+            )
+            .unwrap_err(),
+            UNAVAILABLE
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "malformed fixture");
+    }
 }

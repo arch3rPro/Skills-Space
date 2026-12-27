@@ -19,8 +19,8 @@ export type TranslationText = { id: string; text: string };
 export function localizeTranslationError(reason: unknown, zh: boolean): string {
   const message = String(reason);
   const t = (cn: string, en: string) => (zh ? cn : en);
-  if (/Credential store|migration conflict/.test(message))
-    return t("无法访问系统凭据，请解锁后重试。", "Unlock your credential store and try again.");
+  if (/Translation key file/.test(message))
+    return t("无法读写本地密钥文件，请检查文件格式和访问权限。", "Check the local API key file format and permissions.");
   if (/credential is unavailable|No matching entry/.test(message))
     return t("请先在设置中保存当前服务的 API Key。", "Save an API key for this service in Settings.");
   if (/Invalid service URL|Configure the AI/.test(message))

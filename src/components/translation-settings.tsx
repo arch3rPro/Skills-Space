@@ -178,7 +178,7 @@ export const TranslationSettings = forwardRef<SettingsForm, Props>(function Tran
         {credential === "error" && (
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm text-destructive" role="alert">
-              {t("无法读取系统凭据，翻译暂不可用。", "Cannot access saved credentials. Translation is unavailable.")}
+              {t("无法读取本地密钥文件，请检查文件格式和访问权限。", "Cannot read the local API key file. Check its format and permissions.")}
             </p>
             <Button size="sm" variant="outline" onClick={retry}>
               {t("重试", "Retry")}
@@ -194,7 +194,9 @@ export const TranslationSettings = forwardRef<SettingsForm, Props>(function Tran
                   ? saved.aiModel + " · " + languages[saved.targetLanguage]
                   : configured
                     ? t("已保留翻译配置。", "Your configuration is saved.")
-                    : t("配置不完整，请补充服务地址、模型和密钥。", "Complete the URL, model and API key.")}
+                    : saved.aiBaseUrl && saved.aiModel && !hasKey
+                      ? t("本地未保存密钥，请重新输入 API Key。", "No local key found. Enter your API key again.")
+                      : t("配置不完整，请补充服务地址、模型和密钥。", "Complete the URL, model and API key.")}
             </p>
             <Button disabled={locked} variant="outline" size="sm" onClick={() => start(enabled)}>
               {t("编辑配置", "Edit configuration")}

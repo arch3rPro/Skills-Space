@@ -182,14 +182,7 @@ function App() {
   const [credential,setCredential]=useState<"checking"|"saved"|"empty"|"error">("checking");
   const [preferencesReady,setPreferencesReady]=useState(false);
   const [credentialRead,retryCredential]=useState(0);
-  const translationEnabled = isTranslationEnabled(preferences.translation) && credential==="saved";
-  useEffect(()=>{
-    let active=true;
-    if(!preferencesReady)return;
-    setCredential("checking");
-    void invoke<boolean>("translation_has_credential").then(exists=>{if(active)setCredential(exists?"saved":"empty")},()=>{if(active)setCredential("error")});
-    return ()=>{active=false};
-  },[preferencesReady,preferences.translation?.aiBaseUrl,credentialRead]);
+  const translationEnabled = isTranslationEnabled(preferences.translation) && credential!=="empty" && credential!=="error";
   const preferenceWrites=useRef(Promise.resolve());
   const pendingSaves=useRef(0);
   function enqueueWrite<T>(work:()=>Promise<T>){
@@ -287,6 +280,15 @@ function App() {
   const [piPackageReview,setPiPackageReview]=useState<{skill:InstalledSkill;result:PiPackageResult}|null>(null);
   const [piSettings, setPiSettings] = useState<PiSettings | null>(null);
   const [settingsSection, setSettingsSection] = useState<"global" | "agents" | "appearance">("agents");
+  const showGeneralSettings = page==="settings" && settingsSection==="global";
+  useEffect(()=>{
+    let active=true;
+    if(!preferencesReady || !showGeneralSettings)return;
+    if(!preferences.translation?.aiBaseUrl){setCredential("empty");return;}
+    setCredential("checking");
+    void invoke<boolean>("translation_has_credential").then(exists=>{if(active)setCredential(exists?"saved":"empty")},()=>{if(active)setCredential("error")});
+    return ()=>{active=false};
+  },[preferencesReady,showGeneralSettings,preferences.translation?.aiBaseUrl,credentialRead]);
   const marketplaceSession = useRef(createMarketplaceSession());
   const [saving, setSaving] = useState(false);
   const [projectEditor, setProjectEditor] = useState<Project | null>(null);

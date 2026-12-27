@@ -1,6 +1,6 @@
 # Skills Space
 
-Skills Space is a Tauri desktop client for managing skills with the pinned upstream `skills` CLI. UI and presentation live in `src/`. OS, filesystem, process and credential operations live in `src-tauri/`. The shipped CLI stays unmodified. Secrets use the OS credential store. The release supports local global and project scopes.
+Skills Space is a Tauri desktop client for managing skills with the pinned upstream `skills` CLI. UI and presentation live in `src/`. OS, filesystem, process and credential operations live in `src-tauri/`. The shipped CLI stays unmodified. The release supports local global and project scopes.
 
 ## Work boundaries
 
