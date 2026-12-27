@@ -1,3 +1,5 @@
+import type { GeneralSettingsHandle } from "@/components/general-settings";
+import { isTranslationEnabled, type TranslationSave } from "@/lib/translation";
 import { builtinInventorySkill, useBuiltinSkills, type InventorySkill } from "@/components/builtin-skills";
 import { createWorkshopSession, workshop, type BuiltinSkill } from "@/lib/workshop";
 import { SkillDetail, SkillDetailHeader, SkillDetailMetadata, SkillMetadataField, SkillVersionMetadata } from "@/components/skill-detail";
@@ -163,7 +165,7 @@ function skillSourceFilterKey(skill: InstalledSkill, agent: string | null): stri
 
 const showSkillAuthoringActions = false;
 const globalTarget: Target = { host: "local", scope: "global", projectPath: null };
-const defaultPreferences: Preferences = { ...cachedAppearance(), language: "zh-CN", installMode: "symlink", projects: [], collapsedSections: [], hiddenAgents: [], visibleAgents: [], agentOrder: [], translation: { enabled: false, provider: "google", targetLanguage: "zh-CN", aiBaseUrl: "", aiModel: "", microsoftRegion: "" } };
+const defaultPreferences: Preferences = { ...cachedAppearance(), language: "zh-CN", installMode: "symlink", projects: [], collapsedSections: [], hiddenAgents: [], visibleAgents: [], agentOrder: [], translation: { enabled: false, provider: "ai", targetLanguage: "zh-CN", aiBaseUrl: "", aiModel: "", microsoftRegion: "" } };
 const steps = ["安装来源", "选择技能", "安装目标", "确认安装", "安装结果"];
 const englishSteps = ["Source", "Skills", "Targets", "Review", "Result"];
 type Page = "installed" | "discover" | "agents" | "settings" | "workshop";
@@ -176,12 +178,31 @@ type Wizard = { installName?: NameDraft; syncSkill?: string; syncOrigin?: SyncOr
 
 function App() {
   const [preferences, setPreferences] = useState(defaultPreferences);
+  const generalEditor=useRef<GeneralSettingsHandle>(null);
+  const [credential,setCredential]=useState<"checking"|"saved"|"empty"|"error">("checking");
+  const [preferencesReady,setPreferencesReady]=useState(false);
+  const [credentialRead,retryCredential]=useState(0);
+  const translationEnabled = isTranslationEnabled(preferences.translation) && credential==="saved";
+  useEffect(()=>{
+    let active=true;
+    if(!preferencesReady)return;
+    setCredential("checking");
+    void invoke<boolean>("translation_has_credential").then(exists=>{if(active)setCredential(exists?"saved":"empty")},()=>{if(active)setCredential("error")});
+    return ()=>{active=false};
+  },[preferencesReady,preferences.translation?.aiBaseUrl,credentialRead]);
+  const preferenceWrites=useRef(Promise.resolve());
+  const pendingSaves=useRef(0);
+  function enqueueWrite<T>(work:()=>Promise<T>){
+    const result=preferenceWrites.current.then(work);
+    preferenceWrites.current=result.then(()=>{},()=>{});
+    return result;
+  }
   const preferencesRef=useRef(preferences);
   preferencesRef.current=preferences;
   const dshContextWrites=useRef(0);
   const dshSavedContexts=useRef<Record<string,string|null>>({});
   const [writeDshContext]=useState(()=>createDshContextWriter(async contexts=>{
-    await invoke<Preferences>('upstream_save_preferences',{preferences:{...preferencesRef.current,dshContexts:contexts}});
+    await enqueueWrite(()=>invoke<Preferences>('upstream_save_preferences',{preferences:{...preferencesRef.current,dshContexts:contexts}}));
   }));
   const [builtinTab,setBuiltinTab]=useState(false);
   const [page,setPage]=useState<Page>("installed");
@@ -218,7 +239,7 @@ function App() {
   const piEditor = useRef<PiManagementHandle | null>(null);
   const hermesEditor = useRef<HermesEditorHandle | null>(null);
   const dshEditor = useRef<DshEditorHandle | null>(null);
-  const guardPi = (action: () => void) => { if(codexEditor.current){codexEditor.current.requestLeave(action);return;} if(dshEditor.current){dshEditor.current.requestLeave(action);return;}  if(hermesEditor.current)hermesEditor.current.requestLeave(action);else if(piEditor.current)piEditor.current.requestLeave(action);else action(); };
+  const guardPi = (action: () => void) => { if(generalEditor.current){generalEditor.current.requestLeave(action);return;} if(codexEditor.current){codexEditor.current.requestLeave(action);return;} if(dshEditor.current){dshEditor.current.requestLeave(action);return;}  if(hermesEditor.current)hermesEditor.current.requestLeave(action);else if(piEditor.current)piEditor.current.requestLeave(action);else action(); };
   const [settingsPi, setSettingsPi] = useState(false);
   const [settingsDsh, setSettingsDsh] = useState(false);
   const dshContexts=preferences.dshContexts??{};
@@ -243,7 +264,7 @@ function App() {
       }
       setError(String(reason),latest?t('保存失败，已恢复上次选择。','Configuration selection was not saved. The last saved selection has been restored.'):t('本次选择未能保存。','A configuration selection could not be saved. Later selections will still be saved.'));
     }).finally(()=>{
-      dshContextWrites.current--;if(!dshContextWrites.current)setSaving(false);
+      dshContextWrites.current--;if(!dshContextWrites.current && !pendingSaves.current)setSaving(false);
     });
   }
   const [dshRemoval,setDshRemoval] = useState<DshRemoval|null>(null);
@@ -534,7 +555,7 @@ function App() {
   const selectAgent = (id: string) => guardPi(()=>{ setSelectedAgent(id); applyNavigation("agents"); });
   const scopeOptions = [{ value: "global", label: t("全局", "Global") }, ...preferences.projects.map(project => ({ value: project.path, label: project.name }))];
   const chooseScope = (value: string): Target => value === "global" ? globalTarget : { host: "local", scope: "project", projectPath: value };
-  const setVisible = (agent: Agent, visible: boolean) => void save({ ...preferences, hiddenAgents: visible ? preferences.hiddenAgents.filter((id) => id !== agent.id) : [...new Set([...preferences.hiddenAgents, agent.id])], visibleAgents: visible ? [...new Set([...preferences.visibleAgents, agent.id])] : preferences.visibleAgents.filter((id) => id !== agent.id) });
+  const setVisible = (agent: Agent, visible: boolean) => void save({ hiddenAgents: visible ? preferences.hiddenAgents.filter((id) => id !== agent.id) : [...new Set([...preferences.hiddenAgents, agent.id])], visibleAgents: visible ? [...new Set([...preferences.visibleAgents, agent.id])] : preferences.visibleAgents.filter((id) => id !== agent.id) });
   const selectScopeAgent = (scope: Target, id: string) => guardPi(()=>{
     if (scope.scope !== target.scope || scope.projectPath !== target.projectPath) setTarget(scope);
     setSelectedAgent(id);applyNavigation("agents");
@@ -574,7 +595,7 @@ function App() {
     finally { if (id === request.current) setLoading(false); }
   }
   useEffect(() => {
-    void invoke<Preferences>("upstream_preferences").then(value => setPreferences({ ...value, ...normalizeAppearance(value) })).catch((reason) => setError(String(reason), t("应用设置读取失败，请重新打开设置。", "Could not read app settings. Reopen Settings.")));
+    void invoke<Preferences>("upstream_preferences").then(value => {const current={ ...value, ...normalizeAppearance(value) };preferencesRef.current=current;setPreferences(current);setPreferencesReady(true);}).catch((reason) => setError(String(reason), t("应用设置读取失败，请重新打开设置。", "Could not read app settings. Reopen Settings.")));
   }, []);
   useEffect(() => {
     setSelected([]); setUpdates([]); setDetail(null);
@@ -829,11 +850,31 @@ function App() {
     return () => media.removeEventListener("change", apply);
   }, [preferences.theme, preferences.colorTheme, preferences.fontFamily, preferences.fontSize, preferences.language]);
 
-  async function save(next: Preferences, propagate = false) {
+  async function save(change: Partial<Preferences>, propagate = false, translation?:TranslationSave) {
+    if(!preferencesReady){
+      const message=t("设置尚未读取，无法保存。","Settings have not loaded yet.");
+      if(propagate)throw Error(message);
+      setError(message,message);return;
+    }
+    pendingSaves.current++;
     setSaving(true);
-    try { setPreferences(await invoke<Preferences>("upstream_save_preferences", { preferences: next })); }
-    catch (reason) { if (propagate) throw reason; setError(String(reason),t("设置保存失败。","Settings were not saved. Save again.")); }
-    finally { setSaving(false); }
+    try {
+      await enqueueWrite(async()=>{
+        const saved=translation
+          ? await invoke<Preferences>("translation_save",{...translation})
+          : await invoke<Preferences>("upstream_save_preferences",{preferences:{...preferencesRef.current,...change}});
+        if(dshContextWrites.current)saved.dshContexts=preferencesRef.current.dshContexts;
+        preferencesRef.current=saved;
+        setPreferences(saved);
+        if(translation)setCredential(translation.clear?"empty":translation.key?"saved":credential);
+      });
+    } catch (reason) {
+      if (propagate) throw reason;
+      setError(String(reason),t("设置保存失败。","Settings were not saved. Save again."));
+    } finally {
+      pendingSaves.current--;
+      if(!pendingSaves.current && !dshContextWrites.current)setSaving(false);
+    }
   }
   function addProject() { if (!busy) setProjectEditor({ path: "", name: "", icon: "folder" }); }
   async function saveProject(project: Project) {
@@ -841,13 +882,13 @@ function App() {
     const oldPath = projectEditor.path;
     const projects = oldPath ? preferences.projects.map(item => item.path === oldPath ? project : item) : [...preferences.projects, project];
     const collapsedSections = preferences.collapsedSections.filter(key => key !== "projects").map(key => key === oldPath ? project.path : key);
-    await save({ ...preferences, projects, collapsedSections }, true);
+    await save({ projects, collapsedSections }, true);
     if (oldPath && target.projectPath === oldPath && oldPath !== project.path) setTarget(chooseScope(project.path));
     setProjectEditor(null); notifySuccess(t("项目已保存", "Project saved"));
   }
   function forgetProject(project: Project) {
     if (target.projectPath === project.path) { setTarget(globalTarget); setSelectedAgent(""); }
-    void save({ ...preferences, projects: preferences.projects.filter(item => item.path !== project.path), collapsedSections: preferences.collapsedSections.filter(key => key !== project.path) });
+    void save({ projects: preferences.projects.filter(item => item.path !== project.path), collapsedSections: preferences.collapsedSections.filter(key => key !== project.path) });
   }
   function startInstall(prefill = "", agents: string[] = [], skills: string[] = [], scope:Target = target) {
     setResult(null); setWizardError("");
@@ -1419,12 +1460,12 @@ function App() {
       <SidebarHeader className="app-brand px-3.5 pb-4 pt-4"><div className="flex min-w-0 items-center gap-2.5 group-data-[collapsible=icon]:justify-center"><img width={28} height={28} className="size-7 shrink-0 rounded-md object-cover" src={appIcon} alt="" /><p className="min-w-0 flex-1 truncate text-base font-medium tracking-tight group-data-[collapsible=icon]:hidden">Skills Space</p></div></SidebarHeader>
       <SidebarContent className="gap-2 px-1.5 group-data-[collapsible=icon]:px-0">
         <SidebarGroup><SidebarMenu>{(["discover", "installed", "workshop"] as const).map(item => <SidebarMenuItem key={item}><SidebarMenuButton disabled={busy} isActive={page === item && !detail} onClick={() => navigate(item)} tooltip={labels[item]}>{item === "discover" ? <ShoppingBagIcon className="text-primary" aria-hidden="true"/> : item === "workshop" ? <LightbulbIcon className="text-primary" aria-hidden="true"/> : <LayoutDashboardIcon className="text-primary" aria-hidden="true"/>}<span className="group-data-[collapsible=icon]:hidden">{labels[item]}</span></SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu></SidebarGroup>
-        <ScopeSidebar home={home} error={error} onRefresh={scope => guardPi(()=>{invalidateInventory();forcedInventoryScope.current=inventoryKey(scope);setTarget({ ...scope });})} preferences={preferences} target={target} inventory={inventory} selected={selectedAgent} active={page === "agents" && !detail} disabled={busy || saving || !!wizard || !!pending || !!creation || !!restoration || !!dependencyFlow} zh={zh} onSelect={selectScopeAgent} onSave={change => save({ ...preferences, ...change })} onAdd={addProject} onEdit={setProjectEditor} onForget={forgetProject} onOpen={path => void openDirectory(path)} />
+        <ScopeSidebar home={home} error={error} onRefresh={scope => guardPi(()=>{invalidateInventory();forcedInventoryScope.current=inventoryKey(scope);setTarget({ ...scope });})} preferences={preferences} target={target} inventory={inventory} selected={selectedAgent} active={page === "agents" && !detail} disabled={busy || saving || !!wizard || !!pending || !!creation || !!restoration || !!dependencyFlow} zh={zh} onSelect={selectScopeAgent} onSave={change => save(change)} onAdd={addProject} onEdit={setProjectEditor} onForget={forgetProject} onOpen={path => void openDirectory(path)} />
       </SidebarContent>
       <SidebarFooter className="px-2 py-3">
         <div className="grid grid-cols-3 items-center gap-1 group-data-[collapsible=icon]:grid-cols-1 group-data-[collapsible=icon]:justify-items-center">
           <SidebarFooterHint text={labels.settings} disabled={busy}><Button size="sm" variant="ghost" className={cn(sidebarFooterButtonClassName, page === "settings" && "bg-sidebar-accent text-sidebar-accent-foreground")} disabled={busy} aria-label={labels.settings} aria-current={page === "settings" ? "page" : undefined} onClick={() => navigate("settings")}><Settings2Icon aria-hidden="true" /><span>{labels.settings}</span></Button></SidebarFooterHint>
-          <SidebarQuickSettings preferences={preferences} disabled={saving || busy} onChange={change => void save({ ...preferences, ...change })} />
+          <SidebarQuickSettings preferences={preferences} disabled={saving || busy} onChange={change => void save(change)} />
         </div>
       </SidebarFooter>
     </Sidebar>
@@ -1491,7 +1532,7 @@ function App() {
           {builtinCompatibility && <SkillMetadataField label={t("兼容要求", "Compatibility")} icon={<InfoIcon className="size-4" aria-hidden="true" />}>{builtinCompatibility}</SkillMetadataField>}
         </SkillDetailMetadata>
         {detailHermesState && hermesCardNotice(detailHermesState) && <Alert><InfoIcon aria-hidden="true"/><AlertDescription>{hermesReason(detailHermesState,zh)}</AlertDescription></Alert>}
-        <Suspense fallback={<div className="flex min-w-0 flex-col gap-3" role="status" aria-label={t("读取中…", "Loading…")}><Skeleton className="h-8 w-40 motion-reduce:animate-none" /><Skeleton className="h-32 w-full motion-reduce:animate-none" /></div>}><SkillDocument translationEnabled={preferences.translation?.enabled === true} translationProvider={preferences.translation?.provider ?? "google"} key={detail.path} defaultView={reviewWorkspace?.identity===detail.path?'evaluation':detailDiff?'diff':undefined} additionalViews={!builtinDetail && document && !documentLoading && documentReadState==='ready' ? [{
+        <Suspense fallback={<div className="flex min-w-0 flex-col gap-3" role="status" aria-label={t("读取中…", "Loading…")}><Skeleton className="h-8 w-40 motion-reduce:animate-none" /><Skeleton className="h-32 w-full motion-reduce:animate-none" /></div>}><SkillDocument translationEnabled={translationEnabled} translationProvider="ai" key={detail.path} defaultView={reviewWorkspace?.identity===detail.path?'evaluation':detailDiff?'diff':undefined} additionalViews={!builtinDetail && document && !documentLoading && documentReadState==='ready' ? [{
           id:'evaluation',label:t('评估','Evaluation'),icon:<ClipboardCheckIcon aria-hidden="true"/>,
           content:<InstalledSkillEvaluation onWorkbench={id=>{
             const session=createWorkshopSession();session.screens=[{id,view:'workbench'}];
@@ -1503,7 +1544,7 @@ function App() {
         <div className="flex min-w-0 items-center gap-3">{activeSkillAgent==="codex"&&codexPluginTab&&codexReturnDetail&&<BackButton label={t("返回技能详情","Back to skill")} disabled={busy} onClick={()=>{setDetail(codexReturnDetail);setCodexReturnDetail(null);setCodexPluginTab(false);}}/>}{page === "agents" && currentAgent && <div className="flex size-10 shrink-0 items-center justify-center"><AgentLogo name={currentAgent.id} size={30} /></div>}<div className="min-w-0"><div className="flex min-w-0 items-center gap-2"><h1 className="truncate text-2xl font-medium tracking-tight">{page === "agents" ? currentAgent?.name ?? t("选择智能体", "Select an Agent") : labels[page]}</h1>{activeSkillAgent==="pi" && <PiChangeNotice zh={zh}/>}</div>{page === "agents" && <p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground"><span className="inline-flex min-w-0 items-center gap-1.5">{target.scope === "project" && <ProjectIcon name={scopeProject?.icon ?? "folder"} className="size-4 shrink-0" />}<span className="truncate">{scopeLabel}</span></span>{agentUnconfirmed && currentAgent && <AgentStatusBadge agent={currentAgent} zh={zh} />}{dshNativeDirectory && target.scope === "project" && inventory?.dsh?.projectRoot && inventory.dsh.projectRoot !== target.projectPath && <Hint text={t("DSH 从父级 Git 仓库根目录发现项目技能。", "DSH discovers project skills from the parent Git repository root.")} focusable><span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><InfoIcon className="size-3.5" aria-hidden="true"/>{t("使用父级 Git 根目录", "Using the parent Git root")}</span></Hint>}{confirmedPluginDirectory && <DirectoryLink path={confirmedPluginDirectory.directory} home={home} zh={zh} disabled={busy} onOpen={path=>void openDirectory(path)}/>}{!(activeSkillAgent === "codex" && codexPluginTab) && !(activeSkillAgent === "pi" && piPackageTab) && <SkillDirectoryMenu directories={headerDirectories} home={home} zh={zh} disabled={busy || loading} onOpen={path=>void openDirectory(path)} />}</p>}</div></div>
       </header>}
       {page === "workshop" && <SkillWorkshop zh={zh} home={home} visibleAgentIds={shownAgents.map(agent=>agent.id)} session={workshopSession.current} onInstall={startInstall} />}
-      {page === "discover" && <SkillStore zh={zh} translationEnabled={preferences.translation?.enabled === true} translationProvider={preferences.translation?.provider ?? "google"} initialPageSize={preferences.storePageSize ?? wideInventoryPageSize} onPageSize={storePageSize => save({...preferencesRef.current, storePageSize}, true)} disabled={busy || saving || !inventory} session={marketplaceSession} onInstall={startInstall} />}
+      {page === "discover" && <SkillStore zh={zh} translationEnabled={translationEnabled} translationProvider="ai" initialPageSize={preferences.storePageSize ?? wideInventoryPageSize} onPageSize={storePageSize => save({storePageSize}, true)} disabled={busy || saving || !inventory} session={marketplaceSession} onInstall={startInstall} />}
       {(page === "installed" || page === "agents") && <section className={cn("inventory-content flex flex-col gap-6", !codexPluginTab && !piPackageTab && "inventory-page min-h-0 flex-1")}><Tabs value={builtinView ? "builtins" : activeSkillAgent==="pi"&&piPackageTab?"pi-packages":activeSkillAgent==="codex"&&codexPluginTab?"plugins":"skills"} className={cn("gap-5", !codexPluginTab && !piPackageTab && "min-h-0 flex-1")} onValueChange={value=>{setBuiltinTab(value==="builtins");setPiPackageTab(value==="pi-packages");setCodexPluginTab(value==="plugins");setCodexReturnDetail(null);setSelected([]);setBulkSelectionMode(false);}}>
         {(page==="installed"||page==="agents"&&!!currentAgent)&&!(activeSkillAgent==="pi"&&piPackagePage)&&<TabsList variant="quiet" className="page-tabs inventory-tabs" aria-label={t("管理内容", "Management sections")}><TabsTrigger value="skills"><PackageIcon aria-hidden="true" />{t("技能管理", "Skill management")}<span className="text-xs tabular-nums text-muted-foreground">{allRows.length}</span></TabsTrigger>{page==="installed"&&<TabsTrigger value="builtins"><BookOpenIcon aria-hidden="true"/>{t("内置技能","Built-in skills")}<span className="text-xs tabular-nums text-muted-foreground">{builtin.rows.length || null}</span></TabsTrigger>}{activeSkillAgent==="codex"&&<TabsTrigger value="plugins"><PackageIcon aria-hidden="true"/>{t("插件管理","Plugins")}<span className="text-xs tabular-nums text-muted-foreground">{codex.loading ? <LoaderCircleIcon className="size-3 animate-spin motion-reduce:animate-none" aria-label={t("读取插件数量","Loading plugin count")}/> : codex.snapshot?.catalogRequested && codex.snapshot.pluginsComplete && !codex.snapshot.unavailableReason ? installedCodexPluginCount(codex.snapshot.plugins) : null}</span></TabsTrigger>}{activeSkillAgent==="pi"&&<TabsTrigger value="pi-packages"><PackageIcon aria-hidden="true"/>{t("插件管理","Plugins")}<span className="text-xs tabular-nums text-muted-foreground">{piPackageSummary.loading?<LoaderCircleIcon className="size-3 animate-spin motion-reduce:animate-none" aria-label={t("读取扩展包数量","Loading package count")}/>:piPackageSummary.count}</span></TabsTrigger>}</TabsList>}
         {activeSkillAgent==="codex"&&<TabsContent value="plugins"><CodexManagement checkingUpdates={codex.checkingUpdates} onCheckAll={()=>void codex.checkPlugins()} onUpdate={codex.reviewPluginUpdate} project={target.scope==="project"} onMarkets={()=>setCodexMarkets(true)} onAdd={()=>setCodexAdding(true)} source={codexPluginSource} setSource={setCodexPluginSource} status={codexPluginStatus} setStatus={setCodexPluginStatus} onOpen={plugin=>{setCodexReturnDetail(null);setCodexPluginPage({id:plugin.id});}} checks={codex.checks} zh={zh} snapshot={codex.snapshot} loading={codex.loading||loading} disabled={busy||saving} query={codexPluginQuery} onQuery={setCodexPluginQuery} onRefresh={()=>void codex.load(true)} onAction={codex.plugin} onBatch={codex.pluginBatch} /></TabsContent>}
@@ -1571,14 +1612,14 @@ function App() {
         <header className="page-heading mb-6"><h1 className="text-2xl font-medium tracking-tight">{labels.settings}</h1></header>
         <Tabs activationMode="manual" value={settingsSection} className="gap-6" onValueChange={section => { if (section === "global" || section === "agents" || section === "appearance") guardPi(()=>setSettingsSection(section)); }}><TabsList variant="quiet" className="page-tabs settings-tabs" aria-label={labels.settings}>{[{id:"global",label:t("全局设置", "General"),icon:Settings2Icon},{id:"agents",label:t("智能体", "Agents"),icon:LayoutDashboardIcon},{id:"appearance",label:t("外观主题", "Appearance"),icon:PaletteIcon}].map(({id,label,icon:Icon}) => <TabsTrigger key={id} value={id}><Icon aria-hidden="true" />{label}</TabsTrigger>)}</TabsList><TabsContent value={settingsSection} className="w-full">
 
-        {settingsSection === "global" && <GeneralSettings actions={{
+        {settingsSection === "global" && <GeneralSettings ref={generalEditor} credential={credential} retry={()=>retryCredential(n=>n+1)} saveTranslation={draft=>save({},true,draft)} actions={{
           open:openDirectory,
           busy:setBusy, refresh:()=>void refresh(), edit:setProjectEditor, forget:forgetProject,
           restore:startRestore, install:(scope,name,source)=>startInstall(source,[],[name],scope),
-          dsh:scope=>{setTarget(scope);setSettingsCodex(false);setSettingsPi(false);setSettingsHermes(false);setSettingsDsh(true);setSettingsSection("agents");}
-        }} preferences={preferences} disabled={saving || busy} home={home} onChange={change => save({ ...preferences, ...change },true)} />}
-        {settingsSection === "appearance" && <AppearanceSettings preferences={preferences} disabled={saving || busy} onChange={change => void save({ ...preferences, ...change })} />}
-        {settingsSection === "agents" && <><div hidden={settingsCodex || settingsPi || settingsDsh || settingsHermes}><AgentManagement status={settingsFilters.status} onStatus={setSettingsAgentStatus} agents={catalog} order={preferences.agentOrder} counts={skillCountByAgent} zh={zh} home={home} disabled={saving || busy} loading={loading} query={settingsAgentQuery} onQuery={setSettingsAgentQuery} onRefresh={() => void refresh()} isVisible={isVisible} onVisible={setVisible} onOrder={agentOrder => save({...preferences, agentOrder})} onOpen={id => {if(id === "codex")setSettingsCodex(true);else if(id === "pi")setSettingsPi(true); else if(id === "deepseek-harness"){setSettingsDsh(true);}else if(id === "hermes-agent")setSettingsHermes(true);}} /></div> {settingsCodex && <CodexSettings ref={codexEditor} zh={zh} home={home} disabled={saving || busy} onBack={() => setSettingsCodex(false)} onBusy={setBusy} onSaved={() => void refresh()} />} {settingsPi && <PiManagement ref={piEditor} zh={zh} home={home} projects={preferences.projects} initialTarget={target} disabled={saving || busy} onBack={() => setSettingsPi(false)} onBusy={setBusy} onSaved={() => {piPackageCache.invalidate();void refresh();}} />}{settingsHermes&&<HermesManagement ref={hermesEditor} home={home} projects={preferences.projects} initialTarget={target} zh={zh} disabled={saving||busy} onBusy={setBusy} onSaved={()=>void refresh()} onBack={()=>setSettingsHermes(false)}/>}{settingsDsh && <DshManagement ref={dshEditor} home={home} projects={preferences.projects} initialTarget={target} zh={zh} disabled={busy} onBusy={setBusy} onSaved={()=>void refresh()} contexts={dshContexts}
+          dsh:scope=>guardPi(()=>{setTarget(scope);setSettingsCodex(false);setSettingsPi(false);setSettingsHermes(false);setSettingsDsh(true);setSettingsSection("agents");})
+        }} preferences={preferences} disabled={!preferencesReady || saving || busy} home={home} onChange={change => save(change,true)} />}
+        {settingsSection === "appearance" && <AppearanceSettings preferences={preferences} disabled={saving || busy} onChange={change => void save(change)} />}
+        {settingsSection === "agents" && <><div hidden={settingsCodex || settingsPi || settingsDsh || settingsHermes}><AgentManagement status={settingsFilters.status} onStatus={setSettingsAgentStatus} agents={catalog} order={preferences.agentOrder} counts={skillCountByAgent} zh={zh} home={home} disabled={saving || busy} loading={loading} query={settingsAgentQuery} onQuery={setSettingsAgentQuery} onRefresh={() => void refresh()} isVisible={isVisible} onVisible={setVisible} onOrder={agentOrder => save({agentOrder})} onOpen={id => {if(id === "codex")setSettingsCodex(true);else if(id === "pi")setSettingsPi(true); else if(id === "deepseek-harness"){setSettingsDsh(true);}else if(id === "hermes-agent")setSettingsHermes(true);}} /></div> {settingsCodex && <CodexSettings ref={codexEditor} zh={zh} home={home} disabled={saving || busy} onBack={() => setSettingsCodex(false)} onBusy={setBusy} onSaved={() => void refresh()} />} {settingsPi && <PiManagement ref={piEditor} zh={zh} home={home} projects={preferences.projects} initialTarget={target} disabled={saving || busy} onBack={() => setSettingsPi(false)} onBusy={setBusy} onSaved={() => {piPackageCache.invalidate();void refresh();}} />}{settingsHermes&&<HermesManagement ref={hermesEditor} home={home} projects={preferences.projects} initialTarget={target} zh={zh} disabled={saving||busy} onBusy={setBusy} onSaved={()=>void refresh()} onBack={()=>setSettingsHermes(false)}/>}{settingsDsh && <DshManagement ref={dshEditor} home={home} projects={preferences.projects} initialTarget={target} zh={zh} disabled={busy} onBusy={setBusy} onSaved={()=>void refresh()} contexts={dshContexts}
           policyInventory={inventory?.dsh?.policy} onContext={(_scope,key,path)=>setDshContext(target,key,'settings',path)} onBack={() => setSettingsDsh(false)} />}</>}
       </TabsContent></Tabs></section>}
       </>}
@@ -1656,7 +1697,7 @@ function App() {
           catch(reason) { setWizardError(String(reason),t("无法打开目录选择窗口，请手动输入路径。","Could not open the folder picker. Enter the path directly.")); } }}
         includeInternal={wizard.includeInternal} onIncludeInternal={includeInternal=>{inspectionRequest.current++;setWizardError("");setWizard({...wizard,includeInternal,inspection:null,skills:[],installName:undefined});}}/>}
       {wizard.step === 1 && <InstallSelectionStep skills={wizard.inspection?.skills ?? []} selected={wizard.skills} onSelect={skills=>setWizard(current=>current?{...current,skills,installName:undefined}:null)}
-        disabled={busy} zh={zh} fill={wizardWorkspace} translationEnabled={preferences.translation?.enabled === true} translationProvider={preferences.translation?.provider ?? "google"} skillFilter={wizard.inspection?.skillFilter} warnings={wizard.inspection?.warnings.map(displayPath)}/>}
+        disabled={busy} zh={zh} fill={wizardWorkspace} translationEnabled={translationEnabled} translationProvider="ai" skillFilter={wizard.inspection?.skillFilter} warnings={wizard.inspection?.warnings.map(displayPath)}/>}
       {wizard.step === 2 && (!wizard.syncSkill || wizard.syncReview) && <FieldGroup className="min-h-0 flex-1 gap-4">{wizard.syncSkill && wizard.syncReview && !syncReady && <Alert><InfoIcon aria-hidden="true" /><AlertTitle>{wizard.syncReview.state === "different" ? t("本地技能与来源内容不一致", "Source and local content differ") : wizard.syncReview.state === "unknown" ? t("无法读取同步内容", "Content could not be verified") : t("共享目录存在冲突", "Shared folder conflict")}</AlertTitle><AlertDescription>{t("请重新检查技能和目标目录。", "Click Check again to read the current skill and target folders.")}</AlertDescription></Alert>}<div className="grid shrink-0 gap-4 sm:grid-cols-2"><Field className="gap-2"><FieldLabel className="flex h-5 items-center text-xs text-muted-foreground">{t("安装范围", "Installation scope")}</FieldLabel><Choice label={t("安装范围", "Installation scope")} className="w-full" disabled={busy} value={wizard.target.projectPath ?? "global"} options={scopeOptions} onChange={(value) => void changeWizardTarget(chooseScope(value))} /></Field><InstallModeField compact zh={zh} disabled={busy} mode={wizard.copy ? "copy" : "symlink"} copyOnly={wizardCopyOnly} copyReason={t("Eve 仅支持文件复制。", "Eve uses independent folders and file copies.")} onChange={mode => setWizard({ ...wizard, copy: mode === "copy" })} /></div>{syncReady && <AgentPicker defaultStatus="confirmed" unavailable={syncUnavailable} fill home={home} agents={orderAgents(wizard.catalog, preferences.agentOrder).filter(agent => !(agent.id === "eve" && wizard.inspection?.skills.some(s => !!s.downloadUrl)))} selected={wizard.agents} disabled={busy || !syncReady} zh={zh} onChange={agents => setWizard({...wizard,agents: agents.filter(id => !syncUnavailable?.[id])})} />}{wizard.agents.includes("eve") && <div className="flex flex-col gap-2 rounded-md border p-3 text-sm"><p className="font-medium">{t("Eve 安装位置", "Eve destinations")}</p>{["root", ...(wizard.catalog.find((a) => a.id === "eve")?.subagents ?? [])].map((slot) => <label className="flex items-center gap-2" key={slot}><Checkbox disabled={busy} checked={wizard.eveSubagents.includes(slot)} onCheckedChange={() => setWizard({ ...wizard, eveSubagents: toggle(wizard.eveSubagents, slot) })} />{slot === "root" ? t("根智能体", "Root Agent") : slot}</label>)}<p className="text-xs text-muted-foreground">{t("转换为 Eve 技能格式后安装到所选位置。", "Eve converts skill documents and installs only to the selected destinations.")}</p></div>}{wizard.inspection?.provider && <p className="text-xs text-muted-foreground">{t("Eve 不支持通过下载链接安装。", "Eve does not support download sources.")}</p>}</FieldGroup>}
       {wizard.step === 3 && <InstallReview sync={!!wizard.syncOrigin} readers={wizard.catalog.filter(agent => agent.sharedDirectory && agent.installationStatus === "confirmed")} name={installName} onNameChange={value => setWizard({ ...wizard, installName: { value } })} busy={busy} source={wizard.source} target={wizard.target} skills={(wizard.inspection?.skills ?? []).filter(skill => wizard.skills.includes(skill.name))} agents={orderAgents(wizard.catalog, preferences.agentOrder).filter(agent => wizard.agents.includes(agent.id))} mode={wizard.copy || wizardCopyOnly ? "copy" : "symlink"} eveSubagents={wizard.eveSubagents} overwrites={Object.entries(wizard.syncReview?.blockedAgents ?? {}).filter(([,state])=>state!=="matching").map(([id])=>id)} home={home} zh={zh} />}
       {wizard.step === 4 && resultView(false)}

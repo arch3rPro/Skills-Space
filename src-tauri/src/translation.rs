@@ -4,16 +4,14 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
     time::Duration,
 };
 use tauri::{AppHandle, Manager};
 
 const CREDENTIALS_FILE: &str = "translation-credentials.json";
-static CREDENTIAL_CACHE: OnceLock<Mutex<Option<BTreeMap<String, String>>>> = OnceLock::new();
-
+mod storage;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranslationPreferences {
@@ -31,7 +29,7 @@ pub struct TranslationPreferences {
     pub microsoft_region: String,
 }
 fn default_provider() -> String {
-    "google".into()
+    "ai".into()
 }
 fn default_target_language() -> String {
     "zh-CN".into()
@@ -54,6 +52,7 @@ impl Default for TranslationPreferences {
 pub struct TranslationRequest {
     pub content: String,
     pub provider: String,
+    #[serde(default)]
     pub target_language: String,
     pub segments: Vec<Segment>,
 }
@@ -78,84 +77,45 @@ fn credentials_path(app: &AppHandle) -> Result<PathBuf, String> {
         .join(CREDENTIALS_FILE))
 }
 
-fn read_credentials_file(path: &Path) -> Result<BTreeMap<String, String>, String> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map_err(|e| format!("Translation credentials file is invalid: {e}")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(error) => Err(error.to_string()),
+fn language(target: &str) -> Result<&'static str, String> {
+    match target {
+        "zh-CN" => Ok("Simplified Chinese"),
+        "zh-TW" => Ok("Traditional Chinese"),
+        "en" => Ok("English"),
+        _ => Err("Unsupported target language.".into()),
     }
 }
-
-fn write_credentials_file(
-    path: &Path,
-    credentials: &BTreeMap<String, String>,
-) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| "Translation credentials path is invalid.".to_owned())?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let temporary = path.with_extension("tmp");
-    let bytes = serde_json::to_vec_pretty(credentials).map_err(|e| e.to_string())?;
-    let mut options = fs::OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(unix)]
+fn normalize(config: &mut TranslationPreferences) -> Result<(), String> {
+    config.ai_model = config.ai_model.trim().to_owned();
+    config.ai_base_url = config.ai_base_url.trim().trim_end_matches('/').to_owned();
+    language(&config.target_language)?;
+    if config.provider != "ai" || config.ai_model.is_empty() {
+        return Err("Configure the AI translation URL and model first.".into());
+    }
+    let url = reqwest::Url::parse(&config.ai_base_url).map_err(|_| "Invalid service URL.")?;
+    if !url.has_host()
+        || !(url.scheme() == "https"
+            || url.scheme() == "http"
+                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path().ends_with("/chat/completions")
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        return Err("Invalid service URL.".into());
     }
-    let mut file = options.open(&temporary).map_err(|e| e.to_string())?;
-    file.write_all(&bytes).map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    drop(file);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
-    }
-    fs::rename(temporary, path).map_err(|e| e.to_string())
-}
-
-fn credentials(app: &AppHandle) -> Result<BTreeMap<String, String>, String> {
-    let cache = CREDENTIAL_CACHE.get_or_init(|| Mutex::new(None));
-    {
-        let cached = cache
-            .lock()
-            .map_err(|_| "Translation credentials cache is unavailable.")?;
-        if let Some(credentials) = cached.as_ref() {
-            return Ok(credentials.clone());
-        }
-    }
-    let loaded = read_credentials_file(&credentials_path(app)?)?;
-    let mut cached = cache
-        .lock()
-        .map_err(|_| "Translation credentials cache is unavailable.")?;
-    if cached.is_none() {
-        *cached = Some(loaded.clone());
-    }
-    Ok(cached.as_ref().cloned().unwrap_or(loaded))
-}
-
-fn credential(app: &AppHandle, provider: &str) -> Result<String, String> {
-    let credentials = credentials(app)?;
-    credentials
-        .get(provider)
-        .filter(|value| !value.trim().is_empty())
-        .cloned()
-        .ok_or_else(|| {
-            "Translation credential is unavailable: no saved translation credential was found."
-                .to_owned()
-        })
+    Ok(())
 }
 fn client() -> Result<Client, String> {
     Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(45))
         .build()
         .map_err(|e| e.to_string())
 }
 fn validate(request: &TranslationRequest) -> Result<(), String> {
-    if request.target_language != "zh-CN"
+    if language(&request.target_language).is_err()
         || !matches!(request.provider.as_str(), "google" | "microsoft" | "ai")
     {
         return Err("Unsupported translation configuration.".into());
@@ -174,28 +134,41 @@ fn validate(request: &TranslationRequest) -> Result<(), String> {
 fn response_error(response: reqwest::blocking::Response) -> String {
     format!("Translation service returned {}.", response.status())
 }
+fn placeholders(text: &str) -> Vec<&str> {
+    let mut ids: Vec<_> = text
+        .split("__SKILLS_SPACE_KEEP_")
+        .skip(1)
+        .filter_map(|part| part.split_once("__").map(|(id, _)| id))
+        .collect();
+    ids.sort_unstable();
+    ids
+}
 fn validate_result(source: &[Segment], translated: &[Segment]) -> Result<(), String> {
     if source.len() != translated.len()
-        || source
-            .iter()
-            .zip(translated)
-            .any(|(a, b)| a.id != b.id || b.text.len() > 24_000)
+        || source.iter().zip(translated).any(|(a, b)| {
+            a.id != b.id
+                || b.text.len() > 24_000
+                || placeholders(&a.text) != placeholders(&b.text)
+                || (!a.text.trim().is_empty() && b.text.trim().is_empty())
+        })
     {
         return Err("Translation service returned an invalid segment response.".into());
     }
     Ok(())
 }
-fn cache_path(app: &AppHandle, request: &TranslationRequest) -> Option<std::path::PathBuf> {
+fn cache_path(
+    app: &AppHandle,
+    config: &TranslationPreferences,
+    request: &TranslationRequest,
+) -> Option<std::path::PathBuf> {
     let directory = app.path().app_cache_dir().ok()?.join("translations");
     let mut hash = Sha256::new();
     hash.update(request.content.as_bytes());
     hash.update(request.provider.as_bytes());
     hash.update(request.target_language.as_bytes());
-    if let Ok(prefs) = crate::preferences::read(app) {
-        hash.update(prefs.translation.ai_base_url.as_bytes());
-        hash.update(prefs.translation.ai_model.as_bytes());
-        hash.update(prefs.translation.microsoft_region.as_bytes());
-    }
+    hash.update(
+        serde_json::to_vec(&(&config.ai_base_url, &config.ai_model, &request.segments)).ok()?,
+    );
     let name = hash
         .finalize()
         .iter()
@@ -310,7 +283,11 @@ fn microsoft(
         })
         .collect())
 }
-fn ai(app: &AppHandle, request: &TranslationRequest, key: &str) -> Result<Vec<Segment>, String> {
+fn ai(
+    config: &TranslationPreferences,
+    request: &TranslationRequest,
+    key: &str,
+) -> Result<Vec<Segment>, String> {
     #[derive(Serialize)]
     struct Message<'a> {
         role: &'a str,
@@ -334,24 +311,22 @@ fn ai(app: &AppHandle, request: &TranslationRequest, key: &str) -> Result<Vec<Se
     struct MessageReply {
         content: String,
     }
-    let prefs = crate::preferences::read(app)?;
-    if prefs.translation.ai_base_url.trim().is_empty()
-        || prefs.translation.ai_model.trim().is_empty()
-    {
-        return Err("Configure the AI translation URL and model first.".into());
-    }
-    let endpoint = format!(
-        "{}/chat/completions",
-        prefs.translation.ai_base_url.trim_end_matches('/')
-    );
+    let target = language(&request.target_language)?;
+    let endpoint = format!("{}/chat/completions", config.ai_base_url);
     let prompt = serde_json::to_string(&request.segments).map_err(|e| e.to_string())?;
-    let body = Body { model: &prefs.translation.ai_model, temperature: 0.1, messages: vec![Message { role: "system", content: "Translate each segment to Simplified Chinese. Return only a JSON array with the same id and translated text. Preserve code, paths, URLs and placeholders.".into() }, Message { role: "user", content: prompt }] };
+    let body = Body { model: &config.ai_model, temperature: 0.1, messages: vec![Message { role: "system", content: format!("Translate each segment to {target}. Return only a JSON array with the same id and translated text. Preserve code, paths, URLs and placeholders.") }, Message { role: "user", content: prompt }] };
     let response = client()?
         .post(endpoint)
         .bearer_auth(key)
         .json(&body)
         .send()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            if e.is_timeout() {
+                "Translation timeout."
+            } else {
+                "Service unreachable."
+            }
+        })?;
     if !response.status().is_success() {
         return Err(response_error(response));
     }
@@ -379,56 +354,83 @@ fn ai(app: &AppHandle, request: &TranslationRequest, key: &str) -> Result<Vec<Se
 }
 
 #[tauri::command]
-pub fn translation_save_credential(
+pub async fn translation_save(
     app: AppHandle,
-    provider: String,
-    value: String,
-) -> Result<(), String> {
-    if !matches!(provider.as_str(), "google" | "microsoft" | "ai") || value.len() > 1000 {
-        return Err("Invalid translation credential.".into());
-    }
-    let path = credentials_path(&app)?;
-    let mut credentials = credentials(&app)?;
-    credentials.insert(provider, value);
-    write_credentials_file(&path, &credentials)?;
-    let cache = CREDENTIAL_CACHE.get_or_init(|| Mutex::new(None));
-    *cache
-        .lock()
-        .map_err(|_| "Translation credentials cache is unavailable.")? = Some(credentials);
-    Ok(())
+    config: TranslationPreferences,
+    key: Option<String>,
+    clear: bool,
+) -> Result<crate::preferences::Preferences, String> {
+    tauri::async_runtime::spawn_blocking(move || storage::save(app, config, key, clear))
+        .await
+        .map_err(|e| e.to_string())?
 }
-
 #[tauri::command]
-pub fn translation_has_credential(app: AppHandle, provider: String) -> Result<bool, String> {
-    if !matches!(provider.as_str(), "google" | "microsoft" | "ai") {
-        return Err("Invalid translation provider.".into());
-    }
-    let credentials = credentials(&app)?;
-    Ok(credentials
-        .get(&provider)
-        .is_some_and(|value| !value.trim().is_empty()))
+pub async fn translation_has_credential(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || storage::has(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn translation_test(
+    app: AppHandle,
+    config: TranslationPreferences,
+    key: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (config, key) = storage::resolve(&app, Some(config), key)?;
+        let text = if config.target_language == "en" {
+            "早上好"
+        } else {
+            "Good morning"
+        };
+        let request = TranslationRequest {
+            content: text.into(),
+            provider: "ai".into(),
+            target_language: config.target_language.clone(),
+            segments: vec![Segment {
+                id: "test".into(),
+                text: text.into(),
+            }],
+        };
+        let output = ai(&config, &request, &key)?;
+        validate_result(&request.segments, &output)?;
+        if output[0].text.trim() == text {
+            return Err("Invalid AI translation response.".into());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn translate_skill_segments(
     app: AppHandle,
-    request: TranslationRequest,
+    mut request: TranslationRequest,
 ) -> Result<TranslationResponse, String> {
-    validate(&request)?;
     let provider = request.provider.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(path) = cache_path(&app, &request) {
+        if provider != "ai" {
+            return Err("Translation provider disabled.".into());
+        }
+        let (config, key) = storage::resolve(&app, None, None)?;
+        request.target_language = config.target_language.clone();
+        validate(&request)?;
+        let cache = cache_path(&app, &config, &request);
+        if let Some(path) = &cache {
             if let Ok(bytes) = fs::read(&path) {
                 if let Ok(segments) = serde_json::from_slice::<Vec<Segment>>(&bytes) {
-                    return Ok(TranslationResponse {
-                        segments,
-                        provider,
-                        cached: true,
-                    });
+                    if validate_result(&request.segments, &segments).is_ok() {
+                        return Ok(TranslationResponse {
+                            segments,
+                            provider,
+                            cached: true,
+                        });
+                    }
                 }
             }
         }
-        let key = credential(&app, &provider)?;
+
         let mut segments = Vec::with_capacity(request.segments.len());
         for chunk in request.segments.chunks(50) {
             let batch = TranslationRequest {
@@ -438,13 +440,13 @@ pub async fn translate_skill_segments(
             let translated = match provider.as_str() {
                 "google" => google(&batch, &key)?,
                 "microsoft" => microsoft(&app, &batch, &key)?,
-                "ai" => ai(&app, &batch, &key)?,
+                "ai" => ai(&config, &batch, &key)?,
                 _ => unreachable!(),
             };
             validate_result(&batch.segments, &translated)?;
             segments.extend(translated);
         }
-        if let Some(path) = cache_path(&app, &request) {
+        if let Some(path) = cache {
             if let Some(parent) = path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
@@ -468,44 +470,92 @@ pub async fn translate_skill_segments(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn temporary_credentials_path() -> PathBuf {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        std::env::temp_dir()
-            .join(format!("skills-space-translation-{suffix}"))
-            .join(CREDENTIALS_FILE)
-    }
-
     #[test]
-    fn credentials_file_round_trip() {
-        let path = temporary_credentials_path();
-        let credentials = BTreeMap::from([
-            ("google".to_owned(), "google-key".to_owned()),
-            ("microsoft".to_owned(), "microsoft-key".to_owned()),
-        ]);
-
-        write_credentials_file(&path, &credentials).unwrap();
-        assert_eq!(read_credentials_file(&path).unwrap(), credentials);
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
+    fn rejects_missing_or_repeated_placeholders() {
+        let segment = |text: &str| Segment {
+            id: "1".into(),
+            text: text.into(),
+        };
+        let original = [segment("see __SKILLS_SPACE_KEEP_0__")];
+        assert!(validate_result(&original, &[segment("查看")]).is_err());
+        assert!(validate_result(
+            &original,
+            &[segment("__SKILLS_SPACE_KEEP_0__ __SKILLS_SPACE_KEEP_0__")]
+        )
+        .is_err());
+        assert!(validate_result(&original, &[segment("查看 __SKILLS_SPACE_KEEP_0__")]).is_ok());
+    }
+    #[test]
+    fn base_url_and_languages() {
+        let mut config = TranslationPreferences {
+            ai_model: "model".into(),
+            ..Default::default()
+        };
+        for url in [
+            "http://example.org",
+            "https://example.org/chat/completions/",
+            "https://example.org?q=test",
+            "file:///tmp",
+        ] {
+            config.ai_base_url = url.into();
+            assert!(normalize(&mut config).is_err());
         }
-
-        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        for target in ["zh-CN", "zh-TW", "en"] {
+            config.target_language = target.into();
+            config.ai_base_url = "http://localhost:8000/v1/".into();
+            normalize(&mut config).unwrap();
+            assert_eq!(config.ai_base_url, "http://localhost:8000/v1");
+        }
     }
-
     #[test]
-    fn missing_credentials_file_is_empty() {
-        let path = temporary_credentials_path();
-        assert!(read_credentials_file(&path).unwrap().is_empty());
+    fn local_service_receives_the_selected_language_and_returns_segments() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let task = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut data = Vec::new();
+            while !data.ends_with(b"}") {
+                let mut buf = [0; 2048];
+                let n = socket.read(&mut buf).unwrap();
+                assert!(n > 0);
+                data.extend_from_slice(&buf[..n]);
+            }
+            let text = String::from_utf8(data).unwrap();
+            assert!(
+                text.starts_with("POST /v1/chat/completions ")
+                    && text.contains("Traditional Chinese")
+            );
+            let reply=serde_json::json!({"choices":[{"message":{"content":r#"[{"id":"test","text":"早安"}]"#}}]}).to_string();
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                reply.len(),
+                reply
+            )
+            .unwrap();
+        });
+        let config = TranslationPreferences {
+            ai_base_url: base,
+            ai_model: "model".into(),
+            target_language: "zh-TW".into(),
+            ..Default::default()
+        };
+        let request = TranslationRequest {
+            target_language: "zh-TW".into(),
+            provider: "ai".into(),
+            content: "Morning".into(),
+            segments: vec![Segment {
+                id: "test".into(),
+                text: "Morning".into(),
+            }],
+        };
+        let result = ai(&config, &request, "fixture").unwrap();
+        validate_result(&request.segments, &result).unwrap();
+        assert_eq!(result[0].text, "早安");
+        task.join().unwrap();
     }
 }

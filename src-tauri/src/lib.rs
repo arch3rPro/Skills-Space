@@ -121,7 +121,8 @@ pub fn run() {
             preferences::upstream_window_appearance,
             window_controls::upstream_window_controls,
             preferences::upstream_save_preferences,
-            translation::translation_save_credential,
+            translation::translation_save,
+            translation::translation_test,
             translation::translation_has_credential,
             translation::translate_skill_segments,
         ])

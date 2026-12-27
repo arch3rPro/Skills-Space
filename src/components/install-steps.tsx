@@ -74,11 +74,11 @@ export function InstallSelectionStep({ skills, selected, onSelect, disabled, zh,
       onInvert={() => onSelect(skills.filter(skill => !selected.includes(skill.name)).map(skill => skill.name))}>
       {translationEnabled && <Button type="button" size="sm" variant="outline" disabled={disabled || translationLoading} onClick={() => void toggleDescriptions()}>
         {translationLoading ? <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <LanguagesIcon aria-hidden="true" />}
-        {translationLoading ? (zh ? "翻译中…" : "Translating…") : translatedDescriptions ? (zh ? "显示原文" : "Show original") : (zh ? "中文翻译" : "Translate to Chinese")}
+        {translationLoading ? (zh ? "翻译中…" : "Translating…") : translatedDescriptions ? (zh ? "显示原文" : "Show original") : (zh ? "翻译" : "Translate")}
       </Button>}
     </BulkSelectionBar>
     <div className={cn("grid auto-rows-max content-start gap-3 overflow-y-auto overscroll-contain p-1 sm:grid-cols-2", fill ? "min-h-0 flex-1" : "max-h-[50vh]")}>
-      {skills.map(skill => <InstallSkillOption key={skill.name} skill={skill} description={translatedDescriptions?.get(skill.name)} checked={selected.includes(skill.name)} disabled={disabled} zh={zh}
+      {skills.map(skill => <InstallSkillOption key={skill.name} skill={skill} description={translationEnabled?translatedDescriptions?.get(skill.name):undefined} checked={selected.includes(skill.name)} disabled={disabled} zh={zh}
         onChange={checked => onSelect(checked ? [...selected.filter(name => name !== skill.name), skill.name] : selected.filter(name => name !== skill.name))}/>)}
     </div>
   </div>;

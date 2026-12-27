@@ -60,7 +60,7 @@ export function SkillDocument({ content, html, overviewHtml, installation, prefe
     } finally { setDiffLoading(false); }
   }
   const t = (cn: string, en: string) => zh ? cn : en;
-  useEffect(() => { setTranslation(null); setTranslationVisible(false); }, [content, translationProvider]);
+  useEffect(() => { setTranslation(null); setTranslationVisible(false); }, [content, translationProvider, translationEnabled]);
   async function toggleTranslation() {
     if (translationLoading) return;
     if (translationVisible) {
@@ -89,11 +89,11 @@ export function SkillDocument({ content, html, overviewHtml, installation, prefe
       </ToggleGroup>
       {translationEnabled && content && effectiveMode === "preview" && <div className="ml-auto shrink-0">
         <Button type="button" size="sm" variant={translationVisible ? "secondary" : "outline"} disabled={translationLoading} aria-pressed={translationVisible} onClick={() => void toggleTranslation()}>
-          <LanguagesIcon aria-hidden="true" />{translationLoading ? <><LoaderCircleIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" />{t("翻译中…", "Translating…")}</> : translationVisible ? t("显示原文", "Show original") : t("中文翻译", "Translate to Chinese")}
+          <LanguagesIcon aria-hidden="true" />{translationLoading ? <><LoaderCircleIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" />{t("翻译中…", "Translating…")}</> : translationVisible ? t("显示原文", "Show original") : t("翻译", "Translate")}
         </Button>
       </div>}
     </div>
-    {translationVisible && translation ? <SkillMarkdown content={translation.markdown} zh={zh} onOpenExternal={onOpenExternal} /> : additionalView ? additionalView.content : effectiveMode === "installation" ? <div className="flex min-w-0 flex-col gap-4">
+    {translationEnabled && translationVisible && translation ? <SkillMarkdown content={translation.markdown} zh={zh} onOpenExternal={onOpenExternal} /> : additionalView ? additionalView.content : effectiveMode === "installation" ? <div className="flex min-w-0 flex-col gap-4">
       {installation?.command && <section className="min-w-0"><h3 className="mb-2 text-sm font-medium">{t("命令", "Command")}</h3><SkillCodeBlock code={installation.command} language="shell" zh={zh} /></section>}
       {installation?.prompt && <section className="min-w-0"><h3 className="mb-2 text-sm font-medium">{t("提示词", "Prompt")}</h3><SkillCodeBlock code={installation.prompt} zh={zh} wrap /></section>}
     </div> : effectiveMode === "overview" && overviewHtml ? <SkillHtml html={overviewHtml} zh={zh} onOpenExternal={onOpenExternal} /> : mode === "diff" && !loading && !!content ? <SkillDiffView data={difference} loading={diffLoading} zh={zh} onRestore={onRestore&&difference?async file=>{setDiffError("");try{setDifference(await onRestore(difference,file));}catch(reason){setDifference(null);setDiffError(file+": "+(zh?/^File restored/.test(String(reason))?"文件已恢复，其他文件有变化。点击“差异”重新读取。":/changed|Reopen|Review|version/.test(String(reason))?"文件或版本已变化，点击“差异”重新读取。":/linked|read-only|path/.test(String(reason))?"无法写入此文件，未恢复。":"恢复未完成，点击“差异”重新读取。":String(reason)));throw reason;}}:undefined}/> : loading ? <div className="flex min-w-0 flex-col gap-3" role="status" aria-label={t("读取中…", "Loading…")}><Skeleton className="h-5 w-2/3 motion-reduce:animate-none" /><Skeleton className="h-32 w-full motion-reduce:animate-none" /></div> : contentError ? contentError : !content ? html ? <SkillHtml html={html} zh={zh} onOpenExternal={onOpenExternal} /> : null : effectiveMode === "source"
