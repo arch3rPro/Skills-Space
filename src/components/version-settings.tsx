@@ -22,6 +22,13 @@ type VersionEntry = {current:string;latest:string|null;state:"unchecked"|"curren
 type Versions = {app:VersionEntry;cli:VersionEntry};
 type Release = {version:string;title:string;url:string;updatedAt:string;html:string};
 type ReleaseNotes = {latest:string|null;releases:Release[]};
+const checkTimeKey="settings.lastVersionCheck";
+function lastCheckTime(){
+  try {
+    const value=Number(window.localStorage.getItem(checkTimeKey));
+    return value>0&&value<=Date.now()?value:0;
+  } catch {return 0}
+}
 const repository = "https://github.com/arch3rPro/Skills-Space";
 
 export function VersionSettings({zh,disabled,onBusy}:{onBusy:(value:boolean)=>void;zh:boolean;disabled:boolean}) {
@@ -32,6 +39,8 @@ export function VersionSettings({zh,disabled,onBusy}:{onBusy:(value:boolean)=>vo
   const [versions,setVersions]=useState<Versions|null>(null);
   const [loading,setLoading]=useState(true);
   const [readFailed,setReadFailed]=useState(false);
+  const [lastCheck,setLastCheck]=useState(lastCheckTime);
+  const [checkFailed,setCheckFailed]=useState(false);
   const [checking,setChecking]=useState(false);
   const [showHelp,setShowHelp]=useState(false);
   const [showNotes,setShowNotes]=useState(false);
@@ -57,7 +66,12 @@ export function VersionSettings({zh,disabled,onBusy}:{onBusy:(value:boolean)=>vo
     if(checking||disabled)return;
     setChecking(true);
     try {
-      const value=await invoke<Versions>("application_check_versions");setVersions(value);setReadFailed(false);
+      const value=await invoke<Versions>("application_check_versions");setVersions(old=>value.app.state==="failed"&&old?old:value);setReadFailed(false);
+      setCheckFailed(value.app.state==="failed");
+      if(value.app.state!=="failed"){
+        const now=Date.now();setLastCheck(now);
+        try{window.localStorage.setItem(checkTimeKey,String(now))}catch{/* The check still succeeded when storage is unavailable. */}
+      }
       if(value.app.state!=="failed" && (value.app.latest!==notesLatest.current || value.app.state==="unreleased"&&notesPending.current!==null)) {
         notesLatest.current=value.app.latest;notesRequest.current++;notesPending.current=null;
         setNotes(null);setNotesLoading(false);
@@ -70,7 +84,7 @@ export function VersionSettings({zh,disabled,onBusy}:{onBusy:(value:boolean)=>vo
       }else{
         notifySuccess(value.app.state==="available"?(current?`发现新版本 v${value.app.latest}。`:`Version v${value.app.latest} is available.`):value.app.state==="unreleased"?(current?"暂无正式发布版本。":"No stable release has been published."):(current?"Skills Space 已是最新版。":"Skills Space is up to date."));
       }
-    } catch(reason) {const current=language.current;notifyError(String(reason),current,undefined,current?"版本检查失败，请重试。":"Version check failed. Try again.");}
+    } catch(reason) {setCheckFailed(true);const current=language.current;notifyError(String(reason),current,undefined,current?"版本检查失败，请重试。":"Version check failed. Try again.");}
     finally {setChecking(false);}
   }
   async function loadNotes() {
@@ -92,7 +106,7 @@ export function VersionSettings({zh,disabled,onBusy}:{onBusy:(value:boolean)=>vo
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 font-medium"><span>Skills Space</span>{loading?<VersionValue value={null} state="loading" zh={zh}/>:<span>{app&&`v${app.current}`}</span>}</div>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span>{t("集中管理智能体的技能","Manage skills across AI Agents")}</span>
+              {lastCheck>0&&<span>{t("上次检查","Last checked")} {new Date(lastCheck).toLocaleString(zh?"zh-CN":"en",{dateStyle:"short",timeStyle:"short"})}</span>}
               {cli&&<span>skills CLI v{cli.current}</span>}
             </div>
           </div>
@@ -100,10 +114,13 @@ export function VersionSettings({zh,disabled,onBusy}:{onBusy:(value:boolean)=>vo
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" disabled={disabled||loading||checking} aria-busy={checking} onClick={()=>void check()}><RefreshCwIcon data-icon="inline-start" aria-hidden="true" className={checking?"animate-spin motion-reduce:animate-none":undefined}/>{t("检查更新","Check updates")}</Button>
           {app?.state==="available"&&app.url&&app.latest&&<ApplicationUpdate key={app.latest} version={app.latest} disabled={disabled||checking} zh={zh} canUpdate={canUpdate} onBusy={onBusy} manual={()=>void openExternal(app.url!)} openExternal={openExternal} notes={notesLoading?undefined:notes?.releases.find(r=>r.version===app.latest)?.html??null} loadNotes={()=>{if(!notes)void loadNotes();}}/>}
-          <Button variant="outline" size="sm" disabled={disabled} onClick={()=>setShowHelp(true)}><BookOpenIcon data-icon="inline-start" aria-hidden="true"/>{t("帮助","Help")}</Button>
-          <Button variant="outline" size="sm" disabled={disabled} onClick={()=>void openExternal(`${repository}/issues/new`)}><BugIcon data-icon="inline-start" aria-hidden="true"/>{t("报告问题","Report issue")}</Button>
-          <Button variant="outline" size="sm" disabled={disabled} onClick={openNotes}><ScrollTextIcon data-icon="inline-start" aria-hidden="true"/>{t("版本说明","Release notes")}</Button>
-          <Button variant="outline" size="sm" disabled={disabled} onClick={()=>void openExternal(repository)}><GithubIcon data-icon="inline-start" aria-hidden="true"/>GitHub</Button>
+        </div>
+        {checkFailed&&<p role="status" className="w-full text-sm text-destructive">{t("本次检查失败，请稍后重试。","Check failed. Try again later.")}</p>}
+        <div className="flex w-full flex-wrap gap-1 border-t pt-3">
+          <Button variant="ghost" size="sm" disabled={disabled} onClick={()=>setShowHelp(true)}><BookOpenIcon data-icon="inline-start" aria-hidden="true"/>{t("使用帮助","Help")}</Button>
+          <Button variant="ghost" size="sm" disabled={disabled} onClick={openNotes}><ScrollTextIcon data-icon="inline-start" aria-hidden="true"/>{t("版本说明","Release notes")}</Button>
+          <Button variant="ghost" size="sm" disabled={disabled} onClick={()=>void openExternal(`${repository}/issues/new`)}><BugIcon data-icon="inline-start" aria-hidden="true"/>{t("报告问题","Report issue")}</Button>
+          <Button variant="ghost" size="sm" disabled={disabled} onClick={()=>void openExternal(repository)}><GithubIcon data-icon="inline-start" aria-hidden="true"/>GitHub</Button>
         </div>
         {readFailed&&<p className="w-full text-sm text-destructive" role="status">{t("版本读取失败，请点击检查更新重试。","Could not read versions. Check for updates to retry.")}</p>}
       </CardContent>
