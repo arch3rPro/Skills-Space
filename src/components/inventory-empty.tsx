@@ -19,8 +19,8 @@ export function InventoryEmpty({ kind, zh, disabled, home, configurationDirector
   const t = (cn: string, en: string) => zh ? cn : en;
   const content = {
     failed: { icon: CircleAlertIcon, title: t("无法加载技能", "Could not load skills"), description: null, action: t("重试", "Try again"), run: onRetry },
-    configurationOnly: { icon: BotIcon, title: t("仅发现配置", "Configuration found"), description: t("尚未确认是否安装了该智能体。", "Installation could not be confirmed."), action: t("重新检测", "Detect again"), run: onRetry },
-    uninstalled: { icon: BotIcon, title: t("未检测到该智能体", "Agent not detected"), description: t("安装完成后，点击「重新检测」。", "Detect again after installation."), action: t("重新检测", "Detect again"), run: onRetry },
+    configurationOnly: { icon: BotIcon, title: t("发现配置", "Configuration found"), description: t("尚未确认是否安装了该智能体。", "Installation could not be confirmed."), action: t("重新检测", "Detect again"), run: onRetry },
+    uninstalled: { icon: BotIcon, title: t("该智能体未安装", "Agent not installed"), description: t("安装完成后，点击「重新检测」。", "Detect again after installation."), action: t("重新检测", "Detect again"), run: onRetry },
     filtered: { icon: SearchIcon, title: t("未找到匹配的技能", "No matching skills"), description: t("试试其他关键词，或清除筛选。", "Try another keyword or clear the filters."), action: t("清除筛选", "Clear filters"), run: onClear },
     empty: { icon: PackagePlusIcon, title: t("暂无技能", "No skills yet"), description: null, action: t("安装技能", "Add skill"), run: onAdd },
     native: { icon: FolderOpenIcon, title: t("暂无原生技能", "No native skills yet"), description: t("这里显示智能体自带的技能和从其他目录加载的技能。", "Skills bundled with or additionally loaded by the Agent appear here."), action: null, run: undefined },

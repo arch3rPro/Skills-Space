@@ -78,7 +78,7 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
     --skill-update: #15803d;
     --agent-installed: #15803d;
     --agent-configuration: #92400e;
-    --agent-absent: #b91c1c;
+    --agent-absent: #595959;
     --destructive: #ba2623;
     --border: #e7e7e7;
     --input: #dedede;
@@ -120,7 +120,7 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
     --skill-update: #4ade80;
     --agent-installed: #86efac;
     --agent-configuration: #fcd34d;
-    --agent-absent: #fca5a5;
+    --agent-absent: #bcbcbc;
     --destructive: #ff8583;
     --border: #363636;
     --input: #414141;
