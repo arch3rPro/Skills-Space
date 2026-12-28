@@ -1,3 +1,4 @@
+import { AgentManagement } from "@/components/agent-management";
 import type { GeneralSettingsHandle } from "@/components/general-settings";
 import { isTranslationEnabled, type TranslationSave } from "@/lib/translation";
 import { builtinInventorySkill, useBuiltinSkills, type InventorySkill } from "@/components/builtin-skills";
@@ -79,7 +80,7 @@ import { ActionMenu } from "@/components/action-menu";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Modal, ModalActions } from "@/components/modal";
-import { type CSSProperties, type ReactNode, lazy, memo, Suspense, useLayoutEffect, useDeferredValue, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { type CSSProperties, type ReactNode, lazy, memo, startTransition, Suspense, useLayoutEffect, useDeferredValue, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -124,7 +125,6 @@ const DshManagement = lazy(() => import("@/components/dsh-management").then(modu
 const HermesManagement = lazy(() => import("@/components/hermes-management").then(module => ({ default: module.HermesManagement })));
 const AppearanceSettings = lazy(() => import("@/components/appearance-settings").then(module => ({ default: module.AppearanceSettings })));
 const GeneralSettings = lazy(() => import("@/components/general-settings").then(module => ({ default: module.GeneralSettings })));
-const AgentManagement = lazy(() => import("@/components/agent-management").then(module => ({ default: module.AgentManagement })));
 
 const SkillInventoryCard = memo(function SkillInventoryCard({ skill, checked, render }: {
   skill: InventorySkill;
@@ -1627,7 +1627,7 @@ function App() {
       </TabsContent></Tabs></section>}
       {page === "settings" && <section className="settings-page flex w-full min-w-0 flex-col" aria-label={labels.settings}>
         <header className="page-heading mb-6"><h1 className="text-2xl font-medium tracking-tight">{labels.settings}</h1></header>
-        <Tabs activationMode="manual" value={settingsSection} className="gap-6" onValueChange={section => { if (section === "global" || section === "agents" || section === "appearance") guardPi(()=>setSettingsSection(section)); }}><TabsList variant="quiet" className="page-tabs settings-tabs" aria-label={labels.settings}>{[{id:"global",label:t("全局设置", "General"),icon:Settings2Icon},{id:"agents",label:t("智能体", "Agents"),icon:LayoutDashboardIcon},{id:"appearance",label:t("外观主题", "Appearance"),icon:PaletteIcon}].map(({id,label,icon:Icon}) => <TabsTrigger key={id} value={id}><Icon aria-hidden="true" />{label}</TabsTrigger>)}</TabsList><TabsContent value={settingsSection} className="w-full">
+        <Tabs activationMode="manual" value={settingsSection} className="gap-6" onValueChange={section => { if (section === "global" || section === "agents" || section === "appearance") guardPi(() => startTransition(() => setSettingsSection(section))); }}><TabsList variant="quiet" className="page-tabs settings-tabs" aria-label={labels.settings}>{[{id:"global",label:t("全局设置", "General"),icon:Settings2Icon},{id:"agents",label:t("智能体", "Agents"),icon:LayoutDashboardIcon},{id:"appearance",label:t("外观主题", "Appearance"),icon:PaletteIcon}].map(({id,label,icon:Icon}) => <TabsTrigger key={id} value={id}><Icon aria-hidden="true" />{label}</TabsTrigger>)}</TabsList><TabsContent value={settingsSection} className="w-full">
 
         {settingsSection === "global" && <GeneralSettings agents={catalog} ref={generalEditor} credential={credential} retry={()=>retryCredential(n=>n+1)} saveTranslation={draft=>save({},true,draft)} actions={{
           open:openDirectory,
