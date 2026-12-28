@@ -18,7 +18,7 @@ export function InstallSourceStep({ includeInternal, onIncludeInternal, ...props
   return <>
     <SourceField {...props}/>
     <details>
-      <summary className="cursor-pointer text-xs text-muted-foreground">{props.zh ? "更多设置" : "More settings"}</summary>
+      <summary className="cursor-pointer text-sm text-muted-foreground">{props.zh ? "更多选项" : "More options"}</summary>
       <label className="mt-3 flex items-center gap-2 text-sm">
         <Checkbox disabled={props.disabled} checked={includeInternal} onCheckedChange={value => onIncludeInternal(value === true)} aria-describedby={id}/>
         {props.zh ? "显示内部技能" : "Show internal skills"}

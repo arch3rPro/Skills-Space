@@ -5,7 +5,16 @@ import { groupPaths, recheckSourceRemoval, retryableSkills } from "./operation-r
 import type { DependencyResult, RestoreResult, Operation, OperationResult, Target } from "./upstream.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectInstalledSkill, skillReinstallSource, isNativeSkillForAgent, skillCollection, agentSkillOrigin, skillSourceKind, skillSourceUrl, ambiguousNames, skillInstallationPaths, sameNameNotice, removalTargetAgents, canRemove, canUpdate, availableUpdateSkills, remainingOperationSkills, detectedSkillAgents, installedSkillCounts, displayHomePath, expandHomePath, visibleSkills, type Agent, type Inventory, type InstalledSkill } from "./upstream.ts";
+import { agentTargetName, enabledAgent, matchesAgentSearch, inspectInstalledSkill, skillReinstallSource, isNativeSkillForAgent, skillCollection, agentSkillOrigin, skillSourceKind, skillSourceUrl, ambiguousNames, skillInstallationPaths, sameNameNotice, removalTargetAgents, canRemove, canUpdate, availableUpdateSkills, remainingOperationSkills, detectedSkillAgents, installedSkillCounts, displayHomePath, expandHomePath, visibleSkills, type Agent, type Inventory, type InstalledSkill } from "./upstream.ts";
+
+test("agy finds the Antigravity CLI target without matching the IDE", () => {
+  const cli = {id:"antigravity-cli", name:"Antigravity CLI"};
+  assert.equal(agentTargetName(cli), "Antigravity CLI");
+  assert.ok(matchesAgentSearch(cli, " AGY "));
+  assert.ok(matchesAgentSearch(cli, "Antigravity CLI"));
+  assert.ok(matchesAgentSearch(cli, "antigravity-cli"));
+  assert.equal(matchesAgentSearch({id:"antigravity", name:"Antigravity"}, "agy"), false);
+});
 
 test("installation name keeps source selection separate and previews the actual Agent directories", () => {
   const original = ["Review Tools"];
@@ -788,4 +797,18 @@ test("reviewed copies collapse only the exact verified set and preserve real act
     assert.ok(copyNotice(distinct,true));
     assert.equal(canConsolidate(distinct),state === "missingSource" || state === "sync");
   }
+});
+test("install targets follow Agent switches and select-all stays within the current list", async () => {
+  const { selectVisible } = await import("./selection.ts");
+  const catalog = [
+    {id:"pi", installationStatus:"confirmed"},
+    {id:"cursor", installationStatus:"confirmed"},
+    {id:"codex", installationStatus:"configurationOnly"},
+    {id:"other", installationStatus:"notFound"},
+  ] as const;
+  const usual = catalog.filter(a=>enabledAgent(a, ["cursor"], ["codex"])).map(a=>a.id);
+  assert.deepEqual(usual, ["pi", "codex"]);
+  assert.deepEqual(selectVisible([], usual), ["pi", "codex"]);
+  assert.deepEqual(selectVisible(["cursor"], usual, true), ["cursor","pi","codex"]);
+  assert.deepEqual(selectVisible([], catalog.map(a=>a.id)), ["pi","cursor","codex","other"]);
 });

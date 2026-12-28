@@ -10,7 +10,7 @@ import { FilterSelectSizer, Select, SelectContent, SelectGroup, SelectItem, Sele
 import { OverflowText } from "@/components/overflow-text";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { agentEnhancement, agentSupportGroup, displayHomePath, moveAgentWithinSupport, orderAgents, type Agent } from "@/lib/upstream";
+import { agentEnhancement, agentSupportGroup, agentTargetName, matchesAgentSearch, displayHomePath, moveAgentWithinSupport, orderAgents, type Agent } from "@/lib/upstream";
 
 type Props = {
   status:string;onStatus:(value:string)=>void;
@@ -142,8 +142,9 @@ export function AgentManagement(props: Props) {
       list.current?.querySelector<HTMLButtonElement>(`[data-agent-id="${CSS.escape(id)}"] .agent-drag-handle`)?.focus({preventScroll:true});
     }));
   };
-  const items = orderAgents(agents, preview ?? order).filter(agent => (status === "all" || agent.installationStatus === status) && `${agent.name} ${agent.id}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const items = orderAgents(agents, preview ?? order).filter(agent => (status === "all" || agent.installationStatus === status) && matchesAgentSearch(agent, query));
   return <section aria-label={t("智能体", "Agents")} className="agent-management flex flex-col gap-6">
+    <p className="text-sm text-muted-foreground">{t("开启的智能体会出现在侧边栏和安装时的常用列表中。关闭后仍可从「全部智能体」临时选择。","Enabled Agents appear in the sidebar and as usual install targets. You can still select others under All Agents.")}</p>
     <div className="agent-management-toolbar flex items-center gap-3">
       <div className="relative min-w-0 flex-1 max-w-80"><SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input type="search" name="agent-search" className="pl-9" autoComplete="off" spellCheck={false} aria-label={t("搜索智能体", "Search Agents")} placeholder={t("搜索智能体…", "Search Agents…")} value={query} onChange={event => { cancel(); props.onQuery(event.target.value); }} /></div>
       <Select value={status} disabled={disabled || loading} onValueChange={value => { cancel(); setStatus(value); }}><SelectTrigger className="filter-trigger" aria-label={t("按安装状态筛选", "Filter by installation status")}><FilterSelectSizer>{[t("全部","All"),t("已安装","Installed"),t("发现配置","Configuration found"),t("未安装","Not installed")]}</FilterSelectSizer><SelectValue /></SelectTrigger><SelectContent><SelectGroup>{[["all",t("全部", "All")],["confirmed",t("已安装", "Installed")],["configurationOnly",t("发现配置", "Configuration found")],["notFound",t("未安装", "Not installed")]].map(([value,label])=><SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent></Select>
@@ -204,7 +205,7 @@ export function AgentManagement(props: Props) {
             }}><GripVerticalIcon className="size-4" aria-hidden="true" /></button>
           <span className="flex size-9 shrink-0 items-center justify-center"><AgentLogo name={agent.id} size={26} /></span>
           <div className="agent-management-identity min-w-0">
-            {agentEnhancement(agent.id).settings ? <button type="button" className="block max-w-full text-left" disabled={disabled || loading} onClick={()=>props.onOpen(agent.id)} aria-label={t(`配置 ${agent.name}`, `Configure ${agent.name}`)}><OverflowText text={agent.name} className="block truncate text-sm font-medium" /></button> : <OverflowText text={agent.name} className="block truncate text-sm font-medium" />}
+            {agentEnhancement(agent.id).settings ? <button type="button" className="block max-w-full text-left" disabled={disabled || loading} onClick={()=>props.onOpen(agent.id)} aria-label={t(`配置 ${agent.name}`, `Configure ${agent.name}`)}><OverflowText text={agentTargetName(agent)} className="block truncate text-sm font-medium" /></button> : <OverflowText text={agentTargetName(agent)} className="block truncate text-sm font-medium" />}
             {agent.installationStatus === "configurationOnly" && agent.configurationDirectories?.length ? (
               <div className="mt-1 flex min-w-0 flex-col items-start gap-1 text-muted-foreground" role="group" aria-label={t("配置目录", "Configuration folders")}>
                 {agent.configurationDirectories.map(path => <DirectoryLink key={path} path={path} home={home} zh={zh} disabled={disabled || loading} onOpen={props.onOpenDirectory} />)}

@@ -9,7 +9,7 @@ pub mod dsh;
 pub mod eve;
 pub mod hermes;
 pub mod inspection_session;
-pub mod install_config;
+mod install_defaults;
 mod inventory_cache;
 pub mod node_runtime;
 pub mod pi;
@@ -257,7 +257,7 @@ fn agent_definitions(path: &Path) -> Result<Vec<AgentDefinition>, String> {
 
 struct Engine {
     full_depth: bool,
-    config_version: Option<String>,
+    install_defaults: Option<crate::preferences::InstallDefaults>,
     #[cfg(test)]
     test_trace: Option<PathBuf>,
     node: PathBuf,
@@ -428,7 +428,7 @@ impl Engine {
             app_cache: app.path().app_cache_dir().ok(),
             isolated: false,
             full_depth: true,
-            config_version: None,
+            install_defaults: None,
             progress: None,
         })
     }
@@ -2909,7 +2909,7 @@ fn apply_unlocked(
                 ));
         check_install_destination(engine, operation, &initial, &initial_lock, &source)?;
         let mut inspection = inspection_session::recheck(engine, operation)?;
-        engine.filter_install(&operation.target, &mut inspection, &operation.agents)?;
+        engine.filter_install(&mut inspection)?;
         if inspection.skills.iter().any(|s| s.download_url.is_some())
             && operation.agents.iter().any(|id| id == "eve")
         {
@@ -4534,8 +4534,7 @@ pub async fn upstream_inspect(
     app: AppHandle,
     webview: tauri::Webview,
     source: String,
-    config_target: Option<Target>,
-    config_version: Option<String>,
+    install_defaults: Option<crate::preferences::InstallDefaults>,
     include_internal: Option<bool>,
     session_id: Option<String>,
     on_progress: Option<JavaScriptChannelId>,
@@ -4545,27 +4544,18 @@ pub async fn upstream_inspect(
         let mut engine = Engine::from_app(&app)?;
         engine.progress = progress;
         engine.report_installation("checking", 0, 0);
-        if let Some(version) = config_version {
-            engine.configure_install(
-                config_target
-                    .as_ref()
-                    .ok_or("Missing configuration scope.")?,
-                &version,
-            )?;
-        }
+        engine.set_install_defaults(install_defaults);
         let mut inspection = inspection_session::inspect(
             &engine,
             &source,
             include_internal.unwrap_or(false),
             session_id.as_deref(),
         )?;
-        if let Some(target) = config_target {
-            if let Err(error) = engine.filter_install(&target, &mut inspection, &[]) {
-                if let Some(id) = &inspection.session_id {
-                    let _ = inspection_session::release(&engine, id);
-                }
-                return Err(error);
+        if let Err(error) = engine.filter_install(&mut inspection) {
+            if let Some(id) = &inspection.session_id {
+                let _ = inspection_session::release(&engine, id);
             }
+            return Err(error);
         }
         Ok(inspection)
     })
@@ -4599,7 +4589,7 @@ pub async fn upstream_apply(
     app: AppHandle,
     webview: tauri::Webview,
     operation: Operation,
-    config_version: Option<String>,
+    install_defaults: Option<crate::preferences::InstallDefaults>,
     on_progress: Option<JavaScriptChannelId>,
     dsh_context_key: Option<String>,
 ) -> Result<OperationResult, String> {
@@ -4613,11 +4603,8 @@ pub async fn upstream_apply(
     tauri::async_runtime::spawn_blocking(move || {
         let mut engine = Engine::from_app(&app)?;
         engine.progress = progress;
-        if let Some(version) = config_version {
-            if operation.action != "add" || operation.sync_origin.is_some() {
-                return Err("Invalid configuration scope.".into());
-            }
-            engine.configure_install(&operation.target, &version)?;
+        if operation.action == "add" && operation.sync_origin.is_none() {
+            engine.set_install_defaults(install_defaults);
         }
         let mut result = apply(&engine, &operation)?;
         if let (Some(inventory), Some(context)) =

@@ -1,5 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
-import { InstallConfigPanel, type InstallConfig } from "@/components/install-config";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { WorkshopDirectorySettings } from "@/components/workshop-directory-settings";
@@ -12,7 +10,8 @@ import { Modal, ModalActions } from "@/components/modal";
 import { DirectoryDiagnostics, type DiagnosticActions } from "@/components/directory-diagnostics";
 import { InstallModeField } from "@/components/install-mode-field";
 import { NodeRuntimeSettings } from "@/components/node-runtime-settings";
-import type { Preferences } from "@/lib/upstream";
+import { InstallDefaultFields } from "./install-default-fields";
+import { enabledAgent, type Agent, type Preferences } from "@/lib/upstream";
 import { notifyError } from "@/lib/notifications";
 
 export type GeneralSettingsHandle = { requestLeave: (action: () => void) => void };
@@ -20,13 +19,14 @@ export type SettingsForm = { dirty: boolean; busy: boolean; save: () => Promise<
 type Props = TranslationProps & {
   actions: DiagnosticActions & { open: (path: string) => void };
   preferences: Preferences;
+  agents: Agent[];
   disabled: boolean;
   home: string;
   onChange: (change: Partial<Preferences>) => Promise<void>;
 };
 
 export const GeneralSettings = forwardRef<GeneralSettingsHandle, Props>(function GeneralSettings(
-  { preferences, disabled, home, onChange, actions, ...translation },
+  { preferences, agents, disabled, home, onChange, actions, ...translation },
   ref,
 ) {
   const zh = preferences.language === "zh-CN",
@@ -77,9 +77,6 @@ export const GeneralSettings = forwardRef<GeneralSettingsHandle, Props>(function
     }
     action?.();
   }
-  const [configScope, setConfigScope] = useState("global");
-  const scope = preferences.projects.some(project=>project.path === configScope) ? configScope : "global";
-  const configTarget = {host:"local",scope:scope==="global"?"global":"project",projectPath:scope==="global"?null:scope};
   const heading = "text-sm font-medium text-muted-foreground";
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -114,13 +111,13 @@ export const GeneralSettings = forwardRef<GeneralSettingsHandle, Props>(function
                       )
                 }
               />
+              <InstallDefaultFields agents={agents}
+                usualIds={agents.filter(a => enabledAgent(a, preferences.hiddenAgents, preferences.visibleAgents)).map(a => a.id)}
+                home={home} zh={zh} disabled={disabled} defaults={preferences.installDefaults}
+                save={installDefaults=>onChange({installDefaults})}/>
             </FieldGroup>
           </CardContent>
         </Card>
-        <InstallConfigPanel zh={zh} disabled={disabled} home={home} scope={scope} onScope={setConfigScope}
-          options={[{value:"global",label:t("全局","Global")}, ...preferences.projects.map(project=>({ value:project.path, label:project.name }))]}
-          edit={edit=>invoke("upstream_edit_install_config",{target:configTarget,edit})}
-          load={()=>invoke<InstallConfig>("upstream_install_config", {target:configTarget})}/>
         <TranslationSettings ref={ai} {...translation} saved={preferences.translation} zh={zh} disabled={disabled} />
         <WorkshopDirectorySettings
           ref={folder}

@@ -83,28 +83,3 @@ export function skillFolderHashes(upstream, readDirectory) {
     return { hash, legacyHash };
   };
 }
-
-// Read only conventional global/project files. Never pass the whole configuration
-// into a managed write: scope, locks and repository files belong to that flow.
-export async function installConfig(upstream, project, names = []) {
-  const { loadConfigLayers, getEffectiveConfigValue } = await upstream.load('loader');
-  const { isAgentAllowed } = await upstream.load('pipeline');
-  let layers;
-  try {
-    layers = await loadConfigLayers({ cwd: project || undefined, local: !!project, env: false, onWarning() {} });
-  } catch (error) {
-    return { version: null, sources: {}, rows: [], issues: [error.message], allowed: [], excluded: [] };
-  }
-  const { config, origins, sources, warnings } = layers;
-  const rows = Object.entries(origins).filter(([key, origin]) => origin !== 'default' && key !== 'audit')
-    .map(([key, origin]) => ({ key, origin, value: getEffectiveConfigValue(config, key) }));
-  const allowed = upstream.shared.getAgentIds().filter(id => isAgentAllowed(id, config.agents ?? {}));
-  // Skills Space exposes the CLI universal target as a separate DSH card.
-  if (allowed.includes("universal")) allowed.push("deepseek-harness");
-  const excluded = [...upstream.shared.matchSkillExclusions(names, config.exclude, name => [name])];
-  const issues = warnings.map(warning => warning.message);
-  const version = issues.length || !Object.keys(sources).length ? null :
-    createHash('sha256').update(JSON.stringify([project, sources, rows])).digest('hex');
-  return { version, sources, rows, issues, allowed, excluded, fullDepth: config.fullDepth !== false,
-    mode: config.mode, defaults: config.agents?.default ?? [] };
-}

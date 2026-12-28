@@ -19,7 +19,8 @@ export type OperationResult = { items: Array<{ destination?: string | null; agen
 export type UpdateStatus = UpdateChange & { sourceScoped?: boolean; installation?: string | null; targets?: string | null; skill: string; status: "available" | "current" | "unknown" | "removed"; message: string };
 export type Project = { path: string; name: string; icon: string };
 export type InstallMode = "symlink" | "copy";
-export type Preferences = { workshopDirectory?:string|null;workshopHistoryPaths?:string[]; storePageSize?: number; dshContexts?:Record<string,string|null>; translation?: { enabled: boolean; provider: "google" | "microsoft" | "ai"; targetLanguage: "zh-CN"|"zh-TW"|"en"; aiBaseUrl: string; aiModel: string; microsoftRegion: string }; installMode: InstallMode; colorTheme: string; fontFamily: string; fontSize: number; theme: string; language: string; projects: Project[]; collapsedSections: string[]; hiddenAgents: string[]; visibleAgents: string[]; agentOrder: string[] };
+export type InstallDefaults = { standardScan:boolean; agents:string[]; exclude:string[] };
+export type Preferences = { installDefaults?:InstallDefaults; workshopDirectory?:string|null;workshopHistoryPaths?:string[]; storePageSize?: number; dshContexts?:Record<string,string|null>; translation?: { enabled: boolean; provider: "google" | "microsoft" | "ai"; targetLanguage: "zh-CN"|"zh-TW"|"en"; aiBaseUrl: string; aiModel: string; microsoftRegion: string }; installMode: InstallMode; colorTheme: string; fontFamily: string; fontSize: number; theme: string; language: string; projects: Project[]; collapsedSections: string[]; hiddenAgents: string[]; visibleAgents: string[]; agentOrder: string[] };
 
 export function detectedSkillAgents(skill: InstalledSkill, agents: Agent[]): Agent[] {
   return agents.filter((agent) => agent.installationStatus === "confirmed" && skill.agents.includes(agent.id));
@@ -214,6 +215,28 @@ export function skillSourceUrl(skill: SkillSourceFields): string | null {
   const source = skill.source ?? "";
   if (skillSourceKind(skill) === "git" && /^[\w.-]+\/[\w.-]+$/.test(source)) return `https://github.com/${source}`;
   return null;
+}
+
+export function enabledAgent(agent: Pick<Agent, "id" | "installationStatus">, hidden: string[], visible: string[]) {
+  return !hidden.includes(agent.id) && (agent.installationStatus === "confirmed" || visible.includes(agent.id));
+}
+
+export function installExclusionMessage(message: string, zh: boolean) {
+  if (message === "excluded-all") return zh ? "所有技能都已被过滤。请检查「技能安装」中的排除规则。" : "All skills were filtered out. Check your skill exclusion rules.";
+  const count = /^excluded-skills:(\d+)$/.exec(message)?.[1];
+  if (count) return zh ? `已按排除规则隐藏 ${count} 个技能。` : `Skills hidden by exclusion rules: ${count}.`;
+}
+
+export function agentTargetName(agent: Pick<Agent, "name" | "id">): string {
+  if (agent.id === "antigravity") return "Antigravity IDE";
+  if (agent.id === "antigravity-cli") return "Antigravity CLI";
+  return agent.name;
+}
+
+export function matchesAgentSearch(agent: Pick<Agent, "name" | "id">, query: string): boolean {
+  const term = query.trim().toLowerCase();
+  if (agent.id === "antigravity-cli" && term === "agy") return true;
+  return `${agentTargetName(agent)} ${agent.id}`.toLowerCase().includes(term);
 }
 
 export function agentStatusLabel(agent: Agent, zh: boolean): string {

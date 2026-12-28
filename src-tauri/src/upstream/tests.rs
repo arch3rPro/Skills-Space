@@ -244,7 +244,7 @@ pub(super) fn engine(home: &Path) -> Engine {
     Engine {
         test_trace: None,
         full_depth: true,
-        config_version: None,
+        install_defaults: None,
         node,
         resources: base.join("resources/upstream"),
         home: home.into(),

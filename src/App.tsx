@@ -1,4 +1,3 @@
-import { InstallConfigPanel, configMessage, type InstallConfig } from "@/components/install-config";
 import type { GeneralSettingsHandle } from "@/components/general-settings";
 import { isTranslationEnabled, type TranslationSave } from "@/lib/translation";
 import { builtinInventorySkill, useBuiltinSkills, type InventorySkill } from "@/components/builtin-skills";
@@ -100,7 +99,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { inspectInstalledSkill, isNativeSkillForAgent, skillCollection, agentSkillOrigin, type SkillDiff, type SkillDocumentInfo, skillSourceKind, skillSourceUrl, ambiguousNames, skillInstallationPaths, sameNameNotice, removalTargetAgents, canRemove, canUpdate, availableUpdateSkills, detectedSkillAgents, installedSkillCounts, orderAgents, displayHomePath, expandHomePath, visibleSkills, type SyncOrigin, type SkillSyncReview, type SyncOptions, type DependencyPlan, type DependencyResult, type RestorePlan, type RestoreResult, type CreationPlan, type CreationResult, type Agent, type Inspection, type InstalledSkill, type Inventory, type Operation, type OperationResult, type RemovalPlan, type Preferences, type Project, type Target, type UpdateStatus } from "@/lib/upstream";
+import { enabledAgent, installExclusionMessage, inspectInstalledSkill, isNativeSkillForAgent, skillCollection, agentSkillOrigin, type SkillDiff, type SkillDocumentInfo, skillSourceKind, skillSourceUrl, ambiguousNames, skillInstallationPaths, sameNameNotice, removalTargetAgents, canRemove, canUpdate, availableUpdateSkills, detectedSkillAgents, installedSkillCounts, orderAgents, displayHomePath, expandHomePath, visibleSkills, type SyncOrigin, type SkillSyncReview, type SyncOptions, type DependencyPlan, type DependencyResult, type RestorePlan, type RestoreResult, type CreationPlan, type CreationResult, type Agent, type Inspection, type InstalledSkill, type Inventory, type Operation, type OperationResult, type RemovalPlan, type Preferences, type Project, type Target, type UpdateStatus } from "@/lib/upstream";
 
 import {managedSkillEnabled,managedSkillSourceLabel,matchesAgentFilters} from '@/lib/managed-skill-filters';
 
@@ -174,7 +173,7 @@ type DependencyFlow = { step: number; discovery: DependencyPlan | null; options:
 type Restoration = { records: Array<{skill:string;source:string}> | null; target: Target; plan: RestorePlan | null; result: RestoreResult | null };
 type DshCreationReview={target:Target;key:string|null;revision:string;directory:string;name:string;plan:CreationPlan};
 type Creation = { nativeDsh?:boolean;dshReview?:DshCreationReview; directory: string; name: string; mode: "child" | "current"; plan: CreationPlan | null; result: CreationResult | null };
-type Wizard = { copyChosen?: boolean; policy?: InstallConfig; manual?: { copy:boolean; agents:string[] }; installName?: NameDraft; syncSkill?: string; syncOrigin?: SyncOrigin; syncReview?: SkillSyncReview; eveSubagents: string[]; includeInternal: boolean; step: number; source: string; inspection: Inspection | null; skills: string[]; agents: string[]; target: Target; catalog: Agent[]; copy: boolean };
+type Wizard = { agentsChosen?:boolean; installName?: NameDraft; syncSkill?: string; syncOrigin?: SyncOrigin; syncReview?: SkillSyncReview; eveSubagents: string[]; includeInternal: boolean; step: number; source: string; inspection: Inspection | null; skills: string[]; agents: string[]; target: Target; catalog: Agent[]; copy: boolean };
 
 
 function App() {
@@ -550,7 +549,7 @@ function App() {
   const catalog = useMemo(() => orderAgents(inventory?.agents ?? [], preferences.agentOrder), [inventory, preferences.agentOrder]);
   const agentById = useMemo(() => new Map(catalog.map(agent => [agent.id, agent])), [catalog]);
   const skillCountByAgent = useMemo(() => installedSkillCounts(inventory), [inventory]);
-  const isVisible = useCallback((agent: Agent) => !preferences.hiddenAgents.includes(agent.id) && (agent.installationStatus === "confirmed" || preferences.visibleAgents.includes(agent.id)), [preferences.hiddenAgents, preferences.visibleAgents]);
+  const isVisible = useCallback((agent: Agent) => enabledAgent(agent, preferences.hiddenAgents, preferences.visibleAgents), [preferences.hiddenAgents, preferences.visibleAgents]);
   const shownAgents = catalog.filter(isVisible);
   const checkScope = [filter && shownAgents.find(agent => agent.id === filter)?.name, bySource && activeSource?.label].filter(Boolean).join(" · ");
   const applyNavigation = (next: Page) => { setReviewWorkspace(null); setPiPackagePage(null);setCodexMarkets(false); setCodexPluginPage(null);setCodexReturnDetail(null);setPage(next); setDetail(null); setSelected([]); setBulkSelectionMode(false); };
@@ -558,7 +557,9 @@ function App() {
   const selectAgent = (id: string) => guardPi(()=>{ setSelectedAgent(id); applyNavigation("agents"); });
   const scopeOptions = [{ value: "global", label: t("全局", "Global") }, ...preferences.projects.map(project => ({ value: project.path, label: project.name }))];
   const chooseScope = (value: string): Target => value === "global" ? globalTarget : { host: "local", scope: "project", projectPath: value };
-  const setVisible = (agent: Agent, visible: boolean) => void save({ hiddenAgents: visible ? preferences.hiddenAgents.filter((id) => id !== agent.id) : [...new Set([...preferences.hiddenAgents, agent.id])], visibleAgents: visible ? [...new Set([...preferences.visibleAgents, agent.id])] : preferences.visibleAgents.filter((id) => id !== agent.id) });
+  const setVisible = (agent: Agent, visible: boolean) => void save({
+    ...(!visible && preferences.installDefaults && {installDefaults: {...preferences.installDefaults, agents: preferences.installDefaults.agents.filter(id=>id!==agent.id)}}),
+    hiddenAgents: visible ? preferences.hiddenAgents.filter((id) => id !== agent.id) : [...new Set([...preferences.hiddenAgents, agent.id])], visibleAgents: visible ? [...new Set([...preferences.visibleAgents, agent.id])] : preferences.visibleAgents.filter((id) => id !== agent.id) });
   const selectScopeAgent = (scope: Target, id: string) => guardPi(()=>{
     if (scope.scope !== target.scope || scope.projectPath !== target.projectPath) setTarget(scope);
     setSelectedAgent(id);applyNavigation("agents");
@@ -898,9 +899,13 @@ function App() {
     if (target.projectPath === project.path) { setTarget(globalTarget); setSelectedAgent(""); }
     void save({ projects: preferences.projects.filter(item => item.path !== project.path), collapsedSections: preferences.collapsedSections.filter(key => key !== project.path) });
   }
+  function installPreselection(available:Agent[], requested?:string[]) {
+    return (requested ?? preferences.installDefaults?.agents ?? []).filter(id =>
+      id !== "iflow-cli" && available.some(agent => agent.id === id));
+  }
   function startInstall(prefill = "", agents: string[] = [], skills: string[] = [], scope:Target = target) {
     setResult(null); setWizardError("");
-    setWizard({ eveSubagents: ["root"], includeInternal: false, step: 0, source: prefill, inspection: null, skills, agents: agents.filter(id => id !== "iflow-cli"), target: { ...scope }, catalog: catalog.filter(a => a.id !== "iflow-cli"), copy: preferences.installMode === "copy" });
+    setWizard({ eveSubagents: ["root"], includeInternal: false, step: 0, source: prefill, inspection: null, skills, agentsChosen:!!agents.length, agents:installPreselection(catalog,agents.length?agents:undefined), target: { ...scope }, catalog: catalog.filter(a => a.id !== "iflow-cli"), copy: preferences.installMode === "copy" });
   }
   function startSkillSync(skill: InstalledSkill) {
     const origin = skill.path;
@@ -1018,15 +1023,6 @@ function App() {
     try { await invoke("upstream_open_created", { plan: creation.result.plan, folder }); }
     catch (reason) { setCreationError(String(reason),t("无法打开创建的文件，请打开下方目录。","Could not open the created file. Open the folder below.")); }
   }
-  function adoptInstallConfig(policy?: InstallConfig) {
-    if (!wizard) return;
-    const manual = wizard.manual ?? { copy:wizard.copy, agents:wizard.agents };
-    const candidates = manual.agents.length ? manual.agents : policy?.defaults ?? [];
-    const agents = candidates.filter(id=>wizard.catalog.some(a=>a.id===id) && (!policy || policy.allowed.includes(id)));
-    const copy = wizard.copyChosen || !policy?.mode || policy.mode==="auto" ? manual.copy : policy.mode==="copy";
-    setWizard({...wizard, policy, manual:policy ? manual : undefined, agents, copy, inspection:null, step:0});
-    setWizardError("");
-  }
   async function inspectSource(currentWizard: Wizard | null = wizard) {
     if (!currentWizard) return;
     const id = ++inspectionRequest.current;
@@ -1044,11 +1040,11 @@ function App() {
         setWizard(current => current ? { ...current, syncReview: review, catalog: review.agents, inspection: inspectInstalledSkill(review.inspection, origin.name), source: review.inspection.source, skills: [origin.name], agents: current.agents.filter(agent => review.blockedAgents[agent] !== "matching" && review.agents.some(item => item.id === agent) && !(review.inspection.provider && agent === "eve")), step: 2 } : null);
         return;
       }
-      const inspection = await invoke<Inspection>("upstream_inspect", { source: currentWizard.source, configVersion: currentWizard.policy?.version, configTarget:currentWizard.policy ? currentWizard.target : undefined, includeInternal: currentWizard.includeInternal, sessionId: currentWizard.inspection?.sessionId, onProgress });
+      const inspection = await invoke<Inspection>("upstream_inspect", { source: currentWizard.source, installDefaults:preferences.installDefaults, includeInternal: currentWizard.includeInternal, sessionId: currentWizard.inspection?.sessionId, onProgress });
       if (id === inspectionRequest.current && currentWizard.skills.length && !currentWizard.skills.some((name) => inspection.skills.some((skill) => skill.name === name))) setWizardError(t("来源中没有所选技能，请重新选择。", "The source does not contain the selected skill. Choose another skill."));
       if (id !== inspectionRequest.current && inspection.sessionId) void invoke("upstream_inspection_release", { sessionId: inspection.sessionId });
       if (id === inspectionRequest.current) setWizard((current) => current ? { ...current, inspection, agents: inspection.provider ? current.agents.filter((agent) => agent !== "eve") : current.agents, source: inspection.source, skills: inspection.skillFilter ? inspection.skills.map((skill) => skill.name) : current.skills.filter((name) => inspection.skills.some((skill) => skill.name === name)), step: 1 } : null);
-    } catch (reason) { if (id === inspectionRequest.current) setWizardError(configMessage(String(reason),zh) || String(reason),configMessage(String(reason),zh) || t("来源读取失败，请重新检查来源。","Could not read the source. Inspect the source again.")); }
+    } catch (reason) { if (id === inspectionRequest.current) setWizardError(installExclusionMessage(String(reason),zh) || String(reason),installExclusionMessage(String(reason),zh) || t("来源读取失败，请重新检查来源。","Could not read the source. Inspect the source again.")); }
     finally { stopInstallationProgress(); setBusy(false); }
   }
   async function changeWizardTarget(nextTarget: Target) {
@@ -1070,12 +1066,7 @@ function App() {
     try {
       const [currentHome, agents] = await Promise.all([home ? Promise.resolve(home) : homeDir(), invoke<Agent[]>("upstream_agents", { target: nextTarget })]);
       setHome(currentHome);
-      if (wizard.policy) {
-        setWizard({...wizard, target:nextTarget, catalog:agents.filter(a=>a.id!=="iflow-cli"), step:0, policy:undefined, manual:undefined,
-          inspection:null, agents:[], copy:wizard.manual?.copy ?? wizard.copy, eveSubagents:["root"]});
-        return;
-      }
-      setWizard((current) => current ? { ...current, target: nextTarget, catalog: agents.filter(a=>a.id!=="iflow-cli"), eveSubagents: ["root"], agents: current.agents.filter((id) => agents.some((agent) => agent.id === id) && !(current.inspection?.skills.some(s=>!!s.downloadUrl) && id === "eve")) } : null);
+      setWizard((current) => current ? { ...current, target: nextTarget, catalog: agents.filter(a=>a.id!=="iflow-cli"), eveSubagents: ["root"], agents: (current.agentsChosen?current.agents:installPreselection(agents)).filter((id) => agents.some((agent) => agent.id === id) && !(current.inspection?.skills.some(s=>!!s.downloadUrl) && id === "eve")) } : null);
     } catch (reason) { setWizardError(String(reason),t("目标目录检查失败，请重新检查目标。","Could not inspect target folders. Check the targets again.")); }
     finally { setBusy(false); }
   }
@@ -1084,7 +1075,7 @@ function App() {
     const onProgress = operation.action === "add" ? startInstallationProgress("checking") : undefined;
     setBusy(true); setError(""); setWizardError(""); setResult(null); setLastOperation(operation);
     try {
-      const next = await invoke<OperationResult>("upstream_apply", { operation, configVersion:operation.action==="add" ? wizard?.policy?.version : undefined, onProgress, dshContextKey: contextFor(operation.target) });
+      const next = await invoke<OperationResult>("upstream_apply", { operation, installDefaults:operation.action==="add" && !operation.syncOrigin && wizard ? preferences.installDefaults : undefined, onProgress, dshContextKey: contextFor(operation.target) });
       setResult(next); setPending(null); setDetail(null);
       const { message, success } = operationSummary(next, operation, zh);
       if (!success) notifyError("", zh, undefined, message);
@@ -1122,7 +1113,7 @@ function App() {
       }
       await refresh(target);
       const feedback=operation.syncOrigin?t("同步未完成，请重新检查技能和目标目录。","Sync incomplete. Check the skill and destination folders again."):operation.removals?.[0]?.paths[0]?.kind==="sync-link"?t("无法取消同步，请核对技能详情中的同步链接。","Could not stop syncing. Check the link in skill details."):operation.action==="add"?t("安装未完成，请重新检查安装来源。","Installation did not finish. Check again and retry."):operation.action==="update"?t("更新未完成，请重新检查更新。","Update did not finish. Check for updates again."):t("卸载未完成，请重新确认卸载范围。","Uninstall did not finish. Review it again.");
-      if (wizard) { setWizardError(configMessage(String(reason),zh) || String(reason),configMessage(String(reason),zh) || feedback); if (operation.action === "add") setWizard(current => current ? { ...current, step: current.syncSkill ? 2 : 0, inspection: null, syncReview: undefined } : null); } else setError(String(reason),feedback);
+      if (wizard) { setWizardError(installExclusionMessage(String(reason),zh) || String(reason),installExclusionMessage(String(reason),zh) || feedback); if (operation.action === "add") setWizard(current => current ? { ...current, step: current.syncSkill ? 2 : 0, inspection: null, syncReview: undefined } : null); } else setError(String(reason),feedback);
     }
     finally { if (onProgress) stopInstallationProgress(); setBusy(false); }
   }
@@ -1274,7 +1265,7 @@ function App() {
     if (lastOperation.action === "add") {
       setResult(null);
       setWizardError("");
-      const next: Wizard = { policy:wizard?.policy, manual:wizard?.manual, syncSkill: lastOperation.syncOrigin?.name, syncOrigin: lastOperation.syncOrigin, eveSubagents: lastOperation.eveSubagents?.length ? lastOperation.eveSubagents : ["root"], includeInternal: lastOperation.includeInternal ?? false, step: lastOperation.syncOrigin ? 2 : 0, source: lastOperation.source ?? "", inspection: null, skills: lastOperation.rename ? lastOperation.skills : skills, installName: lastOperation.rename ? { value: lastOperation.rename } : undefined, agents: lastOperation.agents, target: lastOperation.target, catalog: catalog.filter(a => a.id !== "iflow-cli"), copy: lastOperation.copy };
+      const next: Wizard = { syncSkill: lastOperation.syncOrigin?.name, syncOrigin: lastOperation.syncOrigin, eveSubagents: lastOperation.eveSubagents?.length ? lastOperation.eveSubagents : ["root"], includeInternal: lastOperation.includeInternal ?? false, step: lastOperation.syncOrigin ? 2 : 0, source: lastOperation.source ?? "", inspection: null, skills: lastOperation.rename ? lastOperation.skills : skills, installName: lastOperation.rename ? { value: lastOperation.rename } : undefined, agents: lastOperation.agents, target: lastOperation.target, catalog: catalog.filter(a => a.id !== "iflow-cli"), copy: lastOperation.copy };
       setWizard(next);
       if (next.syncOrigin) void inspectSource(next);
     } else if (lastOperation.action === "update") {
@@ -1333,7 +1324,7 @@ function App() {
       const origin = result.inventory?.skills.find(skill => skill.name === name && skill.installSource)?.installSource;
       if (!origin || !lastOperation) return;
       setResult(null); setWizardError("");
-      setWizard({ eveSubagents: lastOperation.eveSubagents?.length ? lastOperation.eveSubagents : ["root"], includeInternal: lastOperation.includeInternal ?? false, step: 0, source: origin, inspection: null, skills: [name], agents: [], target: lastOperation.target, catalog: catalog.filter(a => a.id !== "iflow-cli"), copy: preferences.installMode === "copy" });
+      setWizard({ eveSubagents: lastOperation.eveSubagents?.length ? lastOperation.eveSubagents : ["root"], includeInternal: lastOperation.includeInternal ?? false, step: 0, source: origin, inspection: null, skills: [name], agents: installPreselection(catalog), target: lastOperation.target, catalog: catalog.filter(a => a.id !== "iflow-cli"), copy: preferences.installMode === "copy" });
     }} />{withActions && <ModalActions>{resultActions(true)}</ModalActions>}</>;
   }
 
@@ -1473,7 +1464,7 @@ function App() {
   const syncReady = !wizard?.syncSkill || wizard.syncReview?.state === "matching" && !wizard.syncReview.sharedConflict;
   const syncUnavailable = wizard?.syncReview ? Object.fromEntries(Object.entries(wizard.syncReview.blockedAgents).filter(([,state])=>state==="matching").map(([id, state]) => [id, { installed: state === "matching", reason: state === "matching" ? t("已安装", "Already has this skill") : state === "different" ? t("同名技能的内容不同", "Different skill content") : t("无法确认目录中的现有内容", "Review existing folder") }])) : undefined;
   const installTargets = wizard ? orderAgents(wizard.catalog, preferences.agentOrder).filter(agent =>
-    (!wizard.policy || wizard.policy.allowed.includes(agent.id)) &&
+    (wizard.syncSkill || agent.id !== "iflow-cli") &&
     !(agent.id === "eve" && wizard.inspection?.skills.some(s => !!s.downloadUrl))) : [];
   const wizardWorkspace = wizard !== null && (!wizard.syncSkill || !!wizard.syncReview && syncReady) && (wizard.step === 2 || wizard.step === 1 && (wizard.inspection?.skills.length ?? 0) > 6);
   const installName = wizard && !wizard.syncSkill ? installationName(wizard.skills, wizard.installName, wizard.agents.includes("deepseek-harness")) : undefined;
@@ -1638,7 +1629,7 @@ function App() {
         <header className="page-heading mb-6"><h1 className="text-2xl font-medium tracking-tight">{labels.settings}</h1></header>
         <Tabs activationMode="manual" value={settingsSection} className="gap-6" onValueChange={section => { if (section === "global" || section === "agents" || section === "appearance") guardPi(()=>setSettingsSection(section)); }}><TabsList variant="quiet" className="page-tabs settings-tabs" aria-label={labels.settings}>{[{id:"global",label:t("全局设置", "General"),icon:Settings2Icon},{id:"agents",label:t("智能体", "Agents"),icon:LayoutDashboardIcon},{id:"appearance",label:t("外观主题", "Appearance"),icon:PaletteIcon}].map(({id,label,icon:Icon}) => <TabsTrigger key={id} value={id}><Icon aria-hidden="true" />{label}</TabsTrigger>)}</TabsList><TabsContent value={settingsSection} className="w-full">
 
-        {settingsSection === "global" && <GeneralSettings ref={generalEditor} credential={credential} retry={()=>retryCredential(n=>n+1)} saveTranslation={draft=>save({},true,draft)} actions={{
+        {settingsSection === "global" && <GeneralSettings agents={catalog} ref={generalEditor} credential={credential} retry={()=>retryCredential(n=>n+1)} saveTranslation={draft=>save({},true,draft)} actions={{
           open:openDirectory,
           busy:setBusy, refresh:()=>void refresh(), edit:setProjectEditor, forget:forgetProject,
           restore:startRestore, install:(scope,name,source)=>startInstall(source,[],[name],scope),
@@ -1722,15 +1713,10 @@ function App() {
         onBrowse={async () => { try { const path=await open({directory:true}); if(typeof path==="string")setWizard({...wizard,source:path,inspection:null,installName:undefined}); }
           catch(reason) { setWizardError(String(reason),t("无法打开目录选择窗口，请手动输入路径。","Could not open the folder picker. Enter the path directly.")); } }}
         includeInternal={wizard.includeInternal} onIncludeInternal={includeInternal=>{inspectionRequest.current++;setWizardError("");setWizard({...wizard,includeInternal,inspection:null,skills:[],installName:undefined});}}/>}
-      {wizard.step === 0 && !wizard.syncSkill && <InstallConfigPanel zh={zh} home={home} disabled={busy} active={wizard.policy} available={wizard.catalog.map(a=>a.id)}
-        scope={wizard.target.projectPath ?? "global"} options={scopeOptions} onScope={value=>void changeWizardTarget(chooseScope(value))}
-        edit={edit=>invoke("upstream_edit_install_config",{target:wizard.target,edit})}
-        load={()=>invoke<InstallConfig>("upstream_install_config",{target:wizard.target})} onApply={adoptInstallConfig}/>}
-      {wizard.policy && wizard.step>0 && wizard.step<4 && <p className="text-xs text-muted-foreground">{t("本次采用 CLI 配置","Using CLI configuration")} · {wizard.policy.fullDepth?t("完整扫描","Full scan"):t("标准扫描","Standard scan")} · {t(`可选智能体 ${installTargets.length} 个`,`${installTargets.length} eligible Agents`)}</p>}
-      {wizard.policy && wizard.step>0 && wizard.step<3 && !installTargets.length && <p role="alert">{configMessage("config-agents",zh)}</p>}
+      {!wizard.syncSkill && wizard.step>0 && wizard.step<3 && !installTargets.length && <p role="alert">{t("没有可用的安装目标。","No installation targets available.")}</p>}
       {wizard.step === 1 && <InstallSelectionStep skills={wizard.inspection?.skills ?? []} selected={wizard.skills} onSelect={skills=>setWizard(current=>current?{...current,skills,installName:undefined}:null)}
-        disabled={busy} zh={zh} fill={wizardWorkspace} translationEnabled={translationEnabled} translationProvider="ai" skillFilter={wizard.inspection?.skillFilter} warnings={wizard.inspection?.warnings.map(w=>configMessage(w,zh) || displayPath(w))}/>}
-      {wizard.step === 2 && (!wizard.syncSkill || wizard.syncReview) && <FieldGroup className="min-h-0 flex-1 gap-4">{wizard.syncSkill && wizard.syncReview && !syncReady && <Alert><InfoIcon aria-hidden="true" /><AlertTitle>{wizard.syncReview.state === "different" ? t("本地技能与来源内容不一致", "Source and local content differ") : wizard.syncReview.state === "unknown" ? t("无法读取同步内容", "Content could not be verified") : t("共享目录存在冲突", "Shared folder conflict")}</AlertTitle><AlertDescription>{t("请重新检查技能和目标目录。", "Click Check again to read the current skill and target folders.")}</AlertDescription></Alert>}<div className="grid shrink-0 gap-4 sm:grid-cols-2"><Field className="gap-2"><FieldLabel className="flex h-5 items-center text-xs text-muted-foreground">{t("安装范围", "Installation scope")}</FieldLabel><Choice label={t("安装范围", "Installation scope")} className="w-full" disabled={busy} value={wizard.target.projectPath ?? "global"} options={scopeOptions} onChange={(value) => void changeWizardTarget(chooseScope(value))} /></Field><InstallModeField compact zh={zh} disabled={busy} mode={wizard.copy ? "copy" : "symlink"} copyOnly={wizardCopyOnly} copyReason={t("Eve 仅支持文件复制。", "Eve uses independent folders and file copies.")} onChange={mode => setWizard({ ...wizard, copyChosen:true, copy: mode === "copy", manual: wizard.manual && {...wizard.manual,copy:mode==="copy"} })} /></div>{syncReady && <AgentPicker defaultStatus={wizard.policy?"all":"confirmed"} unavailable={syncUnavailable} fill home={home} agents={installTargets} selected={wizard.agents} disabled={busy || !syncReady} zh={zh} onChange={agents => setWizard({...wizard,manual:wizard.manual && {...wizard.manual, agents},agents: agents.filter(id => !syncUnavailable?.[id])})} />}{wizard.agents.includes("eve") && <div className="flex flex-col gap-2 rounded-md border p-3 text-sm"><p className="font-medium">{t("Eve 安装位置", "Eve destinations")}</p>{["root", ...(wizard.catalog.find((a) => a.id === "eve")?.subagents ?? [])].map((slot) => <label className="flex items-center gap-2" key={slot}><Checkbox disabled={busy} checked={wizard.eveSubagents.includes(slot)} onCheckedChange={() => setWizard({ ...wizard, eveSubagents: toggle(wizard.eveSubagents, slot) })} />{slot === "root" ? t("根智能体", "Root Agent") : slot}</label>)}<p className="text-xs text-muted-foreground">{t("转换为 Eve 技能格式后安装到所选位置。", "Eve converts skill documents and installs only to the selected destinations.")}</p></div>}{wizard.inspection?.provider && <p className="text-xs text-muted-foreground">{t("Eve 不支持通过下载链接安装。", "Eve does not support download sources.")}</p>}</FieldGroup>}
+        disabled={busy} zh={zh} fill={wizardWorkspace} translationEnabled={translationEnabled} translationProvider="ai" skillFilter={wizard.inspection?.skillFilter} warnings={wizard.inspection?.warnings.map(w=>installExclusionMessage(w,zh) || displayPath(w))}/>}
+      {wizard.step === 2 && (!wizard.syncSkill || wizard.syncReview) && <FieldGroup className="min-h-0 flex-1 gap-4">{wizard.syncSkill && wizard.syncReview && !syncReady && <Alert><InfoIcon aria-hidden="true" /><AlertTitle>{wizard.syncReview.state === "different" ? t("本地技能与来源内容不一致", "Source and local content differ") : wizard.syncReview.state === "unknown" ? t("无法读取同步内容", "Content could not be verified") : t("共享目录存在冲突", "Shared folder conflict")}</AlertTitle><AlertDescription>{t("请重新检查技能和目标目录。", "Click Check again to read the current skill and target folders.")}</AlertDescription></Alert>}<div className="grid shrink-0 gap-4 sm:grid-cols-2"><Field className="gap-2"><FieldLabel className="flex h-5 items-center text-xs text-muted-foreground">{t("安装范围", "Installation scope")}</FieldLabel><Choice label={t("安装范围", "Installation scope")} className="w-full" disabled={busy} value={wizard.target.projectPath ?? "global"} options={scopeOptions} onChange={(value) => void changeWizardTarget(chooseScope(value))} /></Field><InstallModeField compact zh={zh} disabled={busy} mode={wizard.copy ? "copy" : "symlink"} copyOnly={wizardCopyOnly} copyReason={t("Eve 仅支持文件复制。", "Eve uses independent folders and file copies.")} onChange={mode => setWizard({ ...wizard, copy: mode === "copy" })} /></div>{syncReady && <AgentPicker key={wizard.target.projectPath ?? "global"} usualIds={wizard.syncSkill ? undefined : installTargets.filter(isVisible).map(a=>a.id)} defaultStatus={installTargets.some(a=>a.installationStatus==="confirmed") && !installTargets.some(a=>wizard.agents.includes(a.id) && a.installationStatus!=="confirmed")?"confirmed":"all"} unavailable={syncUnavailable} fill home={home} agents={installTargets} selected={wizard.agents} disabled={busy || !syncReady} zh={zh} onChange={agents => setWizard({...wizard,agentsChosen:true,agents: agents.filter(id => !syncUnavailable?.[id])})} />}{wizard.agents.includes("eve") && <div className="flex flex-col gap-2 rounded-md border p-3 text-sm"><p className="font-medium">{t("Eve 安装位置", "Eve destinations")}</p>{["root", ...(wizard.catalog.find((a) => a.id === "eve")?.subagents ?? [])].map((slot) => <label className="flex items-center gap-2" key={slot}><Checkbox disabled={busy} checked={wizard.eveSubagents.includes(slot)} onCheckedChange={() => setWizard({ ...wizard, eveSubagents: toggle(wizard.eveSubagents, slot) })} />{slot === "root" ? t("根智能体", "Root Agent") : slot}</label>)}<p className="text-xs text-muted-foreground">{t("转换为 Eve 技能格式后安装到所选位置。", "Eve converts skill documents and installs only to the selected destinations.")}</p></div>}{wizard.inspection?.provider && <p className="text-xs text-muted-foreground">{t("Eve 不支持通过下载链接安装。", "Eve does not support download sources.")}</p>}</FieldGroup>}
       {wizard.step === 3 && <InstallReview sync={!!wizard.syncOrigin} readers={wizard.catalog.filter(agent => agent.sharedDirectory && agent.installationStatus === "confirmed")} name={installName} onNameChange={value => setWizard({ ...wizard, installName: { value } })} busy={busy} source={wizard.source} target={wizard.target} skills={(wizard.inspection?.skills ?? []).filter(skill => wizard.skills.includes(skill.name))} agents={orderAgents(wizard.catalog, preferences.agentOrder).filter(agent => wizard.agents.includes(agent.id))} mode={wizard.copy || wizardCopyOnly ? "copy" : "symlink"} eveSubagents={wizard.eveSubagents} overwrites={Object.entries(wizard.syncReview?.blockedAgents ?? {}).filter(([,state])=>state!=="matching").map(([id])=>id)} home={home} zh={zh} />}
       {wizard.step === 4 && resultView(false)}
       <ModalActions>{wizard.syncSkill && wizard.step < 4 && <Button variant="outline" disabled={busy} onClick={() => { inspectionRequest.current++; setWizard(null); }}>{t("取消", "Cancel")}</Button>}{wizard.syncSkill && wizard.syncReview && !syncReady && wizard.syncOrigin?.target.scope === target.scope && wizard.syncOrigin.target.projectPath === target.projectPath && <Button variant="outline" disabled={busy} onClick={() => { setWizard(null); void checkUpdates(); }}>{t("检查更新", "Check updates")}</Button>}{wizard.step > (wizard.syncSkill ? 2 : 0) && wizard.step < 4 && <Button variant="outline" disabled={busy} onClick={() => setWizard({ ...wizard, step: wizard.step - 1, installName: wizard.installName && { value: wizard.installName.value } })}>{t("上一步", "Back")}</Button>}{wizard.syncSkill && (!wizard.syncReview || !syncReady) && wizard.step < 4 ? <Button disabled={busy} onClick={() => void inspectSource()}>{busy ? t("正在检查…", "Inspecting…") : t("重新检查", "Check again")}</Button> : wizard.step === 0 ? <Button disabled={busy || !wizard.source.trim()} onClick={() => void inspectSource()}>{busy ? t("正在检查…", "Inspecting…") : t("检查来源", "Inspect source")}</Button> : wizard.step < 3 ? <Button disabled={busy || (wizard.step === 1 ? !wizard.skills.length : !wizard.agents.length || wizard.agents.includes("eve") && !wizard.eveSubagents.length)} onClick={() => setWizard({ ...wizard, step: wizard.step + 1 })}>{t("下一步", "Next")}</Button> : wizard.step === 3 ? <Button disabled={busy || !syncReady || !!installName?.issue} onClick={() => void execute({ rename: installName?.rename, syncOrigin: wizard.syncOrigin, target: wizard.target, action: "add", source: wizard.source, skills: wizard.skills, agents: wizard.syncOrigin ? wizard.agents : installAgentIds(wizard.agents, wizard.catalog, wizard.copy), copy: wizard.copy || wizardCopyOnly, eveSubagents: wizard.agents.includes("eve") ? wizard.eveSubagents : [], includeInternal: wizard.includeInternal, inspectionSession: wizard.inspection?.sessionId, sourceHashes: Object.fromEntries((wizard.inspection?.skills ?? []).filter((skill) => wizard.skills.includes(skill.name)).map((skill) => [skill.name, skill.selectionFingerprint])) })}>{busy ? (wizard.syncSkill ? t("同步中…", "Syncing…") : t("安装中…", "Installing…")) : wizard.syncSkill ? t("确认同步", "Confirm sync") : t("确认安装", "Confirm installation")}</Button> : <>{resultActions()}<Button onClick={() => { setWizard(null); setResult(null); }}>{t("完成", "Done")}</Button></>}</ModalActions></div>}</Modal>

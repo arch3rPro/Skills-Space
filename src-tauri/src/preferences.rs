@@ -49,6 +49,16 @@ pub enum InstallMode {
     Copy,
 }
 
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct InstallDefaults {
+    pub standard_scan: bool,
+    pub agents: Vec<String>,
+    #[serde(rename = "blocked", skip_serializing)]
+    pub legacy_blocked: Vec<String>,
+    pub exclude: Vec<String>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Preferences {
@@ -64,6 +74,8 @@ pub struct Preferences {
     pub store_page_size: usize,
     #[serde(default)]
     pub install_mode: InstallMode,
+    #[serde(default)]
+    pub install_defaults: InstallDefaults,
     #[serde(default)]
     pub workshop_directory: Option<String>,
     #[serde(default)]
@@ -124,6 +136,7 @@ impl Default for Preferences {
             language: "zh-CN".into(),
             store_page_size: default_store_page_size(),
             install_mode: InstallMode::default(),
+            install_defaults: InstallDefaults::default(),
             workshop_directory: None,
             workshop_history_paths: vec![],
             projects: vec![],
@@ -154,6 +167,18 @@ pub(crate) fn workshop_path(
         _ => Err("Workshop directory must be an absolute path or a ~/ path.".into()),
     }
 }
+fn decode_preferences(bytes: &[u8]) -> Result<Preferences, String> {
+    let mut prefs: Preferences = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    for id in std::mem::take(&mut prefs.install_defaults.legacy_blocked) {
+        prefs.install_defaults.agents.retain(|agent| agent != &id);
+        prefs.visible_agents.retain(|agent| agent != &id);
+        if !prefs.hidden_agents.contains(&id) {
+            prefs.hidden_agents.push(id);
+        }
+    }
+    Ok(prefs)
+}
+
 pub fn read(app: &AppHandle) -> Result<Preferences, String> {
     let path = app
         .path()
@@ -161,7 +186,7 @@ pub fn read(app: &AppHandle) -> Result<Preferences, String> {
         .map_err(|e| e.to_string())?
         .join("preferences-v2.json");
     match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Ok(bytes) => decode_preferences(&bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Preferences::default()),
         Err(error) => Err(error.to_string()),
     }
@@ -425,15 +450,37 @@ mod install_mode_tests {
     use super::*;
 
     #[test]
+    fn migrates_blocked_agents_once() {
+        let mut value = serde_json::to_value(Preferences::default()).unwrap();
+        value["visibleAgents"] = serde_json::json!(["pi", "cursor"]);
+        value["installDefaults"] = serde_json::json!({"agents":["pi","cursor"], "blocked":["cursor","cursor"]});
+        let prefs = decode_preferences(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(prefs.hidden_agents, ["cursor"]);
+        assert_eq!(prefs.visible_agents, ["pi"]);
+        assert_eq!(prefs.install_defaults.agents, ["pi"]);
+        assert!(serde_json::to_value(prefs).unwrap()["installDefaults"].get("blocked").is_none());
+    }
+
+
+    #[test]
     fn install_modes_round_trip_and_invalid_modes_are_rejected() {
         for mode in [InstallMode::Symlink, InstallMode::Copy] {
             let p = Preferences {
                 install_mode: mode,
+                install_defaults: InstallDefaults {
+                    standard_scan: true,
+                    agents: vec!["codex".into()],
+                    legacy_blocked: vec![],
+                    exclude: vec!["skip-*".into()],
+                },
                 ..Preferences::default()
             };
             let saved = serde_json::to_vec(&p).unwrap();
             let restored: Preferences = serde_json::from_slice(&saved).unwrap();
             assert_eq!(restored.install_mode, mode);
+            assert!(restored.install_defaults.standard_scan);
+            assert_eq!(restored.install_defaults.agents, ["codex"]);
+            assert_eq!(restored.install_defaults.exclude, ["skip-*"]);
         }
         assert!(serde_json::from_str::<Preferences>(r#"{"theme":"dark","language":"en","projects":[],"hiddenAgents":[],"installMode":"other"}"#).is_err());
     }

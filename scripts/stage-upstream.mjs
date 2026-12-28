@@ -28,8 +28,7 @@ copyFileSync(resolve("scripts/prepare-upstream-download.mjs"), `${destination}/p
 copyFileSync(resolve("scripts/inspect-eve.mjs"), `${destination}/inspect-eve.mjs`);
 copyFileSync(resolve("scripts/inspect-upstream-plugins.mjs"), `${destination}/inspect-upstream-plugins.mjs`);
 copyFileSync(resolve("scripts/upstream-readonly.mjs"), `${destination}/upstream-readonly.mjs`);
-copyFileSync(resolve("scripts/edit-install-config.mjs"), `${destination}/edit-install-config.mjs`);
-copyFileSync(resolve("scripts/inspect-install-config.mjs"), `${destination}/inspect-install-config.mjs`);
+copyFileSync(resolve("scripts/match-skill-exclusions.mjs"), `${destination}/match-skill-exclusions.mjs`);
 copyFileSync(resolve("scripts/inspect-upstream-discovery.mjs"), `${destination}/inspect-upstream-discovery.mjs`);
 copyFileSync(resolve("scripts/inspect-upstream-provider.mjs"), `${destination}/inspect-upstream-provider.mjs`);
 copyFileSync(resolve("scripts/workshop-builtins.mjs"), `${destination}/workshop-builtins.mjs`);
