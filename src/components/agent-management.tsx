@@ -31,7 +31,7 @@ export function AgentManagement(props: Props) {
   const slots = useRef<{ id: string; rect: DOMRect }[]>([]);
   const positions = useRef(new Map<string, DOMRect>());
   const animations = useRef(new Map<string, Animation>());
-  const gesture = useRef<{ id: string; target: string; x: number; y: number; active: boolean; offsetX: number; offsetY: number; listTop: number } | null>(null);
+  const gesture = useRef<{ pointerId: number; id: string; target: string; x: number; y: number; active: boolean; offsetX: number; offsetY: number; listTop: number } | null>(null);
   const status=props.status,setStatus=props.onStatus;
   const [preview, setPreview] = useState<string[] | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -149,41 +149,50 @@ export function AgentManagement(props: Props) {
       <Select value={status} disabled={disabled || loading} onValueChange={value => { cancel(); setStatus(value); }}><SelectTrigger className="filter-trigger" aria-label={t("按安装状态筛选", "Filter by installation status")}><FilterSelectSizer>{[t("全部","All"),t("已安装","Installed"),t("仅发现配置","Configuration found"),t("未检测到","Not detected")]}</FilterSelectSizer><SelectValue /></SelectTrigger><SelectContent><SelectGroup>{[["all",t("全部", "All")],["confirmed",t("已安装", "Installed")],["configurationOnly",t("仅发现配置", "Configuration found")],["notFound",t("未检测到", "Not detected")]].map(([value,label])=><SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent></Select>
       <Button className="ml-auto" variant="ghost" disabled={disabled || loading} aria-busy={loading} onClick={props.onRefresh}><RefreshCwIcon data-icon="inline-start" aria-hidden="true" className={loading ? "animate-spin motion-reduce:animate-none" : undefined} />{t("重新检测", "Detect again")}</Button>
     </div>
-    <div ref={list} className="flex flex-col gap-6">
+    <div ref={list} className="flex flex-col gap-6"
+      onPointerMove={event => {
+        const current = gesture.current;
+        if (!current || current.pointerId !== event.pointerId) return;
+        if (!current.active) {
+          if (Math.hypot(event.clientX - current.x, event.clientY - current.y) <= 8) return;
+          if (event.pointerType !== "mouse") { cancel(); return; }
+          if (hold.current) clearTimeout(hold.current);
+          hold.current = null;
+          beginDrag();
+        }
+        current.x = event.clientX;
+        current.y = event.clientY;
+        destinationAt(current.x, current.y);
+      }}
+      onPointerUp={event => {
+        const current = gesture.current;
+        if (!current || current.pointerId !== event.pointerId) return;
+        const dropped = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-agent-id]");
+        const inside = dropped && event.currentTarget.contains(dropped) && agentSupportGroup(dropped.dataset.agentId ?? "") === agentSupportGroup(current.id);
+        const next = !disabled && !loading && current.active && inside && current.id !== current.target
+          ? moveAgentWithinSupport(agents, order, current.id, current.target) : null;
+        cancel();
+        if (next) saveOrder(next, current.id);
+      }}
+      onPointerCancel={event => { if (gesture.current?.pointerId === event.pointerId) cancel(); }}
+      onLostPointerCapture={event => { if (gesture.current?.pointerId === event.pointerId) cancel(); }}
+    >
       {(["enhanced", "standard"] as const).map(group => { const grouped = items.filter(agent => agentSupportGroup(agent.id) === group); return grouped.length > 0 && <section key={group} aria-label={group === "enhanced" ? t("深度支持", "Enhanced integration") : t("通用支持", "General support")} className="flex flex-col gap-3"><h2 className="text-sm font-medium text-muted-foreground">{group === "enhanced" ? t("深度支持", "Enhanced integration") : t("通用支持", "General support")}</h2><div className="agent-management-list">{grouped.map(agent => {
         const countLabel = `${counts.get(agent.id) ?? 0} ${t("个已安装技能", "installed skills")}`;
         return <div key={agent.id} data-agent-id={agent.id} className={cn("agent-management-row", dragging === agent.id && "opacity-20")}>
           <button type="button" className="agent-drag-handle flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring" disabled={disabled || loading} aria-label={t(`长按拖动排序 ${agent.name}，也可使用方向键`, `Hold to reorder ${agent.name}, or use arrow keys`)} aria-pressed={dragging === agent.id}
             onPointerDown={event => {
-              if (event.button !== 0 || disabled || loading) return;
-              cancel(); const handle = event.currentTarget; const pointer = event.pointerId; handle.focus({preventScroll:true});
-              const rect = handle.closest<HTMLElement>("[data-agent-id]")?.getBoundingClientRect(); if (!rect) return;
-              gesture.current = {id: agent.id, target: agent.id, x: event.clientX, y: event.clientY, active: false, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top, listTop: 0};
-              handle.setPointerCapture(pointer);
-              hold.current = setTimeout(() => {
-                if (!gesture.current) return;
-                beginDrag();
-                if (handle.isConnected) handle.setPointerCapture(pointer);
-              }, 350);
-            }}
-            onPointerMove={event => {
-              const current = gesture.current; if (!current) return;
-              if (!current.active) {
-                if (Math.hypot(event.clientX - current.x, event.clientY - current.y) <= 8) return;
-                if (event.pointerType !== "mouse") { cancel(); return; }
-                if (hold.current) clearTimeout(hold.current); hold.current = null;
-                beginDrag();
-              }
-              current.x = event.clientX; current.y = event.clientY; destinationAt(current.x,current.y);
-            }}
-            onPointerUp={event => {
-              const current = gesture.current;
-              const dropped = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-agent-id]");
-              const inside = !!dropped && list.current?.contains(dropped) && !!current && agentSupportGroup(dropped.dataset.agentId ?? "") === agentSupportGroup(current.id);
-              const next = !disabled && !loading && current?.active && inside && current.id !== current.target ? moveAgentWithinSupport(agents, order, current.id, current.target) : null;
+              const container = list.current;
+              if (!container || event.button !== 0 || !event.isPrimary || disabled || loading) return;
               cancel();
-              if (next && current) saveOrder(next, current.id);
-            }} onPointerCancel={cancel} onLostPointerCapture={cancel}
+              const handle = event.currentTarget;
+              handle.focus({preventScroll:true});
+              const rect = handle.closest<HTMLElement>("[data-agent-id]")?.getBoundingClientRect(); if (!rect) return;
+              gesture.current = {pointerId: event.pointerId, id: agent.id, target: agent.id, x: event.clientX, y: event.clientY, active: false, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top, listTop: 0};
+              // Preview reordering can detach the handle and drop its pointer capture.
+              container.setPointerCapture(event.pointerId);
+              hold.current = setTimeout(beginDrag, 350);
+            }}
             onKeyDown={event => {
               if (event.key === "Escape") { cancel(); return; }
               if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
