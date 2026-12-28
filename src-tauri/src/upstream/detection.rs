@@ -549,7 +549,7 @@ mod coverage_tests {
         .unwrap();
         assert_eq!(
             definitions.len(),
-            79,
+            78,
             "review new upstream Agent definitions before upgrading"
         );
         for definition in &definitions {
