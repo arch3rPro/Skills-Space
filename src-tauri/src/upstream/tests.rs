@@ -2385,6 +2385,41 @@ fn independent_sources_keep_update_results_ordered_and_read_only() {
         .contains("a-current.invalid/team/repo.git"));
 }
 
+#[cfg(unix)]
+#[test]
+fn agy_shared_files_do_not_imply_two_more_configured_products() {
+    use super::detection::InstallationStatus::{Confirmed, ConfigurationOnly, NotFound};
+    use std::os::unix::fs::PermissionsExt;
+    let home = TemporaryDirectory::new().unwrap();
+    let e = engine(&home.0);
+    let root = home.0.join(".gemini");
+    for dir in ["antigravity-cli", "config/skills"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    for file in ["config/config.json", "settings.json", "GEMINI.md"] {
+        fs::write(root.join(file), "{}").unwrap();
+    }
+    let bin = home.0.join(".local/bin/agy");
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let agents = e.agents(&global()).unwrap();
+    let find = |id: &str| agents.iter().find(|a| a.id == id).unwrap();
+    assert_eq!(find("antigravity-cli").installation_status, Confirmed);
+    for id in ["antigravity", "gemini-cli"] {
+        assert!(find(id).detected);
+        assert_eq!(find(id).installation_status, NotFound);
+        assert!(find(id).configuration_directories.is_empty());
+    }
+    for dir in ["antigravity-ide", "skills"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let agents = e.agents(&global()).unwrap();
+    for id in ["antigravity", "gemini-cli"] {
+        assert_eq!(agents.iter().find(|a| a.id == id).unwrap().installation_status, ConfigurationOnly);
+    }
+}
+
 #[test]
 fn gemini_configuration_needs_more_than_antigravity_home() {
     use super::detection::InstallationStatus;

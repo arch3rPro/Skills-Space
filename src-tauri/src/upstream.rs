@@ -794,6 +794,23 @@ impl Engine {
                 subagents,
             });
         }
+        // agy shares Gemini's home and used the IDE's skill directory.
+        // Keep the CLI's lifecycle probes intact. Only narrow the displayed evidence.
+        use detection::InstallationStatus::{ConfigurationOnly, Confirmed, NotFound};
+        if result.iter().any(|a| a.id == "antigravity-cli" && a.installation_status == Confirmed) {
+            let root = self.home.join(".gemini");
+            for agent in result.iter_mut().filter(|a| a.installation_status == ConfigurationOnly) {
+                let distinct = match agent.id.as_str() {
+                    "antigravity" => root.join("antigravity-ide").is_dir() || root.join("antigravity").is_dir(),
+                    "gemini-cli" => root.join("skills").is_dir(),
+                    _ => continue,
+                };
+                if !distinct {
+                    agent.installation_status = NotFound;
+                    agent.configuration_directories.clear();
+                }
+            }
+        }
         track(dsh::harness_home(self));
         result.push(dsh::agent(self, target, &detection)?);
         Ok(result)
