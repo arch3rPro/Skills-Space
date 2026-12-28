@@ -1,6 +1,7 @@
 import { forwardRef, useImperativeHandle, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { EyeIcon, EyeOffIcon } from "lucide-react";
+import { AlertCircleIcon, CircleCheckIcon, EyeIcon, EyeOffIcon } from "lucide-react";
+import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldContent, FieldLabel, FieldDescription } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
@@ -304,16 +305,18 @@ export const TranslationSettings = forwardRef<SettingsForm, Props>(function Tran
               )}
             </FieldDescription>
             {tested && (
-              <p role="status" className="text-sm">
-                {t("连接成功，可以使用该模型翻译。", "Connection successful. The model returned a translation.")}
-              </p>
+              <Alert role="status" className="border-agent-installed/25 bg-agent-installed/10 text-agent-installed">
+                <CircleCheckIcon aria-hidden="true" />
+                <AlertTitle>{t("连接成功", "Connection successful")}</AlertTitle>
+              </Alert>
             )}
           </>
         )}
         {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
+          <Alert variant="destructive" className="border-destructive/20 bg-destructive/5">
+            <AlertCircleIcon aria-hidden="true" />
+            <AlertTitle className="min-w-0 break-words text-foreground">{error}</AlertTitle>
+          </Alert>
         )}
         {draft && (
           <div className="flex flex-wrap items-center gap-2">
