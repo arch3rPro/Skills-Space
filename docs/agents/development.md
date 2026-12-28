@@ -1,6 +1,8 @@
 # Development map
 
-Status: Active guidance. Reviewed 2026-10-14.
+Status: Active guidance.
+
+Use a distinct Tauri identifier for local builds that write new preference fields. Debug and release builds with the same identifier share preferences. The 0.3.0 reader rejects `installDefaults` at startup. Upgrade the installed app to 0.3.1 before reusing that profile. Preserve the preferences file. See [updater testing](release.md#testing-in-app-updates-on-macos) for a disposable build.
 
 ## Active runtime
 

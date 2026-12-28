@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="#download-and-update">Download v0.3.1</a> ·
   <a href="#features">Features</a> ·
   <a href="#agent-integrations">Agent integrations</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -53,14 +54,14 @@ DSH enable/disable and invocation controls use a companion plugin installed thro
 
 ### General support
 
-Installation and maintenance follow the agent definitions in the pinned **skills CLI 1.7.4**, including Claude Code, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Windsurf, Cline, and Roo Code.
+Installation and maintenance follow the agent definitions in the pinned **skills CLI 1.12.2**, including Claude Code, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Windsurf, Cline, and Roo Code.
 
 <details>
 <summary>View all 75 generally supported agents</summary>
 
 | Agent | Agent | Agent | Agent |
 | --- | --- | --- | --- |
-| AdaL | AiderDesk | Amp | Antigravity |
+| AdaL | AiderDesk | Amp | Antigravity IDE |
 | Antigravity CLI | AstrBot | Augment | Autohand Code CLI |
 | Claude Code | Cline | Code Studio | CodeArts Agent |
 | CodeBuddy | Codemaker | Command Code | Continue |
@@ -68,21 +69,29 @@ Installation and maintenance follow the agent definitions in the pinned **skills
 | Devin for Terminal | Dexto | Droid | Eve |
 | Firebender | ForgeCode | fx | Gemini CLI |
 | GitHub Copilot | Goose | Grok Build | IBM Bob |
-| iFlow CLI | inference.sh | Jazz | Junie |
-| Kilo Code | Kimchi | Kimi Code CLI | Kiro CLI |
-| Kode | Lingma | Loaf | MCPJam |
-| MiniMax Code | Mistral Vibe | Moxby | Mux |
-| Neovate | Ona | OpenClaw | OpenCode |
-| OpenHands | Pochi | Posit Assistant | PromptScript |
-| Qoder | Qoder CN | Qwen Code | Reasonix |
-| Replit | Roo Code | Rovo Dev | Sarvam Code |
-| Tabnine CLI | Terramind | Tinycloud | Trae |
-| Trae CN | Warp | Windsurf | ZCode |
+| inference.sh | Jazz | Junie | Kilo Code |
+| Kimchi | Kimi Code CLI | Kiro CLI | Kode |
+| Lingma | Loaf | MCPJam | MiniMax Code |
+| Mistral Vibe | Moxby | Mux | Neovate |
+| Ona | OpenClaw | OpenCode | OpenHands |
+| Pochi | Posit Assistant | PromptScript | Qoder |
+| Qoder CN | Qwen Code | Reasonix | Replit |
+| Roo Code | Rovo Dev | Sarvam Code | Tabnine CLI |
+| Terramind | Tinycloud | Trae | Trae CN |
+| Universal | Warp | Windsurf | ZCode |
 | Zed | Zencoder | Zenflow |  |
 
 </details>
 
 ## Quick start
+
+### Download and update
+
+[macOS Apple Silicon](https://github.com/arch3rPro/Skills-Space/releases/download/v0.3.1/Skills-Space_0.3.1_macos-arm64.dmg) · [macOS Intel](https://github.com/arch3rPro/Skills-Space/releases/download/v0.3.1/Skills-Space_0.3.1_macos-x64.dmg) · [Windows x64](https://github.com/arch3rPro/Skills-Space/releases/download/v0.3.1/Skills-Space_0.3.1_windows-x64.exe) · [Linux x64 AppImage](https://github.com/arch3rPro/Skills-Space/releases/download/v0.3.1/Skills-Space_0.3.1_linux-x64.AppImage) · [Linux x64 DEB](https://github.com/arch3rPro/Skills-Space/releases/download/v0.3.1/Skills-Space_0.3.1_linux-x64.deb)
+
+Upgrading from **0.3.0 or earlier**? Quit the app and download the installer for your platform. On macOS, replace the old app in Applications. If an older build fails to start after you tried a newer build, install the current release and keep your preferences.
+
+Starting with **0.3.1**, go to **Settings → General → About → Check updates**. Supported builds verify the update signature before installation. For DEB installations, download the new package manually. [Read the 0.3.1 release notes](./docs/releases/0.3.1.md)
 
 ### Source setup
 
@@ -104,7 +113,9 @@ The commands above use a POSIX shell. `tauri dev` prepares the bundled CLI and s
 3. Inspect the source, select skills and target agents, and review the installation settings.
 4. Confirm, then inspect the results in your skill collection or the agent's page.
 
-The app detects Node automatically and prepares a compatible version when needed. You can also select one manually in **Settings → Global**.
+Skills Space detects Node.js automatically. If no compatible version is found, select one or start installation in **Settings → General**. Checking again does not install Node.js.
+
+In the skill installation settings, preselect agents, choose whether to scan subdirectories, and filter skills by name. You can pick different agents for a single installation. Skills Space does not automatically apply or edit skills CLI configuration files.
 
 ## Development
 

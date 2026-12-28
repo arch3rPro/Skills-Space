@@ -1,6 +1,12 @@
 # Release workflow
 
-The latest stable release is [v0.3.0](https://github.com/arch3rPro/Skills-Space/releases/tag/v0.3.0). Use [the 0.3.1 release notes](../releases/0.3.1.md) for the next release. Historical preparation records below retain their original status.
+The latest stable release is [v0.3.1](https://github.com/arch3rPro/Skills-Space/releases/tag/v0.3.1). See the [release notes](../releases/0.3.1.md), [main build](https://github.com/arch3rPro/Skills-Space/actions/runs/52229511984), [macOS arm64 build](https://github.com/arch3rPro/Skills-Space/actions/runs/52234537765) and [release assembly](https://github.com/arch3rPro/Skills-Space/actions/runs/52239982626).
+
+## Testing in-app updates on macOS
+
+The original 0.3.0 app requires a manual upgrade. To test update discovery against 0.3.1, build current source with a temporary Tauri JSON override passed via `--config`. Set a distinct product name and bundle identifier, version `0.3.0`, and the release's verified public updater key in `plugins.updater.pubkey`. Keep the repository version unchanged. Run a disposable copy outside Applications. Check that About shows the lower version and offers 0.3.1 after checking for updates.
+
+Record discovery separately from download, signature verification, installation and restart. Installing the official update replaces the test bundle and restores the production identifier. Close the production app before testing that step.
 
 ## Authorization and triggers
 
