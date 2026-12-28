@@ -141,7 +141,7 @@ function lifecycleFixture(t, source, packed = false, isolatedSource = false) {
     else {
       mkdirSync(join(installed, "dist"));
       for (const name of ["managed.mjs", "marketplace.mjs"]) writeFileSync(join(installed, name), readFileSync(new URL(`../packages/dsh-skills-space/${name}`, import.meta.url)));
-      for (const [source, name] of [["update-git.mjs", "update-git.mjs"], ["prepare-skill-tree.mjs", "prepare-skill-tree.mjs"], ["install-reviewed-git.mjs", "install-reviewed-git.mjs"], ["inspect-upstream-discovery.mjs", "discover.mjs"], ["inspect-upstream-source.mjs", "source.mjs"], ["inspect-upstream-provider.mjs", "provider.mjs"], ["prepare-upstream-download.mjs", "download.mjs"], ["upstream-readonly.mjs", "upstream-readonly.mjs"], ["edit-install-config.mjs", "edit-install-config.mjs"], ["dsh-skill-version.mjs", "dsh-skill-version.mjs"]]) writeFileSync(join(installed, "dist", name), readFileSync(new URL(source, import.meta.url)));
+      for (const [source, name] of [["update-git.mjs", "update-git.mjs"], ["prepare-skill-tree.mjs", "prepare-skill-tree.mjs"], ["install-reviewed-git.mjs", "install-reviewed-git.mjs"], ["inspect-upstream-discovery.mjs", "discover.mjs"], ["inspect-upstream-source.mjs", "source.mjs"], ["inspect-upstream-provider.mjs", "provider.mjs"], ["prepare-upstream-download.mjs", "download.mjs"], ["upstream-readonly.mjs", "upstream-readonly.mjs"], ["dsh-skill-version.mjs", "dsh-skill-version.mjs"]]) writeFileSync(join(installed, "dist", name), readFileSync(new URL(source, import.meta.url)));
       writeFileSync(join(installed, "dist", "agents.json"), JSON.stringify(readUpstreamAgents(readFileSync(join(dirname(cliPackage), upstreamChunk), "utf8"))));
     }
     mkdirSync(join(installed, "node_modules"));
@@ -259,7 +259,6 @@ test("the final archive matches current Host, Client and freshly derived helper 
   assert.deepEqual(read("dist/download.mjs"), readFileSync(new URL("./prepare-upstream-download.mjs", import.meta.url)));
   assert.deepEqual(read("dist/discover.mjs"), readFileSync(new URL("./inspect-upstream-discovery.mjs", import.meta.url)));
   assert.deepEqual(read("dist/source.mjs"), readFileSync(new URL("./inspect-upstream-source.mjs", import.meta.url)));
-  assert.deepEqual(read("dist/edit-install-config.mjs"), readFileSync(new URL("./edit-install-config.mjs", import.meta.url)));
   assert.deepEqual(read("dist/upstream-readonly.mjs"), readFileSync(new URL("./upstream-readonly.mjs", import.meta.url)));
   assert.deepEqual(read("dist/policy-state.mjs"), readFileSync(new URL("./dsh-skill-policy/state.mjs", import.meta.url)));
   assert.deepEqual(read("dist/directory-config.mjs"), readFileSync(new URL("./dsh-directory-config.mjs", import.meta.url)));
@@ -637,7 +636,7 @@ test("installation follows source, skills, target and review steps and recovers 
   const destination = { preset: "fixture", workspace: "project-a" };
   const state = {}, setters = Object.fromEntries(["Busy", "Message", "Uncertain", "Plan", "Result", "Selected", "Requested", "Step", "PlanDestination"].map(key => [`set${key}`, value => { state[key] = value; }]));
   const environment = {
-    ...setters, policy:undefined, disabled:false, installName:undefined, setDraft:()=>{}, step: 0, includeInternal: true, busy: false, eligible: true, destination, source: " /fixture/source ", selected: ["done", "unfinished"],
+    ...setters, disabled:false, installName:undefined, setDraft:()=>{}, step: 0, includeInternal: true, busy: false, eligible: true, destination, source: " /fixture/source ", selected: ["done", "unfinished"],
     requested: ["unfinished"], plan: undefined, t: zh => zh,
     notifySuccess: () => assert.fail("Recovery must not announce an unverified installation"),
     preview: async (source, target, internal) => { assert.equal(source, "/fixture/source"); assert.deepEqual(target, destination); assert.equal(internal, true); return { token: "retry", skills: [{ name: "done" }, { name: "unfinished" }] }; },
@@ -1570,7 +1569,7 @@ test("read deadlines finish loading and cleanup cancellation does not report a f
   assert.equal(state, undefined);
 });
 
-test("install config merges origins, filters before selection and refuses stale or excluded DSH writes", t => {
+test("DSH ignores global and project CLI files during preview and installation", t => {
   lifecycleFixture(t, String.raw`
     import assert from "node:assert/strict";
     import { mkdir, writeFile, readFile } from "node:fs/promises";
@@ -1581,7 +1580,6 @@ test("install config merges origins, filters before selection and refuses stale 
     const project = join(root, "project"), source = join(root, "source"), target = {path:project};
     await mkdir(project);
     const file = join(project, "skills.config.yaml");
-    assert.equal((await lifecycle.configuration(target)).version, null);
     await assert.rejects(readFile(file), {code:"ENOENT"});
     await mkdir(join(root,"home/.config/skills"),{recursive:true});
     await writeFile(join(root,"home/.config/skills/config.yaml"),"scope: global\nmode: symlink\n");
@@ -1591,90 +1589,12 @@ test("install config merges origins, filters before selection and refuses stale 
       await writeFile(join(dir,"SKILL.md"),"---\nname: "+name+"\ndescription: test\n---\n");
     }
     const signal = AbortSignal.timeout(15000);
-    const inspect = async () => lifecycle.preview(source,target,signal,{configVersion:(await lifecycle.configuration(target)).version});
-    await writeFile(file,"mode: copy\nexclude: ['skip-*']\nlockfile: false\n");
-    const config = await lifecycle.configuration(target);
-    assert.equal(config.rows.find(row=>row.key==="scope").origin,"global");
-    assert.equal(config.rows.find(row=>row.key==="mode").origin,"local");
-    assert.equal((await lifecycle.preview(source,target,signal)).skills.length,2);
-    const first = await inspect();
-    assert.deepEqual(first.skills.map(skill=>skill.name),["keep"]);
-    await assert.rejects(lifecycle.install(first.token,["skip-me"],target),{message:"selection"});
-    await writeFile(file,"agents:\n  exclude: [universal]\n");
-    await assert.rejects(lifecycle.install(first.token,["keep"],target),{message:"config-changed"});
-    await assert.rejects(inspect(),{message:"config-agents"});
-    await assert.rejects(readFile(join(project,"skills-lock.json")),{code:"ENOENT"});
-    await writeFile(file,"exclude: ['*']\n");
-    await assert.rejects(inspect(),{message:"config-excluded"});
-    await writeFile(file,"mode: [\n");
-    assert.ok((await lifecycle.configuration(target)).issues.length);
-    await writeFile(file,"exclude: ['skip-*']\nlockfile: false\n");
-    const ready = await inspect();
+    const yaml = "exclude: ['*']\nlockfile: false\nagents:\n  exclude: [universal]\n";
+    await writeFile(file,yaml);
+    const ready = await lifecycle.preview(source,target,signal);
+    assert.deepEqual(ready.skills.map(skill=>skill.name).sort(),["keep","skip-me"]);
     assert.deepEqual(await lifecycle.install(ready.token,["keep"],target),{installed:["keep"],failed:false});
     assert.deepEqual(Object.keys(JSON.parse(await readFile(join(project,"skills-lock.json"),"utf8")).skills),["keep"]);
-  `,false,true);
-});
-
-test("configuration editing previews before writing and preserves inherited values, comments and backups", t => {
-  lifecycleFixture(t, String.raw`
-    import assert from 'node:assert/strict';
-    import {mkdir,writeFile,readFile,rename,chmod,symlink} from 'node:fs/promises';
-    import {join} from 'node:path';
-    const [root,module]=process.argv.slice(1);
-    const {managedLifecycle}=await import(module);
-    const api=managedLifecycle();
-    const project=join(root,'project');
-    await mkdir(project);
-    const target={path:project};
-    const open=target=>api.editConfiguration(target,{action:'open'});
-    const preview=(target,editor,changes)=>api.editConfiguration(target,{action:'preview',revision:editor.revision,changes});
-    const save=(target,editor,changes,plan)=>api.editConfiguration(target,{action:'save',revision:editor.revision,changes,token:plan.token});
-    const global=await open({});
-    assert.equal(global.exists,false);
-    const first={mode:'copy',scope:'global','agents.default':['codex']};
-    const draft=await preview({},global,first);
-    assert.ok(draft.token,JSON.stringify(draft));
-    await assert.rejects(readFile(global.path),{code:'ENOENT'});
-    assert.equal((await save({},global,first,draft)).saved,true);
-    const local=await open(target);
-    assert.equal(local.exists,false);
-    assert.equal(local.values.mode,null);
-    assert.equal((await preview(target,local,{scope:'global'})).error,'invalid');
-    assert.equal((await preview(target,local,{'agents.default':['not-an-agent']})).error,'invalid');
-    const changes={mode:'symlink',fullDepth:'false',exclude:['skip-*'],'agents.include':['codex','cursor']};
-    const proposal=await preview(target,local,changes);
-    assert.equal(proposal.values.fullDepth,false);
-    assert.equal((await save(target,local,changes,{token:'wrong'})).error,'changed');
-    await assert.rejects(readFile(local.path),{code:'ENOENT'});
-    assert.equal((await save(target,local,changes,proposal)).saved,true);
-    assert.equal((await api.configuration(target)).mode,'symlink');
-    const alias=join(project,'skills.config.yml');
-    await rename(local.path,alias);
-    const original='# keep this comment\n'+await readFile(alias,'utf8');
-    await writeFile(alias,original);
-    const existing=await open(target);
-    assert.equal(existing.path,alias);
-    const clear={mode:null,'agents.include':null};
-    const plan=await preview(target,existing,clear);
-    await writeFile(alias,original+'# concurrent edit\n');
-    assert.equal((await save(target,existing,clear,plan)).error,'changed');
-    assert.match(await readFile(alias,'utf8'),/concurrent edit/);
-    await writeFile(alias,original);
-    if(process.platform!=='win32'){
-      await chmod(alias,0o444);
-      assert.equal((await save(target,existing,clear,plan)).error,'readonly');
-      await chmod(alias,0o600);
-    }
-    const saved=await save(target,existing,clear,plan);
-    assert.equal(saved.saved,true,JSON.stringify(saved));
-    assert.equal(await readFile(saved.backup,'utf8'),original);
-    assert.match(await readFile(alias,'utf8'),/keep this comment/);
-    assert.equal((await api.configuration(target)).mode,'copy');
-    await assert.rejects(readFile(local.path),{code:'ENOENT'});
-    if(process.platform!=='win32'){
-      await rename(alias,join(root,'external.yaml'));
-      await symlink(join(root,'external.yaml'),alias);
-      assert.equal((await open(target)).error,'unsafe');
-    }
+    assert.equal(await readFile(file,"utf8"),yaml);
   `,false,true);
 });

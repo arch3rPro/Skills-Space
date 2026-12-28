@@ -79,7 +79,7 @@ async function request<T>(query: Record<string, string> = {}, options?: RequestI
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     if(error?.error==='configuration-open'&&typeof error.message==='string')throw new Error(error.message);
-    throw new Error(["config-changed","config-excluded","config-agents","destination", "directory-fields", "directory-conflict", "occupied", "source-index-limit", "source-content-limit", "source-timeout", "preview-expired", "selection", "installation-busy", "creation-directory", "creation-unverified", "creation-failed", "removal-conflict", "removal-unavailable", "policy-selection", "policy-conflict", "policy-unavailable"].includes(error?.error) ? error.error : `Skills Space request failed (${response.status})`);
+    throw new Error(["destination", "directory-fields", "directory-conflict", "occupied", "source-index-limit", "source-content-limit", "source-timeout", "preview-expired", "selection", "installation-busy", "creation-directory", "creation-unverified", "creation-failed", "removal-conflict", "removal-unavailable", "policy-selection", "policy-conflict", "policy-unavailable"].includes(error?.error) ? error.error : `Skills Space request failed (${response.status})`);
   }
   return response.json();
 }
@@ -95,7 +95,7 @@ const storeBackend: SkillStoreBackend = {
   },
 };
 
-function writeRequest<T>(action: "edit-install-config" | "install-config" | "preview" | "install" | "directories" | "create" | "removal-preview" | "remove" | "reveal" | "policy" | "open-configuration" | "open-directory" | "check-updates" | "update-preview" | "update", payload: object) {
+function writeRequest<T>(action: "preview" | "install" | "directories" | "create" | "removal-preview" | "remove" | "reveal" | "policy" | "open-configuration" | "open-directory" | "check-updates" | "update-preview" | "update", payload: object) {
   return request<T>({ action }, { method: "POST", headers: { "Content-Type": "application/json", "X-DSH-Skills-Space": action }, body: JSON.stringify(payload) });
 }
 
@@ -745,9 +745,7 @@ function Space({ config, reload, failed, t, workspace, view, chooseDirectory, in
     {failed && !config ? <><Notice title={t("无法连接技能空间", "Could not load Skills Space")} /><Button variant="outline" className="self-start" onClick={reload}>{t("重试", "Retry")}</Button></>
       : !config ? <Loading label={t("读取技能空间", "Loading Skills Space")} /> : <>
       {installation && <Installation config={config} start={installation} t={t} chooseDirectory={chooseDirectory} onClose={() => setInstallation(undefined)} onComplete={complete}
-        editConfig={(destination,edit)=>writeRequest("edit-install-config", {...destination,edit})}
-        loadConfig={destination=>writeRequest("install-config", {...destination})}
-        preview={(source, destination, includeInternal, configVersion) => writeRequest<InstallPreview>("preview", { source, ...destination, includeInternal, configVersion })}
+        preview={(source, destination, includeInternal) => writeRequest<InstallPreview>("preview", { source, ...destination, includeInternal })}
         install={(token, names, destination, rename) => writeRequest<InstallResult>("install", { token, names, ...destination, rename }).finally(onMutation)} />}
       <div className={detailOpen ? undefined : "flex min-h-0 flex-1 flex-col"}><Tabs value={scope} onValueChange={changeScope} className={detailOpen ? undefined : "min-h-0 flex-1 overflow-hidden"}>
         {!detailOpen && <TabsList variant="quiet" className="page-tabs" aria-label={t("技能空间范围", "Skills Space scope")}>

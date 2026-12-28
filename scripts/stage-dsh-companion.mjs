@@ -18,7 +18,6 @@ copyFileSync(new URL('./inspect-upstream-discovery.mjs', import.meta.url), new U
 copyFileSync(new URL('./inspect-upstream-source.mjs', import.meta.url), new URL('source.mjs', destination));
 copyFileSync(new URL('./inspect-upstream-provider.mjs', import.meta.url), new URL('provider.mjs', destination));
 copyFileSync(new URL('./prepare-upstream-download.mjs', import.meta.url), new URL('download.mjs', destination));
-copyFileSync(new URL('./edit-install-config.mjs', import.meta.url), new URL('edit-install-config.mjs', destination));
 copyFileSync(new URL('./upstream-readonly.mjs', import.meta.url), new URL('upstream-readonly.mjs', destination));
 copyFileSync(new URL('./dsh-skill-policy/state.mjs', import.meta.url), new URL('policy-state.mjs', destination));
 writeFileSync(new URL('agents.json', destination), JSON.stringify(agents.map(({ id, projectPath, globalBase, globalPath, legacyProject, legacyGlobal, globalReadsCanonical }) => ({

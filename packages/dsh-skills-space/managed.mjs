@@ -7,8 +7,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { skillVersionFromContent } from './dist/dsh-skill-version.mjs';
-import { editInstallConfig } from './dist/edit-install-config.mjs';
-import { installConfig, readUpstream, skillFolderHashes } from './dist/upstream-readonly.mjs';
+import { readUpstream, skillFolderHashes } from './dist/upstream-readonly.mjs';
 import { repository, skillName } from './marketplace.mjs';
 
 const execute = promisify(execFile);
@@ -414,13 +413,13 @@ export function managedLifecycle(withFileLock) {
     const requested = plan.alias ? [plan.alias.from] : names;
     if (plan.git) {
       return [gitInstaller, JSON.stringify({
-        ...plan.git, fullDepth: plan.fullDepth, source: plan.source, scope: plan.target.path ? 'project' : 'global',
+        ...plan.git, source: plan.source, scope: plan.target.path ? 'project' : 'global',
         skills: requested, skillPath: plan.entry?.skillPath,
         rename: plan.alias ? { [plan.alias.from]: plan.alias.to } : undefined,
       }), require.resolve('skills/package.json')];
     }
     return [cli(), 'add', plan.source, ...(plan.website ? [] : ['--json']), '--agent', 'universal', '--skill', ...requested,
-      ...(plan.alias ? ['--rename', plan.alias.to] : []), '--yes', '--copy', ...(plan.fullDepth === false ? [] : ['--full-depth']), ...(plan.target.path ? [] : ['--global'])];
+      ...(plan.alias ? ['--rename', plan.alias.to] : []), '--yes', '--copy', '--full-depth', ...(plan.target.path ? [] : ['--global'])];
   }
   function reportedInstall(args, stdout, names) {
     if (!args.includes('--json')) return true;
@@ -447,35 +446,7 @@ export function managedLifecycle(withFileLock) {
       pending.delete(root);
     }
   }
-  async function configuration(target, names) {
-    return installConfig(await upstream, target.path ?? null, names);
-  }
-  async function checkedConfig(target, version, names) {
-    const config = await configuration(target, names);
-    if (!config.version || version !== config.version) throw new InstallRejection('config-changed');
-    if (!config.allowed.includes('deepseek-harness')) throw new InstallRejection('config-agents');
-    return config;
-  }
-  async function configuredPreview(input, target, signal, options = {}) {
-    if (!options.configVersion) return preview(input, target, signal, options);
-    const { fullDepth } = await checkedConfig(target, options.configVersion);
-    const result = await preview(input, target, signal, { ...options, fullDepth });
-    const plan = plans.get(result.token);
-    try {
-      const { excluded } = await checkedConfig(target, options.configVersion, result.skills.map(skill=>skill.name));
-      result.skills = result.skills.filter(skill=>!excluded.includes(skill.name));
-      if (!result.skills.length) throw new InstallRejection('config-excluded');
-      if (excluded.length) result.warnings.push('config-excluded:' + excluded.join(', '));
-      plan.names = new Set(result.skills.map(skill=>skill.name));
-      plan.configVersion = options.configVersion;
-      plan.fullDepth = fullDepth;
-      return result;
-    } catch (error) {
-      plans.delete(result.token);
-      throw error;
-    }
-  }
-  async function preview(input, target, signal, { fullDepth = true, includeInternal = false, captureName = null, only = captureName, checkRevisions = null, fileScopes = null, updates = null, alias = null } = {}) {
+  async function preview(input, target, signal, { includeInternal = false, captureName = null, only = captureName, checkRevisions = null, fileScopes = null, updates = null, alias = null } = {}) {
     if (typeof input !== 'string' || !input.trim() || input.length > 8192) throw new InstallRejection('source');
     const packagePath = require.resolve('skills/package.json');
     const parserResult = await execute(process.execPath, [sourceParser, input.trim().startsWith('~/') ? join(homedir(), input.trim().slice(2)) : input.trim(), packagePath], {
@@ -539,7 +510,7 @@ export function managedLifecycle(withFileLock) {
         source = input.trim();
         git = { commit: revision.trim(), ref: parsed.ref };
       }
-      const { stdout } = await execute(process.execPath, [discover, checkout, resolve(checkout, parsed.subpath ?? ''), String(includeInternal), parsed.skillFilter ?? '', packagePath, String(fullDepth)], options);
+      const { stdout } = await execute(process.execPath, [discover, checkout, resolve(checkout, parsed.subpath ?? ''), String(includeInternal), parsed.skillFilter ?? '', packagePath], options);
       const { paths, warnings } = JSON.parse(stdout);
       const skills = [];
       const names = new Set();
@@ -627,22 +598,17 @@ export function managedLifecycle(withFileLock) {
           if (current !== file.revision) throw new InstallRejection('preview-expired');
         }
       }
-      const { configVersion, fullDepth } = plan;
       if (alias || plan.website) {
         // Reuse the same source inspection and upstream document rewrite as updates.
         // Compare published bytes by source name, then verify installed bytes by alias.
-        const checked = await preview(plan.source, target, AbortSignal.timeout(gitTimeout), { includeInternal: true, alias, fullDepth });
+        const checked = await preview(plan.source, target, AbortSignal.timeout(gitTimeout), { includeInternal: true, alias });
         const current = plans.get(checked.token);
         plans.delete(checked.token);
         if (!current || current.git?.commit !== plan.git?.commit || current.download !== plan.download ||
             names.some((name, index) => current.selections.get(installedNames[index]) !== plan.selections.get(name))) {
           throw new InstallRejection('preview-expired');
         }
-        plan = { ...current, fullDepth };
-      }
-      if (configVersion) {
-        const { excluded } = await checkedConfig(target, configVersion, names);
-        if (excluded.length) throw new InstallRejection('config-excluded');
+        plan = current;
       }
       const directory = await mkdtemp(join(tmpdir(), 'dsh-skills-install-'));
       const args = installArgs(plan, installedNames);
@@ -991,6 +957,5 @@ export function managedLifecycle(withFileLock) {
       return { removed, removedIds, failed: removed.length !== skills.length };
     });
   }
-  const editConfiguration = (target, request) => editInstallConfig(require.resolve('skills/package.json'), target.path ?? null, request);
-  return { configuration, editConfiguration, preview:configuredPreview, install, checkUpdates, reviewUpdate, update, reviewDiff, diffStatus, reviewRemoval, remove, create, reviewTrash, trash, protectedAgentRoots };
+  return { preview, install, checkUpdates, reviewUpdate, update, reviewDiff, diffStatus, reviewRemoval, remove, create, reviewTrash, trash, protectedAgentRoots };
 }

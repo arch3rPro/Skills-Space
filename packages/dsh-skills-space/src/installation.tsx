@@ -1,5 +1,3 @@
-import type { ConfigEdit } from "@/components/config-editor";
-import { InstallConfigPanel, configMessage, type InstallConfig } from "@/components/install-config";
 import { useId, useState, type FormEvent } from "react";
 import { AgentLogo } from "@/components/agent-logo";
 import { Modal, ModalActions } from "@/components/modal";
@@ -22,11 +20,9 @@ export type InstallationStart = { source?: string; skills?: string[]; destinatio
 export type InstallPreview = { token: string; skills: { name: string; description: string; internal?: boolean }[]; skillFilter?: string | null; warnings?: string[] };
 export type InstallResult = { installed: string[]; failed: boolean; collection?: 'managed' | 'native' };
 
-export function Installation({ config, start, editConfig, loadConfig, preview, install, chooseDirectory, onClose, onComplete, t }: {
+export function Installation({ config, start, preview, install, chooseDirectory, onClose, onComplete, t }: {
   config: Bootstrap; start: InstallationStart;
-  editConfig: (destination:Destination, edit:Parameters<ConfigEdit>[0])=>ReturnType<ConfigEdit>;
-  loadConfig: (destination: Destination) => Promise<InstallConfig>;
-  preview: (source: string, destination: Destination, includeInternal: boolean, configVersion?: string | null) => Promise<InstallPreview>;
+  preview: (source: string, destination: Destination, includeInternal: boolean) => Promise<InstallPreview>;
   install: (token: string, names: string[], destination: Destination, rename?: string) => Promise<InstallResult>;
   chooseDirectory: () => Promise<string | null>;
   onClose: () => void; onComplete: (target: Destination, collection: 'managed' | 'native') => void; t: Translate;
@@ -39,7 +35,6 @@ export function Installation({ config, start, editConfig, loadConfig, preview, i
     if (start.destination.workspace && config.workspaces.some(item => item.id === start.destination.workspace && item.installable)) return start.destination;
     return { workspace: config.installGlobal ? null : config.workspaces.find(item => item.installable)?.id ?? null };
   });
-  const [policy,setPolicy] = useState<InstallConfig>();
   const [planDestination, setPlanDestination] = useState<Destination>();
   const [includeInternal, setIncludeInternal] = useState(false);
   const [plan, setPlan] = useState<InstallPreview>();
@@ -84,7 +79,7 @@ export function Installation({ config, start, editConfig, loadConfig, preview, i
         if (!response.failed) notifySuccess(t(`已安装 ${response.installed.length} 项。`, `Installed ${response.installed.length} skills.`));
       } else {
         const inspectionTarget = eligible ? destination : { workspace: config.installGlobal ? null : config.workspaces.find(item => item.installable)?.id ?? null };
-        const inspected = await preview(source.trim(), inspectionTarget, includeInternal, policy?.version);
+        const inspected = await preview(source.trim(), inspectionTarget, includeInternal);
         setPlan(inspected); setPlanDestination(inspectionTarget);
         const wanted = step === 2 ? selected : requested;
         const preferred = inspected.skills.filter(skill => wanted.includes(skill.name)).map(skill => skill.name);
@@ -96,11 +91,6 @@ export function Installation({ config, start, editConfig, loadConfig, preview, i
       const code = error instanceof Error ? error.message : '';
       if (step === 3 && code === "occupied" && installName) {
         setDraft({ value: installName.value, occupied: true });
-        return;
-      }
-      if (code.startsWith("config-")) {
-        reset(selected.length ? selected : requested);
-        setMessage(configMessage(code, zh));
         return;
       }
       const known = ['source-index-limit', 'source-content-limit', 'source-timeout', 'occupied', 'preview-expired', 'selection', 'installation-busy', 'destination'].includes(code);
@@ -128,18 +118,13 @@ export function Installation({ config, start, editConfig, loadConfig, preview, i
         onChange={value => { setSource(expandHomePath(value, config.userHome)); reset(selected.length ? selected : requested); }}
         onBrowse={() => { void chooseDirectory().then(path => { if (path) { setSource(path); reset(selected.length ? selected : requested); } }).catch(() => notifyError(t("无法打开目录选择窗口，请手动输入路径。", "Could not open the folder picker. Enter the path directly."), zh)); }}
         includeInternal={includeInternal} onIncludeInternal={include => { setIncludeInternal(include); reset(selected.length ? selected : requested); }}/>}
-      {step === 0 && <InstallConfigPanel dsh zh={zh} disabled={busy} home={config.userHome} scope={destination.workspace ?? "global"}
-        options={[...(config.installGlobal?[{value:"global",label:t("全局","Global")}]:[]),...config.workspaces.filter(w=>w.installable).map(w=>({value:w.id,label:w.title}))]}
-        onScope={value=>{setDestination({workspace:value==="global"?null:value});setPolicy(undefined);reset(selected.length?selected:requested);}}
-        edit={request=>editConfig(destination,request)} load={()=>loadConfig(destination)} active={policy} onApply={value=>{setPolicy(value);reset(selected.length?selected:requested);}}/>}
-      {step>0 && step<4 && policy && <p className="text-xs text-muted-foreground">{t("已采用配置，DSH 使用文件复制。","Using configuration. DSH installs copies.")} {policy.fullDepth?t("完整扫描","Full scan"):t("标准扫描","Standard scan")}</p>}
       {step === 1 && plan && <InstallSelectionStep skills={plan.skills} selected={selected} onSelect={names => { setSelected(names); setDraft(undefined); }}
-        disabled={busy} zh={zh} skillFilter={plan.skillFilter} warnings={plan.warnings?.map(warning=>configMessage(warning,zh) || displayHomePath(warning,config.userHome))}/>}
+        disabled={busy} zh={zh} skillFilter={plan.skillFilter} warnings={plan.warnings?.map(warning=>displayHomePath(warning,config.userHome))}/>}
       {step === 2 && <FieldGroup>
         <div className="grid min-w-0 gap-4 sm:grid-cols-2">
           <Field><FieldLabel htmlFor={`${formId}-scope`}>{t("安装范围", "Installation scope")}</FieldLabel>
             <Choice id={`${formId}-scope`} label={t("安装范围", "Installation scope")} value={destination.workspace ?? "global"} disabled={busy}
-              onChange={value => { setDestination({ workspace: value === "global" ? null : value }); if(policy){setPolicy(undefined);reset(selected);} setMessage(""); }}
+              onChange={value => { setDestination({ workspace: value === "global" ? null : value }); setMessage(""); }}
               options={[{ value: "global", label: t("全局", "Global"), disabled: !config.installGlobal }, ...config.workspaces.map(item => ({ value: item.id, label: `${item.title}  ${item.path}`, disabled: !item.installable }))]} />
           </Field>
           <InstallModeField compact zh={zh} mode="copy" copyOnly disabled={busy} onChange={() => {}} copyReason={t("DSH 使用共享安装目录，采用文件复制。", "DSH uses one shared installation folder and file copies.")} />
