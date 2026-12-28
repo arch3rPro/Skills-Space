@@ -2,7 +2,9 @@
 
 Status: Active guidance.
 
-Use a distinct Tauri identifier for local builds that write new preference fields. Debug and release builds with the same identifier share preferences. The 0.3.0 reader rejects `installDefaults` at startup. Upgrade the installed app to 0.3.1 before reusing that profile. Preserve the preferences file. See [updater testing](release.md#testing-in-app-updates-on-macos) for a disposable build.
+Use `pnpm tauri dev` or `pnpm tauri build --debug` for local testing. Both use `src-tauri/tauri.test.conf.json` (Skills Space Test, `com.skills-space.desktop.test`). Debug binaries launched directly also redirect the production identifier to the test profile. Use a distinct identifier for additional QA builds. A normal release build uses `com.skills-space.desktop`, including local release builds. To test an optimized build with separate settings, pass `--config src-tauri/tauri.test.conf.json` to `pnpm tauri build`.
+
+Do not copy production preferences or credentials into the test profile. Identifiers isolate Tauri configuration, data and cache directories. Use a disposable HOME for tests that change skills, workshop files, projects or agent configuration. Older debug builds may still share production preferences. The 0.3.0 reader rejects `installDefaults` at startup. Upgrade the installed app to 0.3.1 before reusing that profile. Preserve the preferences file. See [updater testing](release.md#testing-in-app-updates-on-macos) for a disposable build.
 
 ## Active runtime
 

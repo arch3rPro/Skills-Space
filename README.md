@@ -133,7 +133,9 @@ pnpm build
 pnpm test:native
 ```
 
-Build a debug macOS application bundle:
+Both `pnpm tauri dev` and `pnpm tauri build --debug` use **Skills Space Test**. It starts with separate preferences, Node.js selection, translation settings and caches. Existing skills, projects on disk and agent configuration files are still shared.
+
+Build the macOS test app:
 
 ```bash
 CI=false pnpm tauri build --debug --bundles app

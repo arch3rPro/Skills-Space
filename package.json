@@ -13,7 +13,7 @@
     "stage:upstream": "node scripts/stage-upstream.mjs",
     "test:upstream": "node --experimental-strip-types --test src/lib/upstream.test.ts src/lib/agent-skill-actions.test.ts src/lib/codex.test.ts src/lib/codex-defaults.test.ts src/lib/directory-diagnostics.test.ts",
     "preview": "vite preview",
-    "tauri": "tauri",
+    "tauri": "node scripts/tauri.mjs",
     "test:native": "node scripts/test-native-ci.mjs critical",
     "test:native:full": "node scripts/test-native-ci.mjs full",
     "test:appearance": "node --experimental-strip-types --test src/lib/appearance.test.ts",

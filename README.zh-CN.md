@@ -133,7 +133,9 @@ pnpm build
 pnpm test:native
 ```
 
-构建 macOS 调试应用包：
+运行 `pnpm tauri dev` 或 `pnpm tauri build --debug` 时，应用名为 **Skills Space Test**。测试版的偏好设置、Node.js 选择、翻译配置和缓存与正式版分开保存，首次启动不会复制正式版设置。两边仍会访问同一台电脑上的技能文件、项目目录和智能体自身的配置。
+
+构建 macOS 测试版：
 
 ```bash
 CI=false pnpm tauri build --debug --bundles app

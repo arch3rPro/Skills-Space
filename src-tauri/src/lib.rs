@@ -8,6 +8,18 @@ mod window_controls;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    // Direct Cargo and Tauri CLI invocations bypass the pnpm test bundle config.
+    #[cfg(debug_assertions)]
+    let context = {
+        let mut context = context;
+        if context.config().identifier == "com.skills-space.desktop" {
+            let test: serde_json::Value =
+                serde_json::from_str(include_str!("../tauri.test.conf.json")).unwrap();
+            context.config_mut().identifier = test["identifier"].as_str().unwrap().to_owned();
+        }
+        context
+    };
     tauri::Builder::default()
         .setup(|app| {
             if app_update::application_can_update(app.handle().clone()) {
@@ -126,7 +138,7 @@ pub fn run() {
             translation::translation_has_credential,
             translation::translate_skill_segments,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Skills Space")
         .run(|_, event| {
             if matches!(event, tauri::RunEvent::Exit) {
