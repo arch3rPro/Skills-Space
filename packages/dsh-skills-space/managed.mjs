@@ -390,7 +390,7 @@ export function managedLifecycle(withFileLock) {
       autohandHome: configured('AUTOHAND_HOME', '.autohand'),
       claudeHome: configured('CLAUDE_CONFIG_DIR', '.claude'),
       grokHome: configured('GROK_HOME', '.grok'),
-      hermesHome: configured('HERMES_HOME', '.hermes'),
+      hermesHome: dirname((await upstream).shared.agents['hermes-agent'].globalSkillsDir),
       vibeHome: configured('VIBE_HOME', '.vibe'),
     };
     const roots = new Set([join(home,'.iflow/skills')]);
@@ -405,8 +405,13 @@ export function managedLifecycle(withFileLock) {
     return roots;
   }
   const cli = () => join(dirname(require.resolve('skills/package.json')), 'bin/cli.mjs');
-  const run = (args, cwd, timeout = 120000) => execute(process.execPath, [cli(), ...args], {
-    cwd, env: { ...gitEnvironment(cwd), XDG_STATE_HOME: process.env.XDG_STATE_HOME },
+  const skillsEnvironment = async directory => ({
+    ...gitEnvironment(directory),
+    XDG_STATE_HOME: process.env.XDG_STATE_HOME,
+    HERMES_HOME: dirname((await upstream).shared.agents['hermes-agent'].globalSkillsDir),
+  });
+  const run = async (args, cwd, timeout = 120000) => execute(process.execPath, [cli(), ...args], {
+    cwd, env: await skillsEnvironment(cwd),
     timeout, maxBuffer: 2 * 1024 * 1024,
   });
   function installArgs(plan, names) {
@@ -612,7 +617,7 @@ export function managedLifecycle(withFileLock) {
       }
       const directory = await mkdtemp(join(tmpdir(), 'dsh-skills-install-'));
       const args = installArgs(plan, installedNames);
-      const env = { ...gitEnvironment(directory), XDG_STATE_HOME: process.env.XDG_STATE_HOME };
+      const env = await skillsEnvironment(directory);
       let processFailed = false;
       try {
         const { stdout } = await execute(process.execPath, args, { cwd: root, env, timeout: plan.git ? gitTimeout : 120000, maxBuffer: 2 * 1024 * 1024 });
@@ -836,7 +841,7 @@ export function managedLifecycle(withFileLock) {
       }
       const directory = await mkdtemp(join(tmpdir(), 'dsh-skills-update-'));
       const args = installArgs(plan, [plan.name]);
-      const env = { ...gitEnvironment(directory), XDG_STATE_HOME: process.env.XDG_STATE_HOME };
+      const env = await skillsEnvironment(directory);
       if (process.platform !== 'win32' && plan.store && checkedSources.has(plan.store.directory)) {
         args.unshift('--import', new URL('./dist/update-git.mjs', import.meta.url).href);
         env.SKILLS_SPACE_UPDATE_GIT = JSON.stringify([{ ...plan.store, recheck: true }]);

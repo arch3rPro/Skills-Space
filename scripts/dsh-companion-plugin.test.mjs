@@ -1598,3 +1598,18 @@ test("DSH ignores global and project CLI files during preview and installation",
     assert.equal(await readFile(file,"utf8"),yaml);
   `,false,true);
 });
+
+test("DSH protects the Hermes skill root resolved by the bundled CLI", t => {
+  lifecycleFixture(t, String.raw`
+    import assert from "node:assert/strict";
+    import { join } from "node:path";
+    const [root, module] = process.argv.slice(1);
+    process.env.LOCALAPPDATA = join(root, "local");
+    process.env.HERMES_DATA_DIR_SUFFIX = "-fixture";
+    const { managedLifecycle } = await import(module);
+    const lifecycle = managedLifecycle((_path, write) => write());
+    const roots = await lifecycle.protectedAgentRoots(null);
+    const expected = process.platform === "win32" ? join(root, "local", "hermes-fixture") : join(root, "home", ".hermes-fixture");
+    assert.ok(roots.has(join(expected, "skills")));
+  `, false, true);
+});

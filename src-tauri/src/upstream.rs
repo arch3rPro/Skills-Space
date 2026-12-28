@@ -464,7 +464,7 @@ impl Engine {
                 "GH_HOST",
                 "CLAUDE_CONFIG_DIR",
                 "VIBE_HOME",
-                "HERMES_HOME",
+                "HERMES_DATA_DIR_SUFFIX",
                 "PI_CODING_AGENT_DIR",
                 "DSH_HOME",
                 "DSH_AGENTS_HOME",
@@ -479,7 +479,10 @@ impl Engine {
             }
             command
                 .env("HOME", &self.home)
-                .env("USERPROFILE", &self.home);
+                .env("USERPROFILE", &self.home)
+                // Keep CLI probes and writes inside this fixture, including on Windows.
+                .env("LOCALAPPDATA", self.home.join("AppData/Local"))
+                .env("HERMES_HOME", self.hermes_home());
         }
         command
     }
@@ -596,7 +599,7 @@ impl Engine {
                     "codexHome" => self.env_home("CODEX_HOME", ".codex"),
                     "claudeHome" => self.env_home("CLAUDE_CONFIG_DIR", ".claude"),
                     "vibeHome" => self.env_home("VIBE_HOME", ".vibe"),
-                    "hermesHome" => self.env_home("HERMES_HOME", ".hermes"),
+                    "hermesHome" => self.hermes_home(),
                     "autohandHome" => self.env_home("AUTOHAND_HOME", ".autohand"),
                     "grokHome" => self.env_home("GROK_HOME", ".grok"),
                     "qwenHome" => self.env_home("QWEN_HOME", ".qwen"),
@@ -682,7 +685,7 @@ impl Engine {
                     "codexHome" => self.env_home("CODEX_HOME", ".codex"),
                     "claudeHome" => self.env_home("CLAUDE_CONFIG_DIR", ".claude"),
                     "vibeHome" => self.env_home("VIBE_HOME", ".vibe"),
-                    "hermesHome" => self.env_home("HERMES_HOME", ".hermes"),
+                    "hermesHome" => self.hermes_home(),
                     "autohandHome" => self.env_home("AUTOHAND_HOME", ".autohand"),
                     "grokHome" => self.env_home("GROK_HOME", ".grok"),
                     "qwenHome" => self.env_home("QWEN_HOME", ".qwen"),

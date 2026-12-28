@@ -35,6 +35,8 @@ impl Key {
                 "CLAUDE_CONFIG_DIR",
                 "VIBE_HOME",
                 "HERMES_HOME",
+                "HERMES_DATA_DIR_SUFFIX",
+                "LOCALAPPDATA",
                 "AUTOHAND_HOME",
                 "GROK_HOME",
                 "SARVAM_HOME",
@@ -194,10 +196,8 @@ pub(super) fn read(
     // local inventory. Fall back to live observation when those dependencies are active.
     let directory = target.directory(&engine.home)?;
     let specialized = [
-        engine
-            .env_home("HERMES_HOME", ".hermes")
-            .join("config.yaml"),
-        engine.env_home("HERMES_HOME", ".hermes").join("skills"),
+        engine.hermes_home().join("config.yaml"),
+        engine.hermes_home().join("skills"),
         engine.env_home("PI_CODING_AGENT_DIR", ".pi/agent"),
         engine.env_home("DSH_HOME", ".dsh"),
         directory.join(".pi"),

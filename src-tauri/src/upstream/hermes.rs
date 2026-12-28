@@ -2,6 +2,43 @@
 use super::*;
 use std::collections::BTreeSet;
 
+impl Engine {
+    pub(super) fn hermes_home(&self) -> PathBuf {
+        if self.isolated {
+            return self.home.join(".hermes");
+        }
+        if let Ok(value) = std::env::var("HERMES_HOME") {
+            let path = Path::new(value.trim());
+            if let Ok(relative) = path.strip_prefix("~") {
+                return self.home.join(relative);
+            }
+            if !path.as_os_str().is_empty() {
+                return path.to_path_buf();
+            }
+        }
+        default_home(
+            &self.home,
+            cfg!(windows),
+            std::env::var("LOCALAPPDATA").ok().as_deref(),
+            &std::env::var("HERMES_DATA_DIR_SUFFIX").unwrap_or_default(),
+        )
+    }
+}
+
+// Match getHermesHome in the pinned skills CLI for both detection and installation.
+fn default_home(home: &Path, windows: bool, local: Option<&str>, suffix: &str) -> PathBuf {
+    if windows {
+        local
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData/Local"))
+            .join(format!("hermes{suffix}"))
+    } else {
+        home.join(format!(".hermes{suffix}"))
+    }
+}
+
 #[derive(Default, Deserialize)]
 pub(super) struct Configuration {
     pub directories: Vec<String>,
@@ -39,11 +76,7 @@ pub(super) fn inspect(engine: &Engine, target: &Target) -> Result<serde_json::Va
     worker::call(
         engine,
         "hermes",
-        serde_json::json!([
-            engine.home,
-            engine.env_home("HERMES_HOME", ".hermes"),
-            project
-        ]),
+        serde_json::json!([engine.home, engine.hermes_home(), project]),
         None,
     )
     .map_err(|_| "Cannot inspect Hermes skill settings. Check config.yaml.".into())
@@ -182,7 +215,7 @@ fn save(
     if input.len() > 1024 * 1024 {
         return Err("Hermes settings request exceeds the size limit.".into());
     }
-    let root = engine.env_home("HERMES_HOME", ".hermes");
+    let root = engine.hermes_home();
     if !root.is_absolute() {
         return Err("Hermes root must be absolute.".into());
     }
@@ -360,6 +393,40 @@ pub(super) fn paths(root: &Path, warnings: &mut Vec<String>) -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use crate::upstream::tests::{engine, global};
+    #[test]
+    fn hermes_home_matches_pinned_cli_and_isolates_test_writes() {
+        let fixture = TemporaryDirectory::new().unwrap();
+        let home = &fixture.0;
+        let e = engine(home);
+        let local = home.join("local-data");
+        let cli = e.resources.join("skills/dist/_chunks/discovery.mjs");
+        let script = "const {pathToFileURL}=require('node:url');import(pathToFileURL(process.argv[1]).href).then(m=>console.log(m.agents['hermes-agent'].globalSkillsDir))";
+        let mut command = e.command(&e.node, home);
+        command.args(["-e", script]).arg(cli);
+        let isolated = run_process(&mut command).unwrap();
+        assert!(isolated.success);
+        assert_eq!(
+            Path::new(isolated.stdout.trim()),
+            home.join(".hermes/skills")
+        );
+        command
+            .env_remove("HERMES_HOME")
+            .env("LOCALAPPDATA", &local)
+            .env("HERMES_DATA_DIR_SUFFIX", "-test");
+        let native = run_process(&mut command).unwrap();
+        assert!(native.success);
+        let root = default_home(home, cfg!(windows), local.to_str(), "-test");
+        assert_eq!(Path::new(native.stdout.trim()), root.join("skills"));
+        assert_eq!(
+            default_home(home, true, local.to_str(), ""),
+            local.join("hermes")
+        );
+        assert_eq!(
+            default_home(home, true, Some(" "), ""),
+            home.join("AppData/Local/hermes")
+        );
+    }
+
     fn skill(path: &Path, name: &str) {
         fs::create_dir_all(path).unwrap();
         fs::write(
@@ -539,7 +606,7 @@ mod tests {
         assert!(inventory
             .warnings
             .iter()
-            .any(|w| w.contains("configuration")));
+            .any(|w| w == "Cannot inspect Hermes skill settings. Check config.yaml."));
         assert!(inventory
             .warnings
             .iter()
